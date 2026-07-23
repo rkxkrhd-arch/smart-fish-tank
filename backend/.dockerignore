@@ -1,0 +1,7 @@
+# 이미지 빌드 컨텍스트 축소 · 캐시 오염 방지
+build/
+.gradle/
+*.log
+.idea/
+*.iml
+.DS_Store
