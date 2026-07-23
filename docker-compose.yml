@@ -1,7 +1,7 @@
 # 배포(Approach A — 단일 EC2, Jenkins가 같은 호스트에서 로컬 compose로 배포):
 #   앱만 갱신:    sudo docker compose up -d --build app   ← 인프라(mysql/redis)는 --no-recreate 로 보존
 #   인프라 최초:  sudo docker compose up -d mysql redis
-#   스키마 검증:  sudo docker compose --profile schema run --rm flyway
+#   전체 기동:    docker compose up -d   (app 부팅 시 Spring Flyway가 V1 자동 적용)
 # ※ MQTT 브로커는 우리 compose 밖 — HW팀이 EC2 호스트 1883(smart-fish-mosquitto)에 운영.
 #   앱은 host.docker.internal:1883 으로 접속. nginx(-47)가 /api → 127.0.0.1:8081 프록시.
 name: smartfishtank
@@ -58,20 +58,6 @@ services:
     ports: ["127.0.0.1:${APP_PORT:-8081}:8080"]     # 호스트8081→컨테이너8080 (8080은 Jenkins 점유). nginx만 접근
     extra_hosts:
       - "host.docker.internal:host-gateway"         # 호스트 mosquitto(1883) 접근
-    networks: [sft-net]
-
-  # ═══ (옵션) 로컬 스키마 검증. 앱 생기면 Spring Flyway가 대체 ═══
-  flyway:
-    image: flyway/flyway:10
-    profiles: ["schema"]                            # `--profile schema` 일 때만 실행
-    depends_on:
-      mysql: { condition: service_healthy }
-    command: >
-      -url=jdbc:mysql://mysql:3306/${MYSQL_DATABASE}
-      -user=root -password=${MYSQL_ROOT_PASSWORD}
-      -connectRetries=10 -locations=filesystem:/flyway/sql migrate
-    volumes:
-      - ./infra/db:/flyway/sql:ro                   # infra/db/V1__init.sql
     networks: [sft-net]
 
 volumes:

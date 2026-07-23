@@ -1,8 +1,7 @@
 -- =====================================================================
 -- SmartFishTank — Flyway V1 초기 스키마 (S15P11E205-54)
--- ※ 임시 위치. -42 스켈레톤이 develop 에 merge 된 뒤
---    backend/src/main/resources/db/migration/V1__init.sql 로 이동한다.
--- 근거: docs/erd.sql + FIX-1 파티션. 해수 전용. UTC(DATETIME(3)).
+-- Spring Flyway 기본 위치(classpath:db/migration). 앱 부팅 시 자동 migrate.
+-- 스키마 정본(단일 소스). 해수 전용. UTC(DATETIME(3)) + FIX-1 파티션.
 -- 주의: `user` 는 MySQL 예약어라 백틱. sensor_reading 은 월별 RANGE 파티션.
 -- =====================================================================
 
