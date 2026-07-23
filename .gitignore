@@ -1,8 +1,16 @@
+# 로컬 시크릿 (실제 비번; .env.example 은 커밋)
 .env
-__pycache__/
-*.pyc
+*.env.local
+# 빌드/런타임
 *.log
 logs/
 data/
+# python (스크립트용)
+__pycache__/
+*.pyc
 .venv/
 venv/
+# OS/IDE
+.DS_Store
+.idea/
+*.iml
