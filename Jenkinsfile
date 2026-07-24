@@ -1,10 +1,8 @@
 // SmartFishTank Backend — Jenkins CI/CD Pipeline (Story S15P11E205-47)
 //
-// 현재 상태(뼈대): Checkout 스테이지만 실제 동작한다.
-//   - Build/Test   : S15P11E205-63 — -42 스켈레톤이 develop 에 merge 된 뒤 활성화 (backend/ 기준)
-//   - Deploy       : S15P11E205-65 — EC2 SSH 크레덴셜 확보 후 활성화
-//   - GitLab 트리거 : S15P11E205-62 — GitLab API 토큰 / GitLab connection 등록 후 활성화
-// 위 항목은 크레덴셜/스켈레톤 준비 전까지 TODO 주석으로만 둔다 (활성화 금지).
+// 현재 상태: Checkout·Build 활성. Test=no-op(스켈레톤 테스트 없음).
+//   - Deploy       : DEPLOY 파라미터 게이트(기본 false) — 수동 검증 후 체크 시에만 배포.
+//   - GitLab 트리거 : S15P11E205-62 — 현재는 Job UI Poll SCM 담당(triggers 주석 유지).
 
 pipeline {
     agent any
@@ -14,6 +12,11 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '20'))
         timeout(time: 20, unit: 'MINUTES')
         disableConcurrentBuilds()
+    }
+
+    parameters {
+        booleanParam(name: 'DEPLOY', defaultValue: false,
+            description: '수동 배포 게이트 — 체크한 빌드에서만 Deploy 실행(기본 스킵)')
     }
 
     // 트리거는 Jenkinsfile 이 아니라 Job UI 의 Poll SCM 이 담당한다(현 구성).
@@ -31,33 +34,30 @@ pipeline {
 
         stage('Build') {
             steps {
-                // TODO(S15P11E205-63): -42 스켈레톤이 develop 에 merge 된 뒤 활성화.
-                //   backend/ 디렉토리 기준으로 빌드한다 (How_to_Deploy §6.4.3 의 Maven → Gradle 각색).
-                //   산출물: backend/build/libs/*.jar (bootJar; *-plain.jar 아님)
-                // dir('backend') {
-                //     sh './gradlew clean build'
-                // }
-                echo 'Build — pending -42 skeleton (backend/). 활성화 전 no-op.'
+                // 컴파일 + bootJar 생성. 통합테스트는 Testcontainers(Docker) 의존이라 -x test 로 분리.
+                //   산출물: backend/build/libs/app.jar (bootJar; *-plain.jar 아님)
+                dir('backend') {
+                    sh 'chmod +x gradlew'
+                    sh './gradlew clean build -x test'
+                }
             }
         }
 
         stage('Test') {
             steps {
-                // TODO(S15P11E205-63): backend/ 스켈레톤 이후 테스트 실행 + 리포트 수집.
+                // 스켈레톤에 테스트 없음 → no-op. 테스트 추가 시 아래 활성화(Testcontainers 필요).
                 // dir('backend') { sh './gradlew test' }
                 // junit 'backend/build/test-results/test/*.xml'
-                echo 'Test — pending -42 skeleton. 활성화 전 no-op.'
+                echo 'Test — no skeleton tests yet. no-op.'
             }
         }
 
         stage('Deploy') {
+            when { expression { return params.DEPLOY } }   // 기본 false → 스킵. 수동 검증 후에만 배포
             steps {
-                // TODO(S15P11E205-65): 로컬 docker compose 배포 (Approach A — Jenkins·앱 동일 EC2, SSH 불필요).
-                //   EC2 Docker 는 snap 설치 → jenkins 유저는 sudo(NOPASSWD) 로 docker 실행.
-                //   app 만 재빌드·교체, 인프라(MySQL/Redis/Mosquitto)는 named volume 로 보존.
-                //   선행조건: backend/Dockerfile(-42) + repo 루트 docker-compose.yml.
-                // sh 'sudo docker compose -f docker-compose.yml up -d --build app'
-                echo 'Deploy — pending -42 skeleton(backend/Dockerfile) + compose. 활성화 전 no-op.'
+                // Approach A: Jenkins·앱 동일 EC2, SSH 불필요. snap docker → sudo.
+                //   app 만 재빌드·교체, 인프라(mysql/redis)는 named volume 로 보존.
+                sh 'sudo docker compose -f docker-compose.yml up -d --build app'
             }
         }
     }
