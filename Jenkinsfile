@@ -1,7 +1,7 @@
 // SmartFishTank Backend — Jenkins CI/CD Pipeline (Story S15P11E205-47)
 //
 // 현재 상태: Checkout·Build 활성. Test=no-op(스켈레톤 테스트 없음).
-//   - Deploy       : DEPLOY 파라미터 게이트(기본 false) — 수동 검증 후 체크 시에만 배포.
+//   - Deploy       : develop 머지 시 자동 배포(root 스크립트가 snap docker 우회) — CD 자동화(S15P11E205-65).
 //   - GitLab 트리거 : S15P11E205-62 — 현재는 Job UI Poll SCM 담당(triggers 주석 유지).
 
 pipeline {
@@ -12,11 +12,6 @@ pipeline {
         buildDiscarder(logRotator(numToKeepStr: '20'))
         timeout(time: 20, unit: 'MINUTES')
         disableConcurrentBuilds()
-    }
-
-    parameters {
-        booleanParam(name: 'DEPLOY', defaultValue: false,
-            description: '수동 배포 게이트 — 체크한 빌드에서만 Deploy 실행(기본 스킵)')
     }
 
     // 트리거는 Jenkinsfile 이 아니라 Job UI 의 Poll SCM 이 담당한다(현 구성).
@@ -53,11 +48,14 @@ pipeline {
         }
 
         stage('Deploy') {
-            when { expression { return params.DEPLOY } }   // 기본 false → 스킵. 수동 검증 후에만 배포
+            // 이 job은 */develop 만 빌드 → Deploy 도달 = develop 빌드 = 머지 시 자동 배포.
+            //   (수동 게이트 DEPLOY 파라미터 제거 — 이제 develop 머지마다 자동으로 배포)
             steps {
-                // Approach A: Jenkins·앱 동일 EC2, SSH 불필요. snap docker → sudo.
-                //   app 만 재빌드·교체, 인프라(mysql/redis)는 named volume 로 보존.
-                sh 'sudo docker compose -f docker-compose.yml up -d --build app'
+                // snap docker 는 /var/lib/jenkins(작업공간)를 못 읽음(격리) → root 배포 스크립트가
+                //   산출물을 /home/ubuntu/sft-deploy 로 복사 후 그곳에서 compose 실행.
+                //   스크립트 내부는 'up -d --build app' → 백엔드(app)만 재빌드·교체,
+                //   인프라(mysql/redis)는 named volume 로 보존.
+                sh 'sudo /usr/local/bin/sft-deploy.sh'
             }
         }
     }
