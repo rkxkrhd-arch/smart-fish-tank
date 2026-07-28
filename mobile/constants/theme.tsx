@@ -1,0 +1,34 @@
+export type Status = "normal" | "warning" | "danger";
+
+export const STATUS_STYLE: Record<
+  Status,
+  { badgeBg: string; badgeText: string; label: string }
+> = {
+  normal: { badgeBg: "#e0f7e8", badgeText: "#22c55e", label: "정상" },
+  warning: { badgeBg: "#fff0db", badgeText: "#a2610d", label: "주의" },
+  danger: { badgeBg: "#ffe7e7", badgeText: "#b00c0c", label: "위험" },
+};
+
+export const colors = {
+  text: "#000000",
+  textMuted: "#8a92a5", // 흐린 보조 글자색 (라벨, 캡션 등)
+  border: "#e8eaed", // 카드, 버튼 테두리 기본색
+  bg: "#ffffff", // 화면 배경색
+
+  black: "#000000", // 카메라 미리보기 등 순수 검정 배경
+  white: "#ffffff", // 어두운 배경 위 흰 글자
+
+  // 장치가 켜져 있을 때 쓰는 초록 계열
+  onTint: "#e0f7e8", // 아이콘 뒤 배경
+  onIcon: "#22c55e", // 아이콘 색
+  onBorder: "#006e25", // 카드 테두리, 보조 텍스트 색
+
+  // 장치가 꺼져 있을 때 쓰는 회색 계열
+  offTint: "#f2f2f4",
+  offIcon: "#9b9b9c",
+  offBorder: "#e1e1e5",
+
+  // LIVE 뱃지(카메라 미리보기) 전용 빨강 계열
+  live: "#ff4242",
+  liveDot: "#ff7575",
+};
