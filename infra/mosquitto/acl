@@ -1,0 +1,26 @@
+# =============================================================================
+# mosquitto ACL — EC2 smart-fish-mosquitto aclfile 사본 (기준일 2026-07-27)
+# 정본은 EC2 서버의 aclfile. 이 파일은 로컬 재현·형상관리용 사본이다.
+# 비밀번호는 여기 없다(passwd 파일 별도, 커밋 금지). 토픽 목록은 비밀이 아니다.
+# =============================================================================
+
+# --- Raspberry Pi (급여기) ---
+user raspi_e205
+topic read  smartfishtank/e205/commands/feeder
+topic read  smartfishtank/e205/config/feeder/schedules
+topic write smartfishtank/e205/commands/result
+topic write smartfishtank/e205/status/feeder
+
+# --- Spring Boot 백엔드 ---
+user backend_e205
+topic write smartfishtank/e205/commands/feeder
+topic write smartfishtank/e205/config/feeder/schedules
+topic read  smartfishtank/e205/commands/result
+topic read  smartfishtank/e205/status/feeder
+topic read  smartfishtank/e205/ai
+topic read  smartfishtank/e205/heartbeat
+
+# --- Jetson (AI) ---
+user jetson_e205
+topic write smartfishtank/e205/ai
+topic write smartfishtank/e205/heartbeat
