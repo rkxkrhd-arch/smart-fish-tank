@@ -66,6 +66,7 @@ dependencies {
 
     // --- MQTT (기기↔BE) — 브로커 의존 기능, 다음 단계 보류 ---
     // implementation 'org.springframework.integration:spring-integration-mqtt'
+    implementation 'org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5'
 
     // --- Test ---
     testImplementation 'org.springframework.boot:spring-boot-starter-test'

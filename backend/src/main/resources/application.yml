@@ -59,8 +59,10 @@ device:
   api-key: ${DEVICE_API_KEY:}
 
 # --- MQTT (기기↔BE) — 다음 단계에서 활성화 (브로커 값은 .env가 주입) ---
-# mqtt:
-#   host: ${MQTT_HOST:localhost}
-#   port: ${MQTT_PORT:1883}
-#   username: ${MQTT_USERNAME:}
-#   password: ${MQTT_PASSWORD:}
+mqtt:
+  host: ${MQTT_HOST:localhost}
+  port: ${MQTT_PORT:1883}
+  username: ${MQTT_USERNAME:}
+  password: ${MQTT_PASSWORD:}
+  client-id: ${MQTT_CLIENT_ID:be-e205-dev}
+  enabled: ${MQTT_ENABLED:true}
