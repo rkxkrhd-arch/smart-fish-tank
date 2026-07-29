@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import * as ScreenOrientation from "expo-screen-orientation";
-import { useEffect, useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Modal, Pressable, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
@@ -34,9 +35,10 @@ const FILL_VIDEO_CSS = `
   true;
 `;
 
-function Stream() {
+function Stream({ webviewRef }: { webviewRef?: React.RefObject<WebView | null> }) {
   return (
     <WebView
+      ref={webviewRef}
       source={{ uri: STREAM_URL }}
       style={styles.webview}
       allowsInlineMediaPlayback
@@ -52,6 +54,8 @@ function Stream() {
 export function CameraFeed() {
   const insets = useSafeAreaInsets();
   const [fullscreen, setFullscreen] = useState(false);
+  const webviewRef = useRef<WebView>(null);
+  const hasFocusedBefore = useRef(false);
 
   useEffect(() => {
     if (fullscreen) {
@@ -63,10 +67,19 @@ export function CameraFeed() {
     }
   }, [fullscreen]);
 
+  useFocusEffect(
+    useCallback(() => {
+      if (hasFocusedBefore.current) {
+        webviewRef.current?.reload();
+      }
+      hasFocusedBefore.current = true;
+    }, []),
+  );
+
   return (
     <>
       <View style={styles.container}>
-        <Stream />
+        <Stream webviewRef={webviewRef} />
 
         <View style={styles.liveBadge}>
           <View style={styles.liveDot} />
