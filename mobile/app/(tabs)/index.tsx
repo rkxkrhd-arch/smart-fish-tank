@@ -1,6 +1,7 @@
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { CameraFeed } from "@/components/camera-feed";
 import { Device, DeviceButton } from "@/components/device-button";
 import { Header } from "@/components/header";
 import { Text } from "@/components/text";
@@ -97,12 +98,7 @@ export default function Index() {
       <Header />
 
       {/* ---------- 카메라 ---------- */}
-      <View style={styles.cameraThumb}>
-        <View style={styles.liveBadge}>
-          <View style={styles.liveDot} />
-          <Text style={styles.liveBadgeText}>LIVE</Text>
-        </View>
-      </View>
+      <CameraFeed />
 
       {/* ---------- 수질 카드 그리드 (2열) ---------- */}
       <View style={styles.grid}>
@@ -128,40 +124,6 @@ const styles = StyleSheet.create({
     backgroundColor: colors.bg,
     paddingHorizontal: 16,
     paddingBottom: 16,
-  },
-
-  cameraThumb: {
-    flex: 1,
-    minHeight: 140,
-    borderRadius: 16,
-    backgroundColor: colors.black,
-    marginBottom: 10,
-  },
-
-  liveBadge: {
-    position: "absolute",
-    top: 10,
-    left: 10,
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 4,
-    backgroundColor: colors.live,
-    borderRadius: 16,
-    paddingHorizontal: 8,
-    paddingVertical: 3,
-  },
-
-  liveDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: colors.liveDot,
-  },
-
-  liveBadgeText: {
-    fontSize: 10,
-    fontFamily: "Pretendard-Bold",
-    color: colors.white,
   },
 
   grid: {
