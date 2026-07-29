@@ -1,0 +1,182 @@
+"""Smart Fish Tank AI process entry point."""
+
+from __future__ import annotations
+
+import logging
+import signal
+import threading
+import time
+from datetime import datetime, timezone
+
+from app.analytics.activity import ActivityAnalyzer
+from app.analytics.anomaly import AnomalyDetector
+from app.config import Settings
+from app.health.heartbeat import HeartbeatPublisher
+from app.messaging.mqtt_client import MqttPublisher
+from app.messaging.schemas import VisionMessage
+from app.messaging.topics import heartbeat_topic, vision_topic
+from app.vision.detector import YoloDetector
+from app.vision.pipeline import VisionPipeline
+from app.vision.tracker import ByteTrackTracker
+from app.vision.video_source import VideoSource
+
+LOGGER = logging.getLogger(__name__)
+
+
+def _configure_logging(level: str) -> None:
+    logging.basicConfig(
+        level=getattr(logging, level, logging.INFO),
+        format="%(asctime)s %(levelname)s %(name)s - %(message)s",
+    )
+
+
+def run(settings: Settings) -> None:
+    stop = threading.Event()
+
+    def request_stop(_signum: int, _frame: object) -> None:
+        stop.set()
+
+    signal.signal(signal.SIGINT, request_stop)
+    signal.signal(signal.SIGTERM, request_stop)
+
+    mqtt = MqttPublisher(
+        host=settings.mqtt_host,
+        port=settings.mqtt_port,
+        username=settings.mqtt_username,
+        password=settings.mqtt_password,
+        client_id=settings.mqtt_client_id,
+        qos=settings.mqtt_qos,
+        connect_timeout_seconds=settings.mqtt_connect_timeout_seconds,
+    )
+    mqtt.connect()
+
+    heartbeat = HeartbeatPublisher(
+        mqtt=mqtt,
+        topic=heartbeat_topic(settings.tank_key),
+        tank_id=settings.tank_id,
+        interval_seconds=settings.mqtt_heartbeat_interval_seconds,
+    )
+    heartbeat.start()
+
+    try:
+        detector = YoloDetector(
+            settings.model_path,
+            confidence=settings.model_confidence,
+            image_size=settings.model_imgsz,
+            class_id=settings.model_class_id,
+            device=settings.model_device,
+        )
+        tracker = ByteTrackTracker(
+            detector, tracker_config=settings.tracker_config
+        )
+        pipeline = VisionPipeline(tracker)
+        activity = ActivityAnalyzer(
+            window_seconds=settings.activity_window_seconds,
+            speed_for_100=settings.activity_speed_for_100,
+            min_detection_ratio=settings.min_detection_ratio,
+            min_samples=settings.min_activity_samples,
+            max_track_gap_seconds=settings.max_track_gap_seconds,
+            max_normalized_jump=settings.max_normalized_jump,
+        )
+        anomaly = AnomalyDetector(
+            low_activity_threshold=settings.low_activity_threshold,
+            low_duration_seconds=settings.low_activity_duration_seconds,
+            recovery_seconds=settings.normal_recovery_seconds,
+        )
+
+        inference_interval = 1.0 / settings.inference_fps
+        next_inference = time.monotonic()
+        next_report = time.monotonic() + settings.report_interval_seconds
+        topic = vision_topic(settings.tank_key)
+
+        with VideoSource(
+            settings.video_source,
+            width=settings.camera_width,
+            height=settings.camera_height,
+            loop=settings.video_loop,
+        ) as source:
+            LOGGER.info(
+                "Vision pipeline started: source=%s model=%s topic=%s",
+                settings.video_source,
+                settings.model_path,
+                topic,
+            )
+            while not stop.is_set():
+                wait_seconds = next_inference - time.monotonic()
+                if wait_seconds > 0:
+                    stop.wait(wait_seconds)
+                    if stop.is_set():
+                        break
+
+                ok, frame = source.read()
+                if not ok:
+                    LOGGER.warning("Video source ended or frame read failed")
+                    break
+
+                observed_at = datetime.now(timezone.utc)
+                observation = pipeline.process(
+                    frame, observed_at=observed_at
+                )
+                activity.observe(observation)
+                next_inference = time.monotonic() + inference_interval
+
+                if time.monotonic() < next_report:
+                    continue
+
+                snapshot = activity.snapshot(observed_at)
+                abnormal = anomaly.evaluate(
+                    snapshot.activity_level,
+                    reliable=snapshot.reliable,
+                    observed_at=observed_at,
+                )
+
+                if snapshot.reliable or settings.publish_when_unreliable:
+                    message = VisionMessage.create(
+                        tank_id=settings.tank_id,
+                        detected_at=observed_at,
+                        activity_level=snapshot.activity_level,
+                        abnormal_behavior=abnormal,
+                        model=settings.model_name,
+                    )
+                    mid = mqtt.publish(topic, message.to_json(), retain=False)
+                    LOGGER.info(
+                        "Vision queued: mid=%s activity=%s abnormal=%s "
+                        "detectionRatio=%.2f correlationId=%s",
+                        mid,
+                        snapshot.activity_level,
+                        abnormal,
+                        snapshot.detection_ratio,
+                        message.correlation_id,
+                    )
+                else:
+                    LOGGER.warning(
+                        "Vision report skipped: unreliable detection "
+                        "ratio=%.2f samples=%s",
+                        snapshot.detection_ratio,
+                        snapshot.sample_count,
+                    )
+
+                while next_report <= time.monotonic():
+                    next_report += settings.report_interval_seconds
+    finally:
+        heartbeat.stop()
+        mqtt.close()
+        LOGGER.info("Vision pipeline stopped")
+
+
+def main() -> int:
+    try:
+        settings = Settings.from_env()
+        _configure_logging(settings.log_level)
+        run(settings)
+        return 0
+    except KeyboardInterrupt:
+        return 130
+    except Exception:
+        logging.basicConfig(level=logging.INFO)
+        LOGGER.exception("AI service stopped with an error")
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
