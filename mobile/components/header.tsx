@@ -10,7 +10,7 @@ export function Header({ badgeCount = 3 }: { badgeCount?: number }) {
       <Text style={styles.title}>Smart Fish Tank</Text>
 
       <View style={styles.bellBtn}>
-        <Ionicons name="notifications-outline" size={19} color="#1a1f2e" />
+        <Ionicons name="notifications-outline" size={19} color={colors.iconDark} />
         {badgeCount > 0 && (
           <View style={styles.bellBadge}>
             <Text style={styles.bellBadgeText}>{badgeCount}</Text>
@@ -52,7 +52,7 @@ const styles = StyleSheet.create({
     width: 16,
     height: 16,
     borderRadius: 8,
-    backgroundColor: "#ff4242",
+    backgroundColor: colors.live,
     alignItems: "center",
     justifyContent: "center",
   },
@@ -60,6 +60,6 @@ const styles = StyleSheet.create({
   bellBadgeText: {
     fontSize: 10,
     fontFamily: "Pretendard-Bold",
-    color: "#ffffff",
+    color: colors.white,
   },
 });
