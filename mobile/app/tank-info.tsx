@@ -1,0 +1,188 @@
+import { Ionicons } from "@expo/vector-icons";
+import { useRouter } from "expo-router";
+import { useState } from "react";
+import { ScrollView, StyleSheet, TouchableOpacity, View } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
+
+import { FishRow } from "@/components/tank-info/fish-row";
+import { Text } from "@/components/text";
+import { colors } from "@/constants/theme";
+import { FishEntry, INITIAL_TANK_FISH, SPECIES_DB } from "@/constants/tank-info-mock";
+
+let nextId = INITIAL_TANK_FISH.length + 1;
+
+export default function TankInfoScreen() {
+  const router = useRouter();
+  const insets = useSafeAreaInsets();
+  const [entries, setEntries] = useState<FishEntry[]>(INITIAL_TANK_FISH);
+
+  const totalCount = entries.reduce((sum, e) => sum + e.count, 0);
+  const speciesCount = new Set(entries.map((e) => e.species)).size;
+
+  function handleAdd() {
+    setEntries((prev) => [
+      ...prev,
+      { id: String(nextId++), species: SPECIES_DB[0], count: 1 },
+    ]);
+  }
+
+  function handleChange(id: string, next: FishEntry) {
+    setEntries((prev) => prev.map((e) => (e.id === id ? next : e)));
+  }
+
+  function handleRemove(id: string) {
+    setEntries((prev) => prev.filter((e) => e.id !== id));
+  }
+
+  return (
+    <ScrollView
+      style={{ backgroundColor: colors.bg }}
+      contentContainerStyle={[styles.screen, { paddingTop: insets.top + 16 }]}
+    >
+      <View style={styles.header}>
+        <TouchableOpacity
+          style={styles.backBtn}
+          activeOpacity={0.7}
+          onPress={() => router.back()}
+        >
+          <Ionicons name="arrow-back" size={20} color={colors.iconDark} />
+        </TouchableOpacity>
+        <Text style={styles.title}>내 어항 정보</Text>
+      </View>
+
+      <View style={styles.statRow}>
+        <View style={styles.statBox}>
+          <Text style={styles.statValue}>{totalCount}마리</Text>
+          <Text style={styles.statLabel}>총 마리수</Text>
+        </View>
+        <View style={styles.statBox}>
+          <Text style={styles.statValue}>{speciesCount}종</Text>
+          <Text style={styles.statLabel}>어종 수</Text>
+        </View>
+      </View>
+
+      <View style={styles.card}>
+        {entries.map((entry, i) => (
+          <View key={entry.id}>
+            {i > 0 && <View style={styles.divider} />}
+            <FishRow
+              entry={entry}
+              onChange={(next) => handleChange(entry.id, next)}
+              onRemove={() => handleRemove(entry.id)}
+            />
+          </View>
+        ))}
+      </View>
+
+      <TouchableOpacity style={styles.addBtn} activeOpacity={0.7} onPress={handleAdd}>
+        <Ionicons name="add" size={18} color={colors.menuIconBg} />
+        <Text style={styles.addBtnText}>어종 추가</Text>
+      </TouchableOpacity>
+
+      <TouchableOpacity style={styles.saveBtn} activeOpacity={0.8} onPress={() => router.back()}>
+        <Text style={styles.saveBtnText}>저장</Text>
+      </TouchableOpacity>
+    </ScrollView>
+  );
+}
+
+const styles = StyleSheet.create({
+  screen: {
+    paddingHorizontal: 16,
+    paddingBottom: 32,
+  },
+
+  header: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 12,
+    marginBottom: 16,
+  },
+
+  backBtn: {
+    width: 40,
+    height: 40,
+    borderRadius: 20,
+    borderWidth: 1,
+    borderColor: colors.border,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  title: {
+    fontSize: 20,
+    fontFamily: "Pretendard-Bold",
+    color: colors.text,
+  },
+
+  statRow: {
+    flexDirection: "row",
+    gap: 8,
+    marginBottom: 16,
+  },
+
+  statBox: {
+    flex: 1,
+    backgroundColor: colors.tankStatBg,
+    borderRadius: 12,
+    padding: 12,
+    gap: 4,
+  },
+
+  statValue: {
+    fontSize: 16,
+    fontFamily: "Pretendard-Bold",
+    color: colors.aiSummaryText,
+  },
+
+  statLabel: {
+    fontSize: 11,
+    color: colors.textMuted,
+  },
+
+  card: {
+    backgroundColor: colors.bg,
+    borderRadius: 16,
+    borderWidth: 1,
+    borderColor: colors.border,
+    paddingHorizontal: 14,
+    marginBottom: 12,
+  },
+
+  divider: {
+    height: 1,
+    backgroundColor: colors.border,
+  },
+
+  addBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 6,
+    borderWidth: 1,
+    borderStyle: "dashed",
+    borderColor: colors.menuIconBg,
+    borderRadius: 12,
+    paddingVertical: 14,
+    marginBottom: 24,
+  },
+
+  addBtnText: {
+    fontSize: 14,
+    fontFamily: "Pretendard-SemiBold",
+    color: colors.menuIconBg,
+  },
+
+  saveBtn: {
+    backgroundColor: colors.iconDark,
+    borderRadius: 12,
+    paddingVertical: 16,
+    alignItems: "center",
+  },
+
+  saveBtnText: {
+    fontSize: 15,
+    fontFamily: "Pretendard-Bold",
+    color: colors.white,
+  },
+});

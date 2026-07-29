@@ -1,3 +1,4 @@
+import { useRouter } from "expo-router";
 import { ScrollView, StyleSheet } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -8,6 +9,17 @@ import { colors } from "@/constants/theme";
 
 export default function MoreScreen() {
   const insets = useSafeAreaInsets();
+  const router = useRouter();
+
+  const handleMenuPress = (id: string) => {
+    if (id === "notification") {
+      router.push("/notification-settings");
+    } else if (id === "cohabit") {
+      router.push("/cohabit");
+    } else if (id === "manual") {
+      router.push("/manual-control");
+    }
+  };
 
   return (
     <ScrollView
@@ -15,8 +27,8 @@ export default function MoreScreen() {
       contentContainerStyle={[styles.screen, { paddingTop: insets.top + 16 }]}
     >
       <Header />
-      <TankInfoCard />
-      <MenuList />
+      <TankInfoCard onPress={() => router.push("/tank-info")} />
+      <MenuList onPress={handleMenuPress} />
     </ScrollView>
   );
 }
