@@ -39,6 +39,10 @@ public class SecurityConfig {
 
     private static final String[] PUBLIC_PATHS = {
             "/api/v1/auth/**",
+            "/api/v1/species",
+            "/api/v1/species/**",
+            // 임시: 사용자 인증(-58) 구현 전까지 개방. -58 이후 제거하고 JWT 인증으로 전환.
+            "/api/v1/tanks/**",
             "/swagger-ui.html",
             "/swagger-ui/**",
             "/v3/api-docs/**",
