@@ -31,4 +31,24 @@ export const colors = {
   // LIVE 뱃지(카메라 미리보기) 전용 빨강 계열
   live: "#ff4242",
   liveDot: "#ff7575",
+
+  // 카메라 영상 위에 얹는 아이콘 버튼(확장/닫기)의 반투명 배경
+  cameraOverlayBtn: "rgba(0, 0, 0, 0.45)",
+
+  // 짙은 남색 텍스트/아이콘 (헤더 벨 아이콘 등)
+  iconDark: "#1a1f2e",
+
+  // 그래프 화면 차트(추이 라인, 막대) 강조색
+  chartLine: "#2563eb",
+
+  // 암모니아 4단계 상태 색상 (오름차순 = 위험도 순). onIcon 등 다른 값과
+  // 우연히 같아 보이더라도 의미가 다르므로 별도 상수로 관리한다.
+  nh3Normal: "#22c55e",
+  nh3Caution: "#eab308",
+  nh3Warning: "#f97316",
+  nh3Danger: "#ef4444",
+
+  // AI 요약 카드 전용 (하늘색 배경 + 남색 계열 텍스트, Figma 기준)
+  aiSummaryBg: "#caf0f8",
+  aiSummaryText: "#1a1f2e",
 };
