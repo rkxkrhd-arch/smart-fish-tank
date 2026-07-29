@@ -1,26 +1,29 @@
-import { StyleSheet, View } from "react-native";
+import { ScrollView, StyleSheet } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
-import { Text } from "@/components/text";
+import { Header } from "@/components/header";
+import { MenuList } from "@/components/more/menu-list";
+import { TankInfoCard } from "@/components/more/tank-info-card";
 import { colors } from "@/constants/theme";
 
 export default function MoreScreen() {
+  const insets = useSafeAreaInsets();
+
   return (
-    <View style={styles.container}>
-      <Text style={styles.title}>더보기 화면</Text>
-    </View>
+    <ScrollView
+      style={{ backgroundColor: colors.bg }}
+      contentContainerStyle={[styles.screen, { paddingTop: insets.top + 16 }]}
+    >
+      <Header />
+      <TankInfoCard />
+      <MenuList />
+    </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  container: {
-    flex: 1,
-    alignItems: "center",
-    justifyContent: "center",
-    backgroundColor: colors.bg,
-  },
-  title: {
-    fontSize: 20,
-    fontFamily: "Pretendard-SemiBold",
-    color: colors.text,
+  screen: {
+    paddingHorizontal: 16,
+    paddingBottom: 32,
   },
 });
