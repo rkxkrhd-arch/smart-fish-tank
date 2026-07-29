@@ -51,4 +51,9 @@ export const colors = {
   // AI 요약 카드 전용 (하늘색 배경 + 남색 계열 텍스트, Figma 기준)
   aiSummaryBg: "#caf0f8",
   aiSummaryText: "#1a1f2e",
+
+  // 더보기 화면 - 메뉴 아이콘 배경 (알림 설정 화면 아이콘도 동일하게 사용)
+  menuIconBg: "#00b4d8",
+  tankThumbBg: "#d6f3f8", // 보유 어종 칩 배경 (통일)
+  tankStatBg: "#f8f9fb", // 통계 박스 배경
 };
