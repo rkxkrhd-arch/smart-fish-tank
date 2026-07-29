@@ -2,7 +2,7 @@
 //
 // 현재 상태: Checkout·Build 활성. Test=no-op(스켈레톤 테스트 없음).
 //   - Deploy       : develop 머지 시 자동 배포(root 스크립트가 snap docker 우회) — CD 자동화(S15P11E205-65).
-//   - GitLab 트리거 : S15P11E205-62 — 현재는 Job UI Poll SCM 담당(triggers 주석 유지).
+//   - 트리거       : Job UI 의 Poll SCM. GitLab 웹훅은 채택하지 않음(확정).
 
 pipeline {
     agent any
@@ -14,11 +14,8 @@ pipeline {
         disableConcurrentBuilds()
     }
 
-    // 트리거는 Jenkinsfile 이 아니라 Job UI 의 Poll SCM 이 담당한다(현 구성).
-    //   아래 triggers 블록은 주석 유지 — GitLab 웹훅(-62)로 전환 시에만 해제.
-    // triggers {
-    //     gitlab(triggerOnPush: true, triggerOnMergeRequest: true, branchFilterType: 'All')
-    // }
+    // 트리거는 Jenkinsfile 이 아니라 Job UI 의 Poll SCM 이 담당한다(확정 구성).
+    //   → 여기에 triggers 블록을 두지 않는다.
 
     stages {
         stage('Checkout') {
@@ -61,7 +58,6 @@ pipeline {
     }
 
     post {
-        // TODO(S15P11E205-62): updateGitlabCommitStatus 로 MR 에 빌드 상태(success/failed) 회신.
         success { echo "Pipeline SUCCESS: ${env.JOB_NAME} #${env.BUILD_NUMBER}" }
         failure { echo "Pipeline FAILURE: ${env.JOB_NAME} #${env.BUILD_NUMBER}" }
         always  { echo "Pipeline result: ${currentBuild.currentResult}" }
