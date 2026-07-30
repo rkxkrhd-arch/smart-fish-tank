@@ -1,13 +1,18 @@
 package com.smartfishtank.mqtt;
 
 /**
- * MQTT 토픽 계약.
+ * MQTT 토픽 계약 (계약 v2.0).
  *
  * <p>정본은 EC2 {@code smart-fish-mosquitto} 의 aclfile(HW팀 소유)이며 이 클래스는 그 사본이다.
  * 계약이 바뀌면 여기만 고친다.
  *
  * <p>{@code e205} 는 팀 코드(네임스페이스)다. 어항·장비 식별자가 아니고 DB의 {@code tank_id} 와도
  * 무관하다. 어항이 여러 개가 되어도 이 자리는 바뀌지 않는다.
+ *
+ * <p><b>⚠️ ACL 위반은 감지할 수 없다.</b> 실측(mosquitto 2.1.2) 결과, 브로커는 계약에 없는 토픽도
+ * 구독을 허가(SUBACK 0)한 뒤 전달 시점에 조용히 거른다. 발행도 조용히 버려진다.
+ * 즉 토픽 문자열이 틀리면 <b>아무 신호 없이 무반응</b>이다.
+ * 방어 수단은 {@code MqttTopicsTest} 의 완전 리터럴 고정과 로컬 {@code mqtt-local} 왕복 테스트뿐이다.
  */
 public final class MqttTopics {
 
@@ -35,4 +40,111 @@ public final class MqttTopics {
     public static String feederSchedules() {
         return BASE + "/config/feeder/schedules";
     }
+
+    // ───────────────── 계약 v2.0 신규 · Pico → BE (BE 는 구독) ─────────────────
+
+    /**
+     * Pico → BE. 센서값(<b>QoS 1, retain=true</b>). BE는 구독.
+     *
+     * <p><b>실측 (2026-07-30, EC2 실브로커):</b> 발행은 <b>QoS 1 · retain=true</b> 다.
+     * {@code retain=false}·QoS 0 으로 변경 요청했으나 <b>둘 다 반영되지 않았다.</b> 재요청 대기 중.
+     *
+     * <p>⚠️ 측정할 때 <b>구독 QoS 를 1 로 줘야</b> 발행 QoS 를 알 수 있다.
+     * {@code mosquitto_sub} 의 {@code %q} 는 <b>그 구독자에게 전달된 QoS</b>, 즉
+     * {@code min(발행, 구독)} 이다. {@code -q} 를 생략하면 기본값 0 으로 구독해
+     * 발행이 1 이어도 {@code qos=0} 으로 보인다 — 실제로 이 함정에 걸려 한 번 오판했다.
+     *
+     * <p><b>QoS 1 의 함의 — 중복이 실제로 온다.</b> at least once 라 브로커가 PUBACK 을
+     * 제때 못 받으면 같은 메시지를 다시 보낸다. {@code uq_reading} 위반 처리는
+     * <b>선택이 아니라 필수</b>다. 그리고 <b>구독도 QoS 1 이어야 한다</b> —
+     * 0 으로 구독하면 브로커가 조용히 다운그레이드해 이점이 사라진다(그래서 1 로 두었다).
+     *
+     * <p><b>retain=true 의 위험</b> — Pico 가 죽어도 마지막 값이 브로커에 남아
+     * <b>죽은 값이 최신값처럼</b> 보인다. 게다가 <b>앱이 재시작할 때마다 과거
+     * {@code measuredAt} 이 retained 로 다시 들어온다.</b>
+     * 걸러낼 수단은 LWT({@link #statusConnection()})인데 후순위로 밀렸고,
+     * 남은 {@code measuredAt} 기준 stale 판정마저 <b>Pico 시계가 약 9시간 미래라 무력하다</b>
+     * ({@code +09:00} 이중 적용 추정, 미수정) — age 가 음수라 영원히 "신선함" 으로 나온다.
+     */
+    public static String telemetry() {
+        return BASE + "/telemetry";
+    }
+
+    /** Pico → BE. 출력·기능·자동제어 상태(retain=true). BE는 구독. */
+    public static String state() {
+        return BASE + "/state";
+    }
+
+    /**
+     * Pico → BE. Pico 자체의 생존 여부 ONLINE/OFFLINE(retain=true, LWT). BE는 구독.
+     *
+     * <p>{@link #feederStatus()}({@code status/feeder})와 다르다 — 저쪽은 급여기 상태,
+     * 이쪽은 기기가 살아 있는지다. 둘 다 {@code status/} 하위라 특히 헷갈리기 쉽다.
+     */
+    public static String statusConnection() {
+        return BASE + "/status/connection";
+    }
+
+    /**
+     * Pico → BE. 일반 명령·설정 처리 결과(retain=false). BE는 구독.
+     *
+     * <p>급여 결과는 {@link #commandResult()} 로 오고, 그 외 명령 결과가 이리로 온다.
+     */
+    public static String ack() {
+        return BASE + "/ack";
+    }
+
+    // ───────────────── 계약 v2.0 신규 · BE → Pico (BE 는 발행) ─────────────────
+    //
+    // 장치 수동 제어는 토픽을 셋으로 나눈다. ACL 은 commands/device/# 와일드카드 한 줄로 커버하지만
+    // '#' 는 ACL 전용 표현이다 — 발행은 언제나 구체 토픽으로 한다.
+    //
+    // 호출부(POST /tanks/{tankId}/commands)는 actuator.type 을 런타임에 보고 셋 중 하나를 고른다.
+    // 그 매핑은 한 곳에만 두고, FEEDER 처럼 device 토픽이 없는 타입이 들어오면 조용히 넘어가지 말 것.
+
+    /** BE → Pico. 에어펌프 수동 제어(retain=false). BE는 발행. */
+    public static String commandAirDevice() {
+        return BASE + "/commands/device/air";
+    }
+
+    /** BE → Pico. 물펌프 수동 제어(retain=false). BE는 발행. */
+    public static String commandWaterDevice() {
+        return BASE + "/commands/device/water";
+    }
+
+    /** BE → Pico. 쿨러 수동 제어(retain=false). BE는 발행. */
+    public static String commandCoolerDevice() {
+        return BASE + "/commands/device/cooler";
+    }
+
+    /**
+     * BE → Pico. 전체 출력 긴급정지·해제(retain=false). BE는 발행.
+     *
+     * <p>표기는 하이픈이다 — {@code emergency-stop}. 카멜케이스·언더스코어 아님.
+     */
+    public static String commandEmergencyStop() {
+        return BASE + "/commands/emergency-stop";
+    }
+
+    /**
+     * BE → Pico. 어종별 임계값·자동제어·주기 설정(retain=true). BE는 발행.
+     *
+     * <p>자동제어는 HW 주도다. BE 는 이 토픽으로 임계값만 내려보내고 제어는 하지 않는다.
+     */
+    public static String configRuntime() {
+        return BASE + "/config/runtime";
+    }
+
+    // =========================================================================
+    // ⛔ 넣지 말 것 — 계약 v2.0 에서 사용하지 않기로 한 4종
+    //    snapshot · alerts/active · event · config/calibration
+    //
+    //    ACL 에 없으므로 조용히 실패한다. 그런데 여기 있으면 누군가 쓴다.
+    //    "나중에 쓸지도 모르니 미리" 가 가장 위험한 동기다.
+    //      - snapshot            → 센서 이력이 DB 에 있으므로 불필요
+    //      - alerts/active·event → 경고 판단은 BE 가 어종 기준(marine_species)으로 하고 alert 테이블에 저장
+    //      - config/calibration  → 보정은 HW 자체 처리
+    //
+    //    MqttTopicsTest 가 이 규칙을 강제한다.
+    // =========================================================================
 }
