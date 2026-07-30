@@ -16,6 +16,13 @@ from sensors import SensorManager
 from time_utils import iso8601_kst, is_time_valid, sync_ntp
 
 
+def _log(level, event, **fields):
+    parts = ["[%s]" % level, event]
+    for key in sorted(fields):
+        parts.append("%s=%s" % (key, fields[key]))
+    print(" ".join(parts))
+
+
 def _required(name):
     value = getattr(secrets, name, None)
     if value is None or str(value).strip() in ("", "CHANGE_ME"):
@@ -54,6 +61,27 @@ def _confirmed_ammonia(ammonia):
     if stage not in ("SAFE", "ALERT", "ALARM", "TOXIC"):
         return None
     return stage
+
+
+def _sensor_health(sensor_values):
+    levels = sensor_values.get("waterLevel", {})
+    return {
+        "temperature": bool(
+            sensor_values.get("temperature", {}).get("valid")
+        ),
+        "ph": bool(sensor_values.get("ph", {}).get("valid")),
+        "ammonia": bool(
+            sensor_values.get("ammoniaColor", {}).get("valid")
+        ),
+        "waterLevel": all(
+            bool(levels.get(name, {}).get("valid"))
+            for name in (
+                "tankNormal",
+                "tankAbnormal",
+                "freshwaterAvailable",
+            )
+        ),
+    }
 
 
 class SmartFishTankApplication:
@@ -108,8 +136,12 @@ class SmartFishTankApplication:
         }
 
     def run(self):
-        print("Smart Fish Tank sensing firmware starting")
-        print("Firmware:", config.PROJECT_VERSION)
+        _log(
+            "INFO",
+            "firmware_started",
+            firmware=config.PROJECT_VERSION,
+            mode="sensing-only",
+        )
 
         last_publish = time.ticks_add(
             time.ticks_ms(), -config.TELEMETRY_INTERVAL_MS
@@ -129,9 +161,23 @@ class SmartFishTankApplication:
                 last_publish = now
                 sensor_values = self.sensor_manager.read_all()
                 payload = self._build_payload(sensor_values)
+                health = _sensor_health(sensor_values)
+                _log(
+                    "INFO",
+                    "sensor_measurement_completed",
+                    ammonia=health["ammonia"],
+                    ph=health["ph"],
+                    sequence=payload["sequence"],
+                    temperature=health["temperature"],
+                    waterLevel=health["waterLevel"],
+                )
 
                 if config.DEBUG_PRINT_TELEMETRY:
-                    print(json.dumps(payload))
+                    _log(
+                        "DEBUG",
+                        "telemetry_payload",
+                        payload=json.dumps(payload),
+                    )
 
                 published = self.mqtt.publish_json(
                     topics.TELEMETRY,
@@ -139,11 +185,19 @@ class SmartFishTankApplication:
                     qos=config.TELEMETRY_QOS,
                     retain=config.TELEMETRY_RETAIN,
                 )
-                if not published:
-                    print(
-                        "MQTT publish failed:",
-                        topics.TELEMETRY,
-                        payload.get("sequence"),
+                if published:
+                    _log(
+                        "INFO",
+                        "mqtt_publish_succeeded",
+                        sequence=payload["sequence"],
+                        topic=topics.TELEMETRY,
+                    )
+                else:
+                    _log(
+                        "ERROR",
+                        "mqtt_publish_failed",
+                        sequence=payload["sequence"],
+                        topic=topics.TELEMETRY,
                     )
 
             if self.wifi.is_connected():
@@ -180,7 +234,7 @@ class SmartFishTankApplication:
 try:
     SmartFishTankApplication().run()
 except KeyboardInterrupt:
-    print("Stopped from REPL")
+    _log("INFO", "firmware_stopped", reason="keyboard_interrupt")
 except Exception as error:
-    print("Fatal firmware error:", error)
+    _log("ERROR", "firmware_failed", reason=error)
     raise
