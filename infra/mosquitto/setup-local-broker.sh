@@ -40,6 +40,7 @@ docker run -d --name mqtt-local -p 1883:1883 \
     mosquitto_passwd -b -c /mosquitto/config/passwd backend_e205 '$LOCALPW' &&
     mosquitto_passwd -b    /mosquitto/config/passwd raspi_e205   '$LOCALPW' &&
     mosquitto_passwd -b    /mosquitto/config/passwd jetson_e205  '$LOCALPW' &&
+    mosquitto_passwd -b    /mosquitto/config/passwd frontend_e205_ro '$LOCALPW' &&
     chown mosquitto:mosquitto /mosquitto/config/acl /mosquitto/config/passwd &&
     chmod 600 /mosquitto/config/acl /mosquitto/config/passwd &&
     printf 'listener 1883\nallow_anonymous false\npassword_file /mosquitto/config/passwd\nacl_file /mosquitto/config/acl\n' > /mosquitto/config/local.conf &&
@@ -47,7 +48,7 @@ docker run -d --name mqtt-local -p 1883:1883 \
   "
 
 echo "✅ mqtt-local 기동 (localhost:1883, ACL 강제)"
-echo "   계정: backend_e205 / raspi_e205 / jetson_e205"
+echo "   계정: backend_e205 / raspi_e205 / jetson_e205 / frontend_e205_ro(읽기전용)"
 echo "   비번(로컬 더미): $LOCALPW"
 echo "   → IntelliJ Run Config 환경변수:"
 echo "     MQTT_USERNAME=backend_e205;MQTT_PASSWORD=$LOCALPW;MQTT_CLIENT_ID=be-e205-dev-본인이름"
