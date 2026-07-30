@@ -33,7 +33,10 @@ class AnomalyDetector:
     ) -> bool:
         now = observed_at or datetime.now(timezone.utc)
         if not reliable:
-            return self._abnormal
+            self._low_since = None
+            self._normal_since = None
+            self._abnormal = False
+            return False
 
         if activity_level <= self.low_activity_threshold:
             self._normal_since = None
@@ -58,4 +61,3 @@ class AnomalyDetector:
             self._abnormal = False
             self._normal_since = None
         return self._abnormal
-
