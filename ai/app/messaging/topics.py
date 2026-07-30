@@ -13,9 +13,8 @@ def _validate_segment(value: str) -> str:
 
 
 def vision_topic(tank_key: str) -> str:
-    return f"smartfishtank/{_validate_segment(tank_key)}/vision"
+    return f"smartfishtank/{_validate_segment(tank_key)}/ai"
 
 
 def heartbeat_topic(tank_key: str) -> str:
     return f"smartfishtank/{_validate_segment(tank_key)}/heartbeat"
-

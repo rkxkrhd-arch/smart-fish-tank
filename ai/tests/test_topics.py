@@ -6,7 +6,7 @@ from app.messaging.topics import heartbeat_topic, vision_topic
 class TopicTest(unittest.TestCase):
     def test_builds_expected_topics(self) -> None:
         self.assertEqual(
-            vision_topic("e205"), "smartfishtank/e205/vision"
+            vision_topic("e205"), "smartfishtank/e205/ai"
         )
         self.assertEqual(
             heartbeat_topic("e205"), "smartfishtank/e205/heartbeat"
@@ -19,4 +19,3 @@ class TopicTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
-

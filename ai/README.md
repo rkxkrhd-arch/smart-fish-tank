@@ -11,7 +11,7 @@ MP4 / USB / RTSP
   -> ByteTrack
   -> 최근 60초 활동량
   -> 이상행동 유무
-  -> MQTT smartfishtank/{tankKey}/vision
+  -> MQTT smartfishtank/{tankKey}/ai
 ```
 
 백엔드 전송 형식은 현재 합의된 필드만 포함한다.
