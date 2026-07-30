@@ -9,7 +9,12 @@ from calibration import load_calibration
 from drivers.ads1115 import ADS1115
 from drivers.ina3221 import INA3221
 from drivers.tcs34725 import TCS34725
-from sensor_math import median, voltage_to_ph
+from sensor_math import (
+    AMMONIA_REFERENCE_LABELS,
+    classify_ammonia,
+    median,
+    voltage_to_ph,
+)
 
 
 def _round(value, digits=4):
@@ -114,6 +119,8 @@ class SensorManager:
         self.ina = None
         self.color = None
         self.temperature_reader = None
+        self._ammonia_candidate_stage = None
+        self._ammonia_candidate_count = 0
         self.level_names = (
             "tankNormal",
             "tankAbnormal",
@@ -369,35 +376,139 @@ class SensorManager:
                 "error": str(error),
             }
 
+    def _read_color_median(self):
+        sample_count = max(1, int(config.AMMONIA_SAMPLE_COUNT))
+        samples = []
+        for index in range(sample_count):
+            samples.append(self.color.read_raw())
+            if index + 1 < sample_count:
+                time.sleep_ms(int(config.AMMONIA_SAMPLE_DELAY_MS))
+
+        clear = int(median([item["clear"] for item in samples]))
+        red = int(median([item["red"] for item in samples]))
+        green = int(median([item["green"] for item in samples]))
+        blue = int(median([item["blue"] for item in samples]))
+        denominator = float(clear) if clear else 1.0
+        max_count = int(samples[0]["maxCount"])
+        saturation_limit = max(1, int(max_count * 0.99))
+
+        return {
+            "clear": clear,
+            "red": red,
+            "green": green,
+            "blue": blue,
+            "redRatio": red / denominator,
+            "greenRatio": green / denominator,
+            "blueRatio": blue / denominator,
+            "maxCount": max_count,
+            "saturated": (
+                max(clear, red, green, blue) >= saturation_limit
+            ),
+            "sampleCount": sample_count,
+        }
+
+    def _stabilize_ammonia_stage(
+        self,
+        candidate_stage,
+        candidate_valid,
+    ):
+        if not candidate_valid or candidate_stage is None:
+            self._ammonia_candidate_stage = None
+            self._ammonia_candidate_count = 0
+            return False, 0
+
+        if candidate_stage == self._ammonia_candidate_stage:
+            self._ammonia_candidate_count += 1
+        else:
+            self._ammonia_candidate_stage = candidate_stage
+            self._ammonia_candidate_count = 1
+
+        required = max(1, int(config.AMMONIA_CONFIRM_SAMPLES))
+        return (
+            self._ammonia_candidate_count >= required,
+            self._ammonia_candidate_count,
+        )
+
     def _read_ammonia_input(self):
+        ammonia_config = self.calibration.get("ammonia", {})
+        calibrated = bool(
+            ammonia_config.get("calibrated", False)
+        )
+        required_samples = max(
+            1,
+            int(config.AMMONIA_CONFIRM_SAMPLES),
+        )
         if self.color is None:
+            self._stabilize_ammonia_stage(None, False)
             return {
                 "valid": False,
-                "calibrated": False,
+                "calibrated": calibrated,
                 "stage": None,
                 "confirmed": False,
+                "stableSampleCount": 0,
+                "requiredStableSamples": required_samples,
+                "referenceLabel": None,
                 "classificationStatus": "SENSOR_INVALID",
+                "confidence": None,
+                "distances": {},
                 "raw": None,
                 "error": "TCS34725_NOT_AVAILABLE",
             }
         try:
-            raw = self.color.read_raw()
+            raw = self._read_color_median()
+            if raw["saturated"]:
+                raise ValueError("TCS34725_SATURATED")
+            if raw["clear"] < config.TCS34725_MIN_CLEAR:
+                raise ValueError("TCS34725_TOO_DARK")
+
+            (
+                stage,
+                status,
+                confidence,
+                distances,
+                error,
+            ) = classify_ammonia(raw, ammonia_config)
+            confirmed, stable_count = self._stabilize_ammonia_stage(
+                stage,
+                status == "CLASSIFIED",
+            )
+            published_status = (
+                "STABILIZING"
+                if status == "CLASSIFIED" and not confirmed
+                else status
+            )
+
+            rounded_distances = {}
+            for name, value in distances.items():
+                rounded_distances[name] = _round(value, 5)
+
             return {
                 "valid": True,
-                "calibrated": False,
-                "stage": None,
-                "confirmed": False,
-                "classificationStatus": "CALIBRATION_REQUIRED",
+                "calibrated": calibrated,
+                "stage": stage,
+                "confirmed": bool(confirmed),
+                "stableSampleCount": int(stable_count),
+                "requiredStableSamples": required_samples,
+                "referenceLabel": AMMONIA_REFERENCE_LABELS.get(stage),
+                "classificationStatus": published_status,
+                "confidence": _round(confidence, 3),
+                "distances": rounded_distances,
                 "raw": raw,
-                "error": "AMMONIA_NOT_CALIBRATED",
+                "error": error,
             }
         except Exception as error:
+            self._stabilize_ammonia_stage(None, False)
             return {
                 "valid": False,
-                "calibrated": False,
+                "calibrated": calibrated,
                 "stage": None,
                 "confirmed": False,
+                "stableSampleCount": 0,
+                "requiredStableSamples": required_samples,
+                "referenceLabel": None,
                 "classificationStatus": "SENSOR_INVALID",
+                "confidence": None,
+                "distances": {},
                 "raw": None,
                 "error": str(error),
             }

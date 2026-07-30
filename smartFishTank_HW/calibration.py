@@ -14,7 +14,20 @@ DEFAULT = {
         "neutralMv": 1500.0,
         "acidMv": 2000.0,
     },
+    "ammonia": {
+        "calibrated": False,
+        "maxDistance": 0.18,
+        "minMargin": 0.012,
+        "profiles": {
+            "SAFE": None,
+            "ALERT": None,
+            "ALARM": None,
+            "TOXIC": None,
+        },
+    },
 }
+
+AMMONIA_STAGES = ("SAFE", "ALERT", "ALARM", "TOXIC")
 
 
 def _copy_default():
@@ -42,6 +55,32 @@ def _validated_ph(ph):
     return result
 
 
+def _validated_ammonia(ammonia):
+    result = dict(ammonia or {})
+    result["calibrated"] = bool(result.get("calibrated", False))
+    result["maxDistance"] = float(result.get("maxDistance", 0.18))
+    result["minMargin"] = float(result.get("minMargin", 0.012))
+    if result["maxDistance"] <= 0:
+        raise ValueError("ammonia maxDistance must be greater than zero")
+    if result["minMargin"] < 0:
+        raise ValueError("ammonia minMargin cannot be negative")
+
+    profiles = dict(result.get("profiles") or {})
+    for stage in AMMONIA_STAGES:
+        profile = profiles.get(stage)
+        if profile is None:
+            if result["calibrated"]:
+                raise ValueError("ammonia profile missing: %s" % stage)
+            profiles[stage] = None
+            continue
+        normalized = dict(profile)
+        for key in ("redRatio", "greenRatio", "blueRatio"):
+            normalized[key] = float(normalized.get(key))
+        profiles[stage] = normalized
+    result["profiles"] = profiles
+    return result
+
+
 def load_calibration(path=None):
     path = path or config.CALIBRATION_FILE
     result = _copy_default()
@@ -51,6 +90,9 @@ def load_calibration(path=None):
         if isinstance(loaded, dict):
             _merge(result, loaded)
         result["ph"] = _validated_ph(result.get("ph"))
+        result["ammonia"] = _validated_ammonia(
+            result.get("ammonia")
+        )
     except OSError:
         pass
     except Exception as error:
@@ -63,6 +105,7 @@ def save_calibration(calibration, path=None):
     path = path or config.CALIBRATION_FILE
     data = dict(calibration or {})
     data["ph"] = _validated_ph(data.get("ph"))
+    data["ammonia"] = _validated_ammonia(data.get("ammonia"))
     with open(path, "w") as handle:
         handle.write(json.dumps(data))
     return data
