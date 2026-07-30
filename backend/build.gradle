@@ -68,6 +68,9 @@ dependencies {
     // implementation 'org.springframework.integration:spring-integration-mqtt'
     implementation 'org.eclipse.paho:org.eclipse.paho.client.mqttv3:1.2.5'
 
+    // --- FCM (푸시 알림) — 서비스 계정 키는 커밋 금지, 경로만 환경변수로 주입 ---
+    implementation 'com.google.firebase:firebase-admin:9.10.0'
+
     // --- Test ---
     testImplementation 'org.springframework.boot:spring-boot-starter-test'
     testImplementation 'org.springframework.security:spring-security-test'
