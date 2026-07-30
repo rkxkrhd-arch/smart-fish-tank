@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import threading
+import time
 from typing import Any
 
 
@@ -35,13 +37,26 @@ class VideoSource:
         width: int | None = None,
         height: int | None = None,
         loop: bool = False,
+        frame_wait_timeout_seconds: float = 2.0,
     ) -> None:
+        if frame_wait_timeout_seconds <= 0:
+            raise ValueError(
+                "frame_wait_timeout_seconds must be greater than zero"
+            )
         self.source = source
         self.width = width
         self.height = height
         self.loop = loop
+        self.frame_wait_timeout_seconds = frame_wait_timeout_seconds
         self._cv2: Any | None = None
         self._capture: Any | None = None
+        self._frame_condition = threading.Condition()
+        self._reader_stop: threading.Event | None = None
+        self._reader_thread: threading.Thread | None = None
+        self._latest_frame: Any | None = None
+        self._frame_sequence = 0
+        self._delivered_sequence = 0
+        self._reader_failed = False
 
     @property
     def reconnectable(self) -> bool:
@@ -66,7 +81,24 @@ class VideoSource:
             raise RuntimeError(f"Unable to open video source: {self.source}")
 
         self._cv2 = cv2
-        self._capture = capture
+        with self._frame_condition:
+            self._capture = capture
+            self._latest_frame = None
+            self._frame_sequence = 0
+            self._delivered_sequence = 0
+            self._reader_failed = False
+
+        if self.reconnectable:
+            stop_event = threading.Event()
+            reader_thread = threading.Thread(
+                target=self._read_live_frames,
+                args=(capture, stop_event),
+                name="video-source-reader",
+                daemon=True,
+            )
+            self._reader_stop = stop_event
+            self._reader_thread = reader_thread
+            reader_thread.start()
         return self
 
     def reopen(self) -> "VideoSource":
@@ -76,6 +108,9 @@ class VideoSource:
     def read(self) -> tuple[bool, Any | None]:
         if self._capture is None:
             raise RuntimeError("Video source is not open")
+
+        if self.reconnectable:
+            return self._read_latest_live_frame()
 
         ok, frame = self._capture.read()
         if ok:
@@ -88,9 +123,68 @@ class VideoSource:
         return False, None
 
     def close(self) -> None:
-        if self._capture is not None:
-            self._capture.release()
+        stop_event = self._reader_stop
+        reader_thread = self._reader_thread
+        if stop_event is not None:
+            stop_event.set()
+
+        with self._frame_condition:
+            capture = self._capture
             self._capture = None
+            self._frame_condition.notify_all()
+
+        if capture is not None:
+            capture.release()
+        if (
+            reader_thread is not None
+            and reader_thread is not threading.current_thread()
+        ):
+            reader_thread.join(timeout=2.0)
+
+        with self._frame_condition:
+            self._reader_stop = None
+            self._reader_thread = None
+            self._latest_frame = None
+            self._frame_sequence = 0
+            self._delivered_sequence = 0
+            self._reader_failed = False
+
+    def _read_live_frames(
+        self, capture: Any, stop_event: threading.Event
+    ) -> None:
+        while not stop_event.is_set():
+            ok, frame = capture.read()
+            if not ok:
+                with self._frame_condition:
+                    if (
+                        not stop_event.is_set()
+                        and capture is self._capture
+                    ):
+                        self._reader_failed = True
+                    self._frame_condition.notify_all()
+                return
+
+            with self._frame_condition:
+                if stop_event.is_set() or capture is not self._capture:
+                    return
+                self._latest_frame = frame
+                self._frame_sequence += 1
+                self._frame_condition.notify_all()
+
+    def _read_latest_live_frame(self) -> tuple[bool, Any | None]:
+        deadline = time.monotonic() + self.frame_wait_timeout_seconds
+        with self._frame_condition:
+            while True:
+                if self._frame_sequence > self._delivered_sequence:
+                    self._delivered_sequence = self._frame_sequence
+                    return True, self._latest_frame
+                if self._reader_failed or self._capture is None:
+                    return False, None
+
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return False, None
+                self._frame_condition.wait(remaining)
 
     def __enter__(self) -> "VideoSource":
         return self.open()

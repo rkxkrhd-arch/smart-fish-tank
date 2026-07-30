@@ -84,6 +84,8 @@ docker compose up --build
 ## 영상 입력 복구
 
 - MP4 파일의 끝은 정상 종료로 처리한다.
+- 실시간 입력은 별도 스레드에서 계속 디코딩하고 최신 프레임 하나만 보관한다.
+- YOLO는 최신 프레임만 가져가므로 추론이 느려도 영상 지연이 누적되지 않는다.
 - USB 카메라와 RTSP 같은 실시간 입력은 일시적인 프레임 오류를 짧게 재시도한다.
 - 연속 실패 횟수가 `VIDEO_READ_FAILURE_THRESHOLD`에 도달하면 영상 입력을 닫고
   `VIDEO_RECONNECT_DELAY_SECONDS` 간격으로 다시 연결한다.

@@ -66,6 +66,7 @@ class Settings:
     video_read_failure_threshold: int
     video_read_retry_seconds: float
     video_reconnect_delay_seconds: float
+    video_frame_wait_timeout_seconds: float
     model_path: Path
     model_name: str
     model_imgsz: int
@@ -130,6 +131,9 @@ class Settings:
             video_reconnect_delay_seconds=_as_float(
                 "VIDEO_RECONNECT_DELAY_SECONDS", 2.0
             ),
+            video_frame_wait_timeout_seconds=_as_float(
+                "VIDEO_FRAME_WAIT_TIMEOUT_SECONDS", 2.0
+            ),
             model_path=model_path,
             model_name=os.getenv(
                 "MODEL_NAME", "yolo26n-fish-v5"
@@ -186,6 +190,9 @@ class Settings:
             "VIDEO_READ_RETRY_SECONDS": self.video_read_retry_seconds,
             "VIDEO_RECONNECT_DELAY_SECONDS": (
                 self.video_reconnect_delay_seconds
+            ),
+            "VIDEO_FRAME_WAIT_TIMEOUT_SECONDS": (
+                self.video_frame_wait_timeout_seconds
             ),
         }
         for name, value in positive_values.items():

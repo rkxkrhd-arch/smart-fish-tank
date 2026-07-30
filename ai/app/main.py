@@ -95,6 +95,9 @@ def run(settings: Settings) -> None:
             width=settings.camera_width,
             height=settings.camera_height,
             loop=settings.video_loop,
+            frame_wait_timeout_seconds=(
+                settings.video_frame_wait_timeout_seconds
+            ),
         ) as source:
             LOGGER.info(
                 "Vision pipeline started: source=%s model=%s topic=%s",
