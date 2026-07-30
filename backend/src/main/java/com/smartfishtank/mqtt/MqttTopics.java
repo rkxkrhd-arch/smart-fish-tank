@@ -94,6 +94,48 @@ public final class MqttTopics {
         return BASE + "/ack";
     }
 
+    // ───────────────── Jetson(AI) → BE (BE 는 구독) ─────────────────
+    //
+    // 이 둘만 발행자가 Pico 가 아니라 Jetson 이다(ACL 계정도 jetson_e205 로 다르다).
+    // BE 는 읽기만 한다 — ACL 에 backend_e205 의 write 권한이 없으므로 발행하면 조용히 버려진다.
+
+    /**
+     * Jetson → BE. 비전 분석 결과(<b>5초 주기, retain=false</b>). BE는 구독.
+     *
+     * <p><b>실측 (2026-07-30, EC2 실브로커):</b>
+     * <pre>
+     * {"tankId":1,"detectedAt":"2026-07-30T04:51:54.584Z","activityLevel":0,
+     *  "abnormalBehavior":false,"model":"yolo26n-clownfish-v2",
+     *  "correlationId":"e92a6a5f-320e-4527-acf0-328c8b97961e"}
+     * </pre>
+     *
+     * <p>{@code detectedAt} 은 <b>UTC + {@code Z}</b> 로 정확하다. Pico({@link #telemetry()})와 달리
+     * 시계 보정이 필요 없다 — 같은 코드를 복사해 오면서 9시간 보정을 끌고 오지 말 것.
+     *
+     * <p>{@code abnormalBehavior} 는 발행되지만 <b>백엔드가 저장하지 않는다</b>(2026-07-30 결정,
+     * {@code S15P11E205-107}). {@code vision_result} 의 해당 컬럼은 V20260730_1 에서 DROP 했다.
+     */
+    public static String ai() {
+        return BASE + "/ai";
+    }
+
+    /**
+     * Jetson → BE. 장비 생존 신호(<b>30초 주기, retain=false</b>). BE는 구독.
+     *
+     * <p><b>실측:</b> {@code {"tankId":1,"deviceType":"JETSON","sentAt":"2026-07-30T04:51:54.309Z"}}
+     *
+     * <p>{@link #statusConnection()}({@code status/connection})과 혼동하지 말 것 — 저쪽은 Pico 의
+     * LWT 기반 ONLINE/OFFLINE 이고 retain=true 다. 이쪽은 Jetson 이 주기적으로 밀어 올리는
+     * 생존 신호라 retain 이 없고, 끊기면 <b>메시지가 그냥 안 온다</b>(OFFLINE 통보가 없다).
+     * 그래서 판정은 {@code device.last_seen_at} 의 age 로 한다.
+     *
+     * <p>토픽 이름에 {@code jetson} 이 없다 — 페이로드의 {@code deviceType} 으로 구분한다.
+     * 나중에 Pico 가 같은 토픽을 쓰면 {@code deviceType='RPI5'} 로 들어온다.
+     */
+    public static String heartbeat() {
+        return BASE + "/heartbeat";
+    }
+
     // ───────────────── 계약 v2.0 신규 · BE → Pico (BE 는 발행) ─────────────────
     //
     // 장치 수동 제어는 토픽을 셋으로 나눈다. ACL 은 commands/device/# 와일드카드 한 줄로 커버하지만
