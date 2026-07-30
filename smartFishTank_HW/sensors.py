@@ -14,6 +14,10 @@ def _round(value, digits=4):
     return None if value is None else round(float(value), digits)
 
 
+def _error(source, code, message):
+    return {"source": source, "code": code, "message": str(message)}
+
+
 class DebouncedInput:
     def __init__(self, pin_number, active_low=True, debounce_ms=100):
         self.pin = Pin(pin_number, Pin.IN, Pin.PULL_UP)
@@ -100,34 +104,47 @@ class DS18B20Reader:
 
 class SensorManager:
     def __init__(self):
+        self.init_errors = []
         self.i2c = None
         self.i2c_addresses = []
         self.ads = None
         self.ina = None
         self.color = None
         self.temperature_reader = None
-        self.level_inputs = {
-            "tankNormal": DebouncedInput(
-                config.PIN_LEVEL_TANK_NORMAL,
-                config.LEVEL_ACTIVE_LOW["tankNormal"],
-                config.LEVEL_DEBOUNCE_MS,
-            ),
-            "tankAbnormal": DebouncedInput(
-                config.PIN_LEVEL_TANK_ABNORMAL,
-                config.LEVEL_ACTIVE_LOW["tankAbnormal"],
-                config.LEVEL_DEBOUNCE_MS,
-            ),
-            "freshwaterAvailable": DebouncedInput(
-                config.PIN_LEVEL_FRESHWATER,
-                config.LEVEL_ACTIVE_LOW["freshwaterAvailable"],
-                config.LEVEL_DEBOUNCE_MS,
-            ),
+        self.level_names = (
+            "tankNormal",
+            "tankAbnormal",
+            "freshwaterAvailable",
+        )
+        level_pins = {
+            "tankNormal": config.PIN_LEVEL_TANK_NORMAL,
+            "tankAbnormal": config.PIN_LEVEL_TANK_ABNORMAL,
+            "freshwaterAvailable": config.PIN_LEVEL_FRESHWATER,
         }
+        self.level_inputs = {}
+        for name in self.level_names:
+            try:
+                self.level_inputs[name] = DebouncedInput(
+                    level_pins[name],
+                    config.LEVEL_ACTIVE_LOW[name],
+                    config.LEVEL_DEBOUNCE_MS,
+                )
+            except Exception as error:
+                self.init_errors.append(
+                    _error(
+                        "WATER_LEVEL.%s" % name,
+                        "INIT_FAILED",
+                        error,
+                    )
+                )
         self._init_i2c()
         try:
             self.temperature_reader = DS18B20Reader(config.PIN_DS18B20)
-        except Exception:
+        except Exception as error:
             self.temperature_reader = None
+            self.init_errors.append(
+                _error("DS18B20", "INIT_FAILED", error)
+            )
 
     def _init_i2c(self):
         try:
@@ -138,9 +155,10 @@ class SensorManager:
                 freq=config.I2C0_FREQUENCY,
             )
             self.i2c_addresses = self.i2c.scan()
-        except Exception:
+        except Exception as error:
             self.i2c = None
             self.i2c_addresses = []
+            self.init_errors.append(_error("I2C0", "INIT_FAILED", error))
             return
 
         if config.ADS1115_ADDRESS in self.i2c_addresses:
@@ -151,8 +169,20 @@ class SensorManager:
                     gain=config.ADS1115_GAIN_VOLTS,
                     data_rate=config.ADS1115_DATA_RATE,
                 )
-            except Exception:
+            except Exception as error:
                 self.ads = None
+                self.init_errors.append(
+                    _error("ADS1115", "INIT_FAILED", error)
+                )
+        else:
+            self.init_errors.append(
+                _error(
+                    "ADS1115",
+                    "NOT_FOUND",
+                    "I2C address 0x%02X not found"
+                    % config.ADS1115_ADDRESS,
+                )
+            )
 
         if config.INA3221_ADDRESS in self.i2c_addresses:
             try:
@@ -161,8 +191,20 @@ class SensorManager:
                     config.INA3221_ADDRESS,
                     shunt_ohms=config.INA_SHUNT_OHMS,
                 )
-            except Exception:
+            except Exception as error:
                 self.ina = None
+                self.init_errors.append(
+                    _error("INA3221", "INIT_FAILED", error)
+                )
+        else:
+            self.init_errors.append(
+                _error(
+                    "INA3221",
+                    "NOT_FOUND",
+                    "I2C address 0x%02X not found"
+                    % config.INA3221_ADDRESS,
+                )
+            )
 
         if config.TCS34725_ADDRESS in self.i2c_addresses:
             try:
@@ -172,8 +214,20 @@ class SensorManager:
                     integration_ms=config.TCS34725_INTEGRATION_MS,
                     gain=config.TCS34725_GAIN,
                 )
-            except Exception:
+            except Exception as error:
                 self.color = None
+                self.init_errors.append(
+                    _error("TCS34725", "INIT_FAILED", error)
+                )
+        else:
+            self.init_errors.append(
+                _error(
+                    "TCS34725",
+                    "NOT_FOUND",
+                    "I2C address 0x%02X not found"
+                    % config.TCS34725_ADDRESS,
+                )
+            )
 
     def tick(self):
         for level in self.level_inputs.values():
@@ -199,13 +253,31 @@ class SensorManager:
 
     def _read_levels(self):
         result = {}
-        for name, level in self.level_inputs.items():
-            detected = bool(level.detected())
-            result[name] = {
-                "detected": detected,
-                "rawPinLevel": level.raw(),
-                "valid": True,
-            }
+        for name in self.level_names:
+            level = self.level_inputs.get(name)
+            if level is None:
+                result[name] = {
+                    "detected": None,
+                    "rawPinLevel": None,
+                    "valid": False,
+                    "error": "WATER_LEVEL_NOT_AVAILABLE",
+                }
+                continue
+            try:
+                detected = bool(level.detected())
+                result[name] = {
+                    "detected": detected,
+                    "rawPinLevel": level.raw(),
+                    "valid": True,
+                    "error": None,
+                }
+            except Exception as error:
+                result[name] = {
+                    "detected": None,
+                    "rawPinLevel": None,
+                    "valid": False,
+                    "error": str(error),
+                }
         return result
 
     def _read_ph_input(self):
@@ -302,14 +374,133 @@ class SensorManager:
             }
 
     def read_all(self):
-        self.tick()
-        return {
-            "temperature": self._read_temperature(),
-            "ph": self._read_ph_input(),
-            "waterLevel": self._read_levels(),
-            "ammoniaColor": self._read_ammonia_input(),
-            "ina3221": self._read_ina3221(),
-        }
+        errors = list(self.init_errors)
+        try:
+            self.tick()
+        except Exception as error:
+            errors.append(_error("SENSORS", "TICK_FAILED", error))
+
+        readers = (
+            (
+                "temperature",
+                "DS18B20",
+                self._read_temperature,
+                {
+                    "value": None,
+                    "unit": "C",
+                    "valid": False,
+                    "error": "UNEXPECTED_READ_ERROR",
+                },
+            ),
+            (
+                "ph",
+                "ADS1115",
+                self._read_ph_input,
+                {
+                    "value": None,
+                    "unit": "pH",
+                    "voltage": None,
+                    "rawAdc": None,
+                    "valid": False,
+                    "calibrated": False,
+                    "error": "UNEXPECTED_READ_ERROR",
+                },
+            ),
+            (
+                "waterLevel",
+                "WATER_LEVEL",
+                self._read_levels,
+                {
+                    name: {
+                        "detected": None,
+                        "rawPinLevel": None,
+                        "valid": False,
+                        "error": "UNEXPECTED_READ_ERROR",
+                    }
+                    for name in self.level_names
+                },
+            ),
+            (
+                "ammoniaColor",
+                "TCS34725",
+                self._read_ammonia_input,
+                {
+                    "valid": False,
+                    "calibrated": False,
+                    "stage": None,
+                    "confirmed": False,
+                    "classificationStatus": "SENSOR_INVALID",
+                    "raw": None,
+                    "error": "UNEXPECTED_READ_ERROR",
+                },
+            ),
+            (
+                "ina3221",
+                "INA3221",
+                self._read_ina3221,
+                {
+                    "connected": self.ina is not None,
+                    "readSuccess": False,
+                    "address": "0x%02X" % config.INA3221_ADDRESS,
+                    "channels": [],
+                    "error": "UNEXPECTED_READ_ERROR",
+                },
+            ),
+        )
+
+        result = {}
+        for key, source, reader, fallback in readers:
+            try:
+                result[key] = reader()
+            except Exception as error:
+                fallback["error"] = str(error)
+                result[key] = fallback
+                errors.append(_error(source, "READ_FAILED", error))
+
+        if not result["temperature"].get("valid"):
+            errors.append(
+                _error(
+                    "DS18B20",
+                    "READ_INVALID",
+                    result["temperature"].get("error"),
+                )
+            )
+        if not result["ph"].get("valid"):
+            errors.append(
+                _error(
+                    "ADS1115",
+                    "READ_INVALID",
+                    result["ph"].get("error"),
+                )
+            )
+        for name, level in result["waterLevel"].items():
+            if not level.get("valid"):
+                errors.append(
+                    _error(
+                        "WATER_LEVEL.%s" % name,
+                        "READ_INVALID",
+                        level.get("error"),
+                    )
+                )
+        if not result["ammoniaColor"].get("valid"):
+            errors.append(
+                _error(
+                    "TCS34725",
+                    "READ_INVALID",
+                    result["ammoniaColor"].get("error"),
+                )
+            )
+        if not result["ina3221"].get("readSuccess"):
+            errors.append(
+                _error(
+                    "INA3221",
+                    "READ_INVALID",
+                    result["ina3221"].get("error"),
+                )
+            )
+
+        result["errors"] = errors
+        return result
 
     def address_strings(self):
         return ["0x%02X" % value for value in self.i2c_addresses]
