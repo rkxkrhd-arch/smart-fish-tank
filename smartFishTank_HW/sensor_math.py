@@ -1,5 +1,7 @@
 """Pure sensor conversion helpers."""
 
+AMMONIA_STAGES = ("SAFE", "ALERT", "ALARM", "TOXIC")
+
 
 def median(values):
     ordered = sorted(values)
@@ -20,3 +22,20 @@ def voltage_to_ph(voltage_v, neutral_mv, acid_mv):
         raise ValueError("invalid pH calibration points")
     value = 7.0 + 3.0 * (measured_mv - neutral_mv) / denominator
     return max(0.0, min(14.0, value))
+
+
+def color_distance(raw, profile):
+    red_delta = (
+        float(raw["redRatio"]) - float(profile["redRatio"])
+    )
+    green_delta = (
+        float(raw["greenRatio"]) - float(profile["greenRatio"])
+    )
+    blue_delta = (
+        float(raw["blueRatio"]) - float(profile["blueRatio"])
+    )
+    return (
+        red_delta * red_delta
+        + green_delta * green_delta
+        + blue_delta * blue_delta
+    ) ** 0.5
