@@ -25,8 +25,14 @@ class MqttTopicsTest {
 
     private static final String NAMESPACE = "smartfishtank/e205/";
 
-    /** 계약 v2.0 실사용 토픽 수. Jetson(ai/heartbeat)은 BE 가 발행하지 않으므로 제외. */
-    private static final int CONTRACT_TOPIC_COUNT = 13;
+    /**
+     * 계약 v2.0 실사용 토픽 수.
+     *
+     * <p>13 → 15 (2026-07-30, {@code S15P11E205-142}·{@code -143}): Jetson 의 {@code ai}·{@code heartbeat}
+     * 를 추가했다. BE 가 <b>발행</b>하지 않는다는 이유로 빠져 있었지만 <b>구독은 한다</b> —
+     * 구독 토픽도 오타가 나면 똑같이 조용히 실패하므로 고정 대상이다.
+     */
+    private static final int CONTRACT_TOPIC_COUNT = 15;
 
     @Test
     @DisplayName("토픽 계약 문자열 고정 — 완전 리터럴 대조")
@@ -59,6 +65,15 @@ class MqttTopicsTest {
             softly.assertThat(MqttTopics.commandResult())
                     .as("급여 명령 최종 결과")
                     .isEqualTo("smartfishtank/e205/commands/result");
+
+            // ── Jetson(AI) → BE (BE 는 구독) ──
+            softly.assertThat(MqttTopics.ai())
+                    .as("비전 분석 결과 5초 주기")
+                    .isEqualTo("smartfishtank/e205/ai");
+
+            softly.assertThat(MqttTopics.heartbeat())
+                    .as("Jetson 생존 신호 30초 주기 — retain 아님")
+                    .isEqualTo("smartfishtank/e205/heartbeat");
 
             // ── BE → Pico (BE 는 발행) ──
             softly.assertThat(MqttTopics.feederCommand())
