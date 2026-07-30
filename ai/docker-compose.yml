@@ -1,0 +1,13 @@
+services:
+  vision:
+    build:
+      context: .
+      args:
+        BASE_IMAGE: ${AI_BASE_IMAGE:-ultralytics/ultralytics:latest-jetson-jetpack6}
+    container_name: smart-fishtank-ai
+    runtime: nvidia
+    restart: unless-stopped
+    env_file:
+      - .env
+    volumes:
+      - ./models:/opt/smart-fishtank-ai/models:ro
