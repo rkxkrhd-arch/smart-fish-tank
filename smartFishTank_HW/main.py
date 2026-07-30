@@ -73,6 +73,25 @@ def _confirmed_ammonia(ammonia):
     return stage
 
 
+def _has_exact_fields(value, expected_fields):
+    return (
+        isinstance(value, dict)
+        and len(value) == len(expected_fields)
+        and all(name in value for name in expected_fields)
+    )
+
+
+def _validate_compact_payload(payload):
+    if not _has_exact_fields(payload, topics.TELEMETRY_FIELDS):
+        raise ValueError("unexpected telemetry payload fields")
+    if not _has_exact_fields(
+        payload.get("waterLevel"),
+        topics.WATER_LEVEL_FIELDS,
+    ):
+        raise ValueError("unexpected water-level payload fields")
+    return payload
+
+
 def _sensor_health(sensor_values):
     levels = sensor_values.get("waterLevel", {})
     return {
@@ -169,10 +188,10 @@ class SmartFishTankApplication:
             reconnect_max_ms=config.MQTT_RECONNECT_MAX_MS,
         )
 
-    def _build_payload(self, sensor_values):
+    def _build_compact_payload(self, sensor_values):
         self.sequence += 1
         levels = sensor_values.get("waterLevel", {})
-        return {
+        payload = {
             "sequence": self.sequence,
             "measuredAt": iso8601_kst(),
             "temperature": _valid_value(sensor_values.get("temperature")),
@@ -191,6 +210,7 @@ class SmartFishTankApplication:
                 sensor_values.get("ammoniaColor")
             ),
         }
+        return _validate_compact_payload(payload)
 
     def run(self):
         _log(
@@ -227,7 +247,7 @@ class SmartFishTankApplication:
                         "sensor_read_failed",
                         reason=error,
                     )
-                payload = self._build_payload(sensor_values)
+                payload = self._build_compact_payload(sensor_values)
                 health = _sensor_health(sensor_values)
                 _log(
                     (
