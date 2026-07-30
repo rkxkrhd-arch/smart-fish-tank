@@ -5,9 +5,11 @@ import time
 from machine import I2C, Pin
 
 import config
+from calibration import load_calibration
 from drivers.ads1115 import ADS1115
 from drivers.ina3221 import INA3221
 from drivers.tcs34725 import TCS34725
+from sensor_math import median, voltage_to_ph
 
 
 def _round(value, digits=4):
@@ -104,6 +106,7 @@ class DS18B20Reader:
 
 class SensorManager:
     def __init__(self):
+        self.calibration = load_calibration()
         self.init_errors = []
         self.i2c = None
         self.i2c_addresses = []
@@ -281,6 +284,8 @@ class SensorManager:
         return result
 
     def _read_ph_input(self):
+        ph_config = self.calibration.get("ph", {})
+        calibrated = bool(ph_config.get("calibrated", False))
         if self.ads is None:
             return {
                 "value": None,
@@ -288,20 +293,44 @@ class SensorManager:
                 "voltage": None,
                 "rawAdc": None,
                 "valid": False,
-                "calibrated": False,
+                "calibrated": calibrated,
                 "error": "ADS1115_NOT_AVAILABLE",
             }
         try:
-            raw = self.ads.read_raw(config.ADS1115_PH_CHANNEL)
+            raw_values = []
+            for _ in range(config.PH_SAMPLE_COUNT):
+                raw_values.append(
+                    self.ads.read_raw(config.ADS1115_PH_CHANNEL)
+                )
+            raw = median(raw_values)
             voltage = self.ads.raw_to_voltage(raw)
+            if not (
+                config.PH_MIN_VALID_OUTPUT_V
+                <= voltage
+                <= config.PH_MAX_VALID_OUTPUT_V
+            ):
+                raise ValueError(
+                    "pH voltage out of valid range: %.4fV" % voltage
+                )
+
+            value = None
+            error = "PH_NOT_CALIBRATED"
+            if calibrated:
+                value = voltage_to_ph(
+                    voltage,
+                    ph_config.get("neutralMv"),
+                    ph_config.get("acidMv"),
+                )
+                error = None
+
             return {
-                "value": None,
+                "value": _round(value, 2),
                 "unit": "pH",
                 "voltage": _round(voltage, 4),
                 "rawAdc": int(raw),
                 "valid": True,
-                "calibrated": False,
-                "error": "PH_NOT_CALIBRATED",
+                "calibrated": calibrated,
+                "error": error,
             }
         except Exception as error:
             return {
@@ -310,7 +339,7 @@ class SensorManager:
                 "voltage": None,
                 "rawAdc": None,
                 "valid": False,
-                "calibrated": False,
+                "calibrated": calibrated,
                 "error": str(error),
             }
 
