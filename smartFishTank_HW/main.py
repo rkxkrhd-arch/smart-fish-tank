@@ -34,6 +34,16 @@ def _due(now, previous, interval):
     return time.ticks_diff(now, previous) >= int(interval)
 
 
+def _telemetry_publish_policy():
+    qos = int(config.TELEMETRY_QOS)
+    retain = bool(config.TELEMETRY_RETAIN)
+    if qos != 1:
+        raise RuntimeError("telemetry must use MQTT QoS 1")
+    if not retain:
+        raise RuntimeError("telemetry must be retained")
+    return qos, retain
+
+
 def _valid_value(sensor, field="value", require_calibrated=False):
     if not sensor or not sensor.get("valid"):
         return None
@@ -130,6 +140,10 @@ def _empty_sensor_values(error):
 class SmartFishTankApplication:
     def __init__(self):
         self.sequence = 0
+        (
+            self.telemetry_qos,
+            self.telemetry_retain,
+        ) = _telemetry_publish_policy()
         self.sensor_manager = SensorManager()
 
         self.wifi = WiFiManager(
@@ -184,6 +198,8 @@ class SmartFishTankApplication:
             "firmware_started",
             firmware=config.PROJECT_VERSION,
             mode="sensing-only",
+            telemetryQos=self.telemetry_qos,
+            telemetryRetain=self.telemetry_retain,
         )
 
         last_publish = time.ticks_add(
@@ -238,8 +254,8 @@ class SmartFishTankApplication:
                 published = self.mqtt.publish_json(
                     topics.TELEMETRY,
                     payload,
-                    qos=config.TELEMETRY_QOS,
-                    retain=config.TELEMETRY_RETAIN,
+                    qos=self.telemetry_qos,
+                    retain=self.telemetry_retain,
                 )
                 if published:
                     _log(
