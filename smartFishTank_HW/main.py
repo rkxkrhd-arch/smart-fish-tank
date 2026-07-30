@@ -289,6 +289,8 @@ class SmartFishTankApplication:
                     _log(
                         "ERROR",
                         "mqtt_publish_failed",
+                        failureCount=self.mqtt.publish_failures,
+                        reason=self.mqtt.last_publish_error,
                         sequence=payload["sequence"],
                         topic=topics.TELEMETRY,
                     )

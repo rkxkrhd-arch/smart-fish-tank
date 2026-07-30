@@ -17,6 +17,13 @@ class MQTTProtocolError(Exception):
     pass
 
 
+def _log(level, event, **fields):
+    parts = ["[%s]" % level, event]
+    for key in sorted(fields):
+        parts.append("%s=%s" % (key, fields[key]))
+    print(" ".join(parts))
+
+
 def _bytes(value):
     if value is None:
         return None
@@ -449,7 +456,7 @@ class WiFiManager:
                 self.disconnect()
                 raise OSError("Wi-Fi connection timed out")
             time.sleep_ms(200)
-        print("Wi-Fi connected:", self.ip_address())
+        _log("INFO", "wifi_connected", ip=self.ip_address())
         return True
 
     def disconnect(self):
@@ -526,6 +533,9 @@ class ManagedMQTT:
         self.retry_delay_ms = self.reconnect_min_ms
         self.next_retry_ms = time.ticks_ms()
         self.last_disconnect_reason = None
+        self.connection_failures = 0
+        self.publish_failures = 0
+        self.last_publish_error = None
         self.last_io_ms = time.ticks_ms()
 
     def set_callback(self, callback):
@@ -556,6 +566,17 @@ class ManagedMQTT:
         self.retry_delay_ms = min(
             self.retry_delay_ms * 2,
             self.reconnect_max_ms,
+        )
+        self.connection_failures += 1
+        _log(
+            "WARNING",
+            "mqtt_reconnect_scheduled",
+            failureCount=self.connection_failures,
+            reason=self.last_disconnect_reason,
+            retryDelayMs=time.ticks_diff(
+                self.next_retry_ms,
+                time.ticks_ms(),
+            ),
         )
 
     def connect(self):
@@ -596,7 +617,9 @@ class ManagedMQTT:
         self.retry_delay_ms = self.reconnect_min_ms
         self.next_retry_ms = time.ticks_ms()
         self.last_disconnect_reason = None
+        self.connection_failures = 0
         self.last_io_ms = time.ticks_ms()
+        _log("INFO", "mqtt_connected", port=self.port)
         if self.connected_callback:
             self.connected_callback()
         if not self.connected or self.client is None:
@@ -615,7 +638,6 @@ class ManagedMQTT:
             ):
                 try:
                     self.connect()
-                    print("MQTT connected to %s:%d" % (self.server, self.port))
                 except Exception as error:
                     self._mark_disconnected(error)
             return
@@ -637,8 +659,21 @@ class ManagedMQTT:
             self.feed_watchdog()
             self.client.publish(topic, message, retain=retain, qos=qos)
             self.last_io_ms = time.ticks_ms()
+            self.publish_failures = 0
+            self.last_publish_error = None
             return True
         except Exception as error:
+            self.publish_failures += 1
+            self.last_publish_error = str(error)
+            _log(
+                "ERROR",
+                "mqtt_publish_failed",
+                failureCount=self.publish_failures,
+                qos=qos,
+                reason=self.last_publish_error,
+                retain=bool(retain),
+                topic=topic,
+            )
             self._mark_disconnected(error)
             return False
 
