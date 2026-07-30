@@ -82,6 +82,7 @@ MQTT_KEEPALIVE_SECONDS = 30
 MQTT_RECONNECT_MIN_MS = 1_000
 MQTT_RECONNECT_MAX_MS = 30_000
 MQTT_SOCKET_TIMEOUT_SECONDS = 10
+WIFI_CONNECT_TIMEOUT_MS = 20_000
 
 # ---------------------------------------------------------------------------
 # Time synchronization

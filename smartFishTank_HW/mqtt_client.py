@@ -1,7 +1,7 @@
-"""Dependency-free MQTT 3.1.1 client for MicroPython.
+"""Dependency-free MQTT 3.1.1 client and reconnect manager for MicroPython.
 
 Supports username/password, LWT, QoS 0/1, retained messages, subscriptions,
-non-blocking message checks, Wi-Fi connection, and optional TLS.
+non-blocking message checks, Wi-Fi recovery, and optional TLS.
 """
 
 import time
@@ -15,6 +15,13 @@ except ImportError:
 
 class MQTTProtocolError(Exception):
     pass
+
+
+def _log(level, event, **fields):
+    parts = ["[%s]" % level, event]
+    for key in sorted(fields):
+        parts.append("%s=%s" % (key, fields[key]))
+    print(" ".join(parts))
 
 
 def _bytes(value):
@@ -446,9 +453,10 @@ class WiFiManager:
         while not self.is_connected():
             self.feed_watchdog()
             if time.ticks_diff(time.ticks_ms(), started) >= timeout_ms:
+                self.disconnect()
                 raise OSError("Wi-Fi connection timed out")
             time.sleep_ms(200)
-        print("Wi-Fi connected:", self.ip_address())
+        _log("INFO", "wifi_connected", ip=self.ip_address())
         return True
 
     def disconnect(self):
@@ -490,6 +498,7 @@ class ManagedMQTT:
         will_payload=None,
         reconnect_min_ms=1000,
         reconnect_max_ms=30000,
+        wifi_connect_timeout_ms=20000,
         feed_watchdog=None,
     ):
         self.wifi = wifi
@@ -506,13 +515,27 @@ class ManagedMQTT:
         self.tls_verify = bool(tls_verify)
         self.will_topic = will_topic
         self.will_payload = will_payload
+        self.reconnect_min_ms = max(1, int(reconnect_min_ms))
+        self.reconnect_max_ms = max(
+            self.reconnect_min_ms,
+            int(reconnect_max_ms),
+        )
+        self.wifi_connect_timeout_ms = max(
+            1,
+            int(wifi_connect_timeout_ms),
+        )
         self.feed_watchdog = feed_watchdog or (lambda: None)
         self.callback = None
         self.connected_callback = None
         self.client = None
         self.connected = False
         self.subscriptions = []
-        self.connect_attempted = False
+        self.retry_delay_ms = self.reconnect_min_ms
+        self.next_retry_ms = time.ticks_ms()
+        self.last_disconnect_reason = None
+        self.connection_failures = 0
+        self.publish_failures = 0
+        self.last_publish_error = None
         self.last_io_ms = time.ticks_ms()
 
     def set_callback(self, callback):
@@ -529,17 +552,37 @@ class ManagedMQTT:
             self.subscriptions.append(item)
 
     def _mark_disconnected(self, reason=None):
-        if reason:
-            print("MQTT disconnected:", reason)
         if self.client is not None:
             self.client.close()
         self.client = None
         self.connected = False
+        self.last_disconnect_reason = (
+            None if reason is None else str(reason)
+        )
+        self.next_retry_ms = time.ticks_add(
+            time.ticks_ms(),
+            self.retry_delay_ms,
+        )
+        self.retry_delay_ms = min(
+            self.retry_delay_ms * 2,
+            self.reconnect_max_ms,
+        )
+        self.connection_failures += 1
+        _log(
+            "WARNING",
+            "mqtt_reconnect_scheduled",
+            failureCount=self.connection_failures,
+            reason=self.last_disconnect_reason,
+            retryDelayMs=time.ticks_diff(
+                self.next_retry_ms,
+                time.ticks_ms(),
+            ),
+        )
 
     def connect(self):
         self.feed_watchdog()
         if not self.wifi.is_connected():
-            self.wifi.connect(20_000)
+            self.wifi.connect(self.wifi_connect_timeout_ms)
         self.feed_watchdog()
 
         client = MQTTClient(
@@ -571,8 +614,12 @@ class ManagedMQTT:
 
         self.client = client
         self.connected = True
-        self.connect_attempted = True
+        self.retry_delay_ms = self.reconnect_min_ms
+        self.next_retry_ms = time.ticks_ms()
+        self.last_disconnect_reason = None
+        self.connection_failures = 0
         self.last_io_ms = time.ticks_ms()
+        _log("INFO", "mqtt_connected", port=self.port)
         if self.connected_callback:
             self.connected_callback()
         if not self.connected or self.client is None:
@@ -585,11 +632,12 @@ class ManagedMQTT:
             self._mark_disconnected("Wi-Fi offline")
 
         if not self.connected or self.client is None:
-            if allow_reconnect and not self.connect_attempted:
-                self.connect_attempted = True
+            if (
+                allow_reconnect
+                and time.ticks_diff(now, self.next_retry_ms) >= 0
+            ):
                 try:
                     self.connect()
-                    print("MQTT connected to %s:%d" % (self.server, self.port))
                 except Exception as error:
                     self._mark_disconnected(error)
             return
@@ -611,8 +659,21 @@ class ManagedMQTT:
             self.feed_watchdog()
             self.client.publish(topic, message, retain=retain, qos=qos)
             self.last_io_ms = time.ticks_ms()
+            self.publish_failures = 0
+            self.last_publish_error = None
             return True
         except Exception as error:
+            self.publish_failures += 1
+            self.last_publish_error = str(error)
+            _log(
+                "ERROR",
+                "mqtt_publish_failed",
+                failureCount=self.publish_failures,
+                qos=qos,
+                reason=self.last_publish_error,
+                retain=bool(retain),
+                topic=topic,
+            )
             self._mark_disconnected(error)
             return False
 
@@ -626,7 +687,8 @@ class ManagedMQTT:
 
     def force_reconnect(self):
         self._mark_disconnected("forced reconnect")
-        self.connect_attempted = False
+        self.retry_delay_ms = self.reconnect_min_ms
+        self.next_retry_ms = time.ticks_ms()
 
 
 def default_client_id(prefix="pico"):

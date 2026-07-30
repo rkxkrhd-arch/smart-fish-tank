@@ -186,6 +186,7 @@ class SmartFishTankApplication:
             client_key=getattr(secrets, "MQTT_CLIENT_KEY", None),
             reconnect_min_ms=config.MQTT_RECONNECT_MIN_MS,
             reconnect_max_ms=config.MQTT_RECONNECT_MAX_MS,
+            wifi_connect_timeout_ms=config.WIFI_CONNECT_TIMEOUT_MS,
         )
 
     def _build_compact_payload(self, sensor_values):
@@ -288,6 +289,8 @@ class SmartFishTankApplication:
                     _log(
                         "ERROR",
                         "mqtt_publish_failed",
+                        failureCount=self.mqtt.publish_failures,
+                        reason=self.mqtt.last_publish_error,
                         sequence=payload["sequence"],
                         topic=topics.TELEMETRY,
                     )
