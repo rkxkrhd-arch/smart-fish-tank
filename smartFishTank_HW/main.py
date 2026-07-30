@@ -84,6 +84,49 @@ def _sensor_health(sensor_values):
     }
 
 
+def _empty_sensor_values(error):
+    unavailable = str(error)
+    return {
+        "temperature": {
+            "value": None,
+            "valid": False,
+            "error": unavailable,
+        },
+        "ph": {
+            "value": None,
+            "valid": False,
+            "calibrated": False,
+            "error": unavailable,
+        },
+        "waterLevel": {
+            name: {
+                "detected": None,
+                "valid": False,
+                "error": unavailable,
+            }
+            for name in (
+                "tankNormal",
+                "tankAbnormal",
+                "freshwaterAvailable",
+            )
+        },
+        "ammoniaColor": {
+            "stage": None,
+            "valid": False,
+            "calibrated": False,
+            "confirmed": False,
+            "error": unavailable,
+        },
+        "errors": [
+            {
+                "source": "SENSORS",
+                "code": "READ_ALL_FAILED",
+                "message": unavailable,
+            }
+        ],
+    }
+
+
 class SmartFishTankApplication:
     def __init__(self):
         self.sequence = 0
@@ -159,13 +202,26 @@ class SmartFishTankApplication:
 
             if _due(now, last_publish, config.TELEMETRY_INTERVAL_MS):
                 last_publish = now
-                sensor_values = self.sensor_manager.read_all()
+                try:
+                    sensor_values = self.sensor_manager.read_all()
+                except Exception as error:
+                    sensor_values = _empty_sensor_values(error)
+                    _log(
+                        "ERROR",
+                        "sensor_read_failed",
+                        reason=error,
+                    )
                 payload = self._build_payload(sensor_values)
                 health = _sensor_health(sensor_values)
                 _log(
-                    "INFO",
+                    (
+                        "WARNING"
+                        if sensor_values.get("errors")
+                        else "INFO"
+                    ),
                     "sensor_measurement_completed",
                     ammonia=health["ammonia"],
+                    errorCount=len(sensor_values.get("errors", [])),
                     ph=health["ph"],
                     sequence=payload["sequence"],
                     temperature=health["temperature"],
