@@ -88,6 +88,7 @@ def run(settings: Settings) -> None:
         next_inference = time.monotonic()
         next_report = time.monotonic() + settings.report_interval_seconds
         topic = vision_topic(settings.tank_key)
+        consecutive_read_failures = 0
 
         with VideoSource(
             settings.video_source,
@@ -110,9 +111,60 @@ def run(settings: Settings) -> None:
 
                 ok, frame = source.read()
                 if not ok:
-                    LOGGER.warning("Video source ended or frame read failed")
-                    break
+                    if not source.reconnectable:
+                        LOGGER.info(
+                            "Video file ended: %s", settings.video_source
+                        )
+                        break
 
+                    consecutive_read_failures += 1
+                    if (
+                        consecutive_read_failures
+                        < settings.video_read_failure_threshold
+                    ):
+                        LOGGER.warning(
+                            "Video frame read failed (%s/%s); retrying in %.1fs",
+                            consecutive_read_failures,
+                            settings.video_read_failure_threshold,
+                            settings.video_read_retry_seconds,
+                        )
+                        stop.wait(settings.video_read_retry_seconds)
+                        next_inference = time.monotonic()
+                        continue
+
+                    LOGGER.warning(
+                        "Video frame read failed %s consecutive times; "
+                        "reconnecting source",
+                        consecutive_read_failures,
+                    )
+                    while not stop.is_set():
+                        if stop.wait(settings.video_reconnect_delay_seconds):
+                            break
+                        try:
+                            source.reopen()
+                        except RuntimeError as exc:
+                            LOGGER.warning(
+                                "Video source reconnect failed: %s; "
+                                "retrying in %.1fs",
+                                exc,
+                                settings.video_reconnect_delay_seconds,
+                            )
+                            continue
+
+                        LOGGER.info(
+                            "Video source reconnected: %s",
+                            settings.video_source,
+                        )
+                        consecutive_read_failures = 0
+                        next_inference = time.monotonic()
+                        next_report = (
+                            time.monotonic()
+                            + settings.report_interval_seconds
+                        )
+                        break
+                    continue
+
+                consecutive_read_failures = 0
                 observed_at = datetime.now(timezone.utc)
                 observation = pipeline.process(
                     frame, observed_at=observed_at

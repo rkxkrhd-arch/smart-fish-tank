@@ -22,7 +22,7 @@ MP4 / USB / RTSP
   "detectedAt": "2026-07-29T06:30:05.000Z",
   "activityLevel": 42,
   "abnormalBehavior": false,
-  "model": "yolo26n-clownfish-v2",
+  "model": "yolo26n-fish-v5",
   "correlationId": "79574a64-0545-4d12-b98e-d31467f179d5"
 }
 ```
@@ -79,6 +79,15 @@ docker compose up --build
 
 `activityLevel`의 0~100 변환 기준과 이상행동 임계값은 실제 어항 영상을 수집한
 후 조정해야 한다.
+
+## 영상 입력 복구
+
+- MP4 파일의 끝은 정상 종료로 처리한다.
+- USB 카메라와 RTSP 같은 실시간 입력은 일시적인 프레임 오류를 짧게 재시도한다.
+- 연속 실패 횟수가 `VIDEO_READ_FAILURE_THRESHOLD`에 도달하면 영상 입력을 닫고
+  `VIDEO_RECONNECT_DELAY_SECONDS` 간격으로 다시 연결한다.
+- 영상 재연결 중에도 MQTT 연결과 하트비트 스레드는 유지한다.
+- RTSP는 `OPENCV_FFMPEG_CAPTURE_OPTIONS=rtsp_transport;tcp` 사용을 권장한다.
 
 ## 테스트
 

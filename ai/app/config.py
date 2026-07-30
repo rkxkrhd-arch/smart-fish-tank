@@ -63,6 +63,9 @@ class Settings:
     video_loop: bool
     camera_width: int
     camera_height: int
+    video_read_failure_threshold: int
+    video_read_retry_seconds: float
+    video_reconnect_delay_seconds: float
     model_path: Path
     model_name: str
     model_imgsz: int
@@ -118,9 +121,18 @@ class Settings:
             video_loop=_as_bool("VIDEO_LOOP", False),
             camera_width=_as_int("CAMERA_WIDTH", 1920),
             camera_height=_as_int("CAMERA_HEIGHT", 1080),
+            video_read_failure_threshold=_as_int(
+                "VIDEO_READ_FAILURE_THRESHOLD", 5
+            ),
+            video_read_retry_seconds=_as_float(
+                "VIDEO_READ_RETRY_SECONDS", 0.2
+            ),
+            video_reconnect_delay_seconds=_as_float(
+                "VIDEO_RECONNECT_DELAY_SECONDS", 2.0
+            ),
             model_path=model_path,
             model_name=os.getenv(
-                "MODEL_NAME", "yolo26n-clownfish-v2"
+                "MODEL_NAME", "yolo26n-fish-v5"
             ).strip(),
             model_imgsz=_as_int("MODEL_IMGSZ", 640),
             model_confidence=_as_float("MODEL_CONFIDENCE", 0.40),
@@ -171,7 +183,15 @@ class Settings:
             "MQTT_HEARTBEAT_INTERVAL_SECONDS": (
                 self.mqtt_heartbeat_interval_seconds
             ),
+            "VIDEO_READ_RETRY_SECONDS": self.video_read_retry_seconds,
+            "VIDEO_RECONNECT_DELAY_SECONDS": (
+                self.video_reconnect_delay_seconds
+            ),
         }
         for name, value in positive_values.items():
             if value <= 0:
                 raise ValueError(f"{name} must be greater than zero")
+        if self.video_read_failure_threshold <= 0:
+            raise ValueError(
+                "VIDEO_READ_FAILURE_THRESHOLD must be greater than zero"
+            )

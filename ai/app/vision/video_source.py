@@ -10,6 +10,23 @@ def _opencv_source(source: str) -> str | int:
     return int(stripped) if stripped.isdigit() else stripped
 
 
+def is_reconnectable_source(source: str) -> bool:
+    """Return whether a source is expected to keep producing live frames."""
+    normalized = source.strip().lower()
+    return normalized.isdigit() or normalized.startswith(
+        (
+            "/dev/video",
+            "rtsp://",
+            "rtsps://",
+            "http://",
+            "https://",
+            "tcp://",
+            "udp://",
+            "v4l2://",
+        )
+    )
+
+
 class VideoSource:
     def __init__(
         self,
@@ -26,12 +43,17 @@ class VideoSource:
         self._cv2: Any | None = None
         self._capture: Any | None = None
 
+    @property
+    def reconnectable(self) -> bool:
+        return is_reconnectable_source(self.source)
+
     def open(self) -> "VideoSource":
         try:
             import cv2
         except ImportError as exc:
             raise RuntimeError("OpenCV is required to open a video source") from exc
 
+        self.close()
         capture = cv2.VideoCapture(_opencv_source(self.source))
         if self.width:
             capture.set(cv2.CAP_PROP_FRAME_WIDTH, self.width)
@@ -46,6 +68,10 @@ class VideoSource:
         self._cv2 = cv2
         self._capture = capture
         return self
+
+    def reopen(self) -> "VideoSource":
+        """Release and reopen a live source after a read failure."""
+        return self.open()
 
     def read(self) -> tuple[bool, Any | None]:
         if self._capture is None:
@@ -71,4 +97,3 @@ class VideoSource:
 
     def __exit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
         self.close()
-

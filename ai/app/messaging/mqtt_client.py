@@ -111,8 +111,7 @@ class MqttPublisher:
         _properties: Any,
     ) -> None:
         self._connected.clear()
-        if reason_code:
+        if getattr(reason_code, "is_failure", False):
             LOGGER.warning("MQTT disconnected; reconnecting: %s", reason_code)
         else:
-            LOGGER.info("MQTT disconnected")
-
+            LOGGER.info("MQTT disconnected: %s", reason_code)
