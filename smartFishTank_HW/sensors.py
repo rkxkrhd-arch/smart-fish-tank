@@ -274,10 +274,19 @@ class SensorManager:
                 }
                 continue
             try:
-                detected = bool(level.detected())
+                detected = level.detected()
+                raw_pin_level = level.raw()
+                if detected is not True and detected is not False:
+                    raise ValueError("water-level detected value must be boolean")
+                if (
+                    not isinstance(raw_pin_level, int)
+                    or isinstance(raw_pin_level, bool)
+                    or raw_pin_level not in (0, 1)
+                ):
+                    raise ValueError("water-level raw pin value must be 0 or 1")
                 result[name] = {
                     "detected": detected,
-                    "rawPinLevel": level.raw(),
+                    "rawPinLevel": raw_pin_level,
                     "valid": True,
                     "error": None,
                 }
