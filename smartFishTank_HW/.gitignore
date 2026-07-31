@@ -11,6 +11,9 @@ feeder_schedules.json
 processed_commands.json
 scheduler_state.json
 critical_outbox.json
+control_config.json
+control_config.json.tmp
+control_config.json.bak
 
 # Python 임시 파일
 __pycache__/
