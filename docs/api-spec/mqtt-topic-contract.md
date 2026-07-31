@@ -30,7 +30,7 @@
 ### Pico → 백엔드 (백엔드가 구독)
 | 토픽 | QoS | retain | 프론트 공유 | EC2 ACL | 용도 |
 |---|:---:|:---:|:---:|:---:|---|
-| `smartfishtank/e205/telemetry` | **1** ⚠️ | **✓** ⚠️ | O | ✅ 있음 | 센서값. **QoS 1 · retain=true** (07-30 실측). QoS 0·retain=false 요청 **미반영** — 재요청 대기 |
+| `smartfishtank/e205/telemetry` | **1** ⚠️ | **✓** ⚠️ | O | ✅ 있음 | 센서값. **QoS 1 · retain=true 확정** (07-31). 코드·와이어 양쪽 검증 완료. DUP 재전송이 없어 QoS 를 낮출 실익이 없어 **재요청하지 않는다** |
 | `smartfishtank/e205/state` | 1 | ✓ | O | ❌ 대기 | 출력·기능·자동제어 상태 |
 | `smartfishtank/e205/status/connection` | 1 | ✓ | O | ❌ 대기 | Pico ONLINE/OFFLINE, **LWT**(후순위) |
 | `smartfishtank/e205/status/feeder` | 1 | ✓ | O | ✅ 있음 | 급여기 상태 |

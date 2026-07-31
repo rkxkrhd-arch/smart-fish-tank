@@ -5,7 +5,7 @@
 > 변경 근거 diff: [`erd-diff-report.md`](./erd-diff-report.md)
 >
 > **contract-first:** FE(React Native)와 BE가 이 계약을 보고 병렬 구현한다. ERD 19개 테이블·아키텍처 피벗(**무거운 스냅샷 JPEG 폐기** → LLM `ai_report`) 반영 완료.
-> **Jetson=Option A 확정(2026-07-22):** 비전결과(활동량·개체수(항상 1, 단일 개체 가정·비전 미산출)=구조화 데이터)는 MQTT `/vision`으로 **유지**. `vision_result` 저장·`GET /vision/history`·`GET /camera` 인가 반영. 정합 상세는 [`interface-alignment.md`](./interface-alignment.md) 부록.
+> **Jetson=Option A 확정(2026-07-22):** 비전결과(활동량·개체수(**발행하지 않음 — 항상 NULL**)=구조화 데이터)는 MQTT `/ai`으로 **유지**. `vision_result` 저장·`GET /vision/history`·`GET /camera` 인가 반영. 정합 상세는 [`interface-alignment.md`](./interface-alignment.md) 부록.
 
 ---
 
@@ -15,8 +15,8 @@
 |---|---|---|
 | 1 | 네이밍 | 물리장치 = **`/actuators`**, 이력 = **`/actuators/events`** (device 3중 의미 충돌 제거) |
 | 2 | 스냅샷 | **증거 스냅샷(JPEG) 삭제** — `POST /ingest/snapshots`, `GET .../snapshots` (무거운 이미지 폐기). ⚠️ **`/camera`는 Option A로 부활**(아래 8행) |
-| 8 | **Jetson=Option A** | 비전결과 MQTT `/vision` 유지 → **`GET /tanks/{id}/vision/history`(FE-005) 추가 · `GET /tanks/{id}/camera` 인가 부활 · `/state`에 최신 활동량 포함** |
-| 3 | AI 리포트 | **별도 `GET /alerts/{alertId}/ai-report`**. 알림 상세엔 `aiReportStatus`·`reportId`만(본문 임베드 X). SSE `ai` = `ai_report` READY 통지 |
+| 8 | **Jetson=Option A** | 비전결과 MQTT `/ai` 유지 → **`GET /tanks/{id}/vision/history`(FE-005) 추가 · `GET /tanks/{id}/camera` 인가 부활 · `/state`에 최신 활동량 포함** |
+| 3 | AI 리포트 | **별도 `GET /alerts/{alertId}/ai-report`**. 알림 상세엔 `aiReportStatus`·`reportId`만(본문 임베드 X). FCM 푸시로 `ai_report` READY 통지 |
 | 4 | 공유접근 | **defer(post-v1)** — owner 자동 멤버(소유모델)만. 멤버 추가/삭제/조회 엔드포인트는 v1 제외 |
 | 5 | REFILL_PUMP | **ERD 따름**(보충펌프 BE 미추적=엣지 자율제어). ⚠️ **[열린 충돌]** FE-002/FE-010과 정합 필요 — §D 참조 |
 | 6 | 기간 확장 | **`Period` = 1h/24h/7d/30d/90d/1y** (90d·1y → `sensor_reading_1d` 집계) |
@@ -25,7 +25,7 @@
 | b | 최신상태 | `/tanks/{id}/state` 통합 = **canonical**(대시보드 첫화면) + `/sensors/latest` 유지. devices-latest는 `/actuators`로 대체(중복 제거) |
 | c | MQTT | openapi paths에 **넣지 않음** → [`README.md`](./README.md)에 MQTT 토픽·페이로드 계약 별도 정리 |
 
-**그 외 잠정:** 인증 = email+password 단순(소셜 없음) · 어항 등록/삭제 v1 포함 · 스냅샷 이미지 응답 이슈는 스냅샷 폐기로 소멸 · commands 결과 회신 = SSE `actuators` 이벤트 + 폴링 `GET` 병행.
+**그 외 잠정:** 인증 = email+password 단순(소셜 없음) · 어항 등록/삭제 v1 포함 · 스냅샷 이미지 응답 이슈는 스냅샷 폐기로 소멸 · commands 결과 회신 = **폴링 `GET /commands/{id}`** (SSE 폐기).
 
 ---
 
@@ -98,11 +98,18 @@
 
 > 염도 이력 조회는 별도 엔드포인트 없이 **`GET /sensors/history?sensorType=SALINITY`** 로 조회.
 
-### ③ 실시간 SSE · BE-FR-006 / FIX-3
+### ③ ~~실시간 SSE · BE-FR-006 / FIX-3~~ — **폐기 (2026-07-31)**
+
+> **SSE 는 구현하지 않는다.** 전 코드베이스에 구현·사용이 0건이고, 실시간 수요는 아래로 충족된다.
+> - 센서 실시간 — 앱이 **MQTT `telemetry` 를 직접 구독**한다
+> - 알림 — **FCM 푸시**
+> - 명령 결과 — **폴링** `GET /tanks/{tankId}/commands/{commandId}`
+>
+> 아래 명세는 이력으로 남긴다. 구현 대상이 아니다.
 
 | # | Method | Path | 설명 |
 |---|---|---|---|
-| 29 | GET | `/tanks/{tankId}/stream` | **SSE 스트림** — `event: sensors \| actuators \| alerts \| ai`. JWT + 어항권한 검사 후 연결, `text/event-stream`. 미인가 403 |
+| ~~29~~ | ~~GET~~ | ~~`/tanks/{tankId}/stream`~~ | **폐기** — ~~SSE 스트림~~ — `event: sensors \| actuators \| alerts \| ai`. JWT + 어항권한 검사 후 연결, `text/event-stream`. 미인가 403 |
 
 - `sensors` — 센서 측정값 (envelope: sensorType·value·unit·status·measuredAt)
 - `actuators` — 액추에이터 상태 변화 (수동명령 결과 회신 겸용)
@@ -133,16 +140,16 @@
 | # | Method | Path | 설명 |
 |---|---|---|---|
 | 37 | POST | `/tanks/{tankId}/commands` | 수동 명령 (command_type·actuator_id·payload) — 권한·안전검증 후 best-effort MQTT 발행 |
-| 38 | GET | `/tanks/{tankId}/commands/{commandId}` | 명령 상태 폴링 (dispatch_status). 실시간 회신은 SSE `actuators` 이벤트 |
+| 38 | GET | `/tanks/{tankId}/commands/{commandId}` | 명령 상태 폴링 (dispatch_status). **결과 회신의 유일한 수단** (SSE 폐기) |
 
 ### ⑦ Jetson 비전·라이브 영상 · AI-FR-004~007 / FE-005 (Option A)
 
 | # | Method | Path | 설명 |
 |---|---|---|---|
-| 39 | GET | `/tanks/{tankId}/vision/history` | **행동 그래프** `?period=1h\|24h\|7d\|30d\|90d\|1y` — 활동량·개체수(항상 1, 단일 개체 가정·비전 미산출; 개체수 축은 의미없음) 시계열 (`vision_result`) |
+| 39 | GET | `/tanks/{tankId}/vision/history` | **행동 그래프** `?period=1h\|24h\|7d\|30d\|90d\|1y` — 활동량·개체수(**AI 가 발행하지 않음 — 컬럼은 항상 NULL**) 시계열 (`vision_result`) |
 | 40 | GET | `/tanks/{tankId}/camera` | 라이브 영상 **인가 URL 발급** (BE는 인가만, 바이트는 FE↔Jetson 직결). 스냅샷 아님 |
 
-> 비전결과 수신은 REST 아님 — Jetson이 MQTT `smartfishtank/{tankId}/vision`로 발행(§4 MQTT).
+> 비전결과 수신은 REST 아님 — Jetson이 MQTT `smartfishtank/e205/ai`로 발행(§4 MQTT).
 
 ### ⑧ 합사 · BE-FR-019 / FE-016
 
@@ -168,12 +175,12 @@
 | 급여예약 | `FeedingSchedule`, `FeedingScheduleCreateRequest`, `FeedingScheduleUpdateRequest` |
 | 생물 | `Livestock`, `LivestockCreateRequest`, `LivestockUpdateRequest` |
 | 알림 | `Alert`(목록), `AlertDetail`(+aiReportStatus·reportId), `AiReport` |
-| **비전(Jetson)** | **`VisionResult`**(vision_id·activityLevel·objectCount(항상 1, 단일 개체 가정·비전 미산출)·model·detectedAt), **`VisionHistoryResponse`**, **`CameraStreamUrl`**(url·expiresAt) |
+| **비전(Jetson)** | **`VisionResult`**(vision_id·activityLevel·objectCount(**발행하지 않음 — 항상 NULL**)·model·detectedAt), **`VisionHistoryResponse`**, **`CameraStreamUrl`**(url·expiresAt) |
 | 명령 | `CommandRequest`, `Command` |
 | 푸시 | `PushTokenRequest` |
 | 합사 | `Species`, `CohabitationResult` |
 
-`VisionResult` 필드는 **-37 ERD `vision_result` 테이블 기반**(일부 물리 컬럼은 API 문서에서 노출/사용 안 함): `vision_id·tank_id·activity_level·object_count(항상 1, 단일 개체 가정·비전 미산출)·model·detected_at·created_at`.
+`VisionResult` 필드는 **-37 ERD `vision_result` 테이블 기반**(일부 물리 컬럼은 API 문서에서 노출/사용 안 함): `vision_id·tank_id·activity_level·object_count(**발행 안 함 — 항상 NULL**)·model·detected_at·created_at`.
 
 **삭제된 스키마**: `Snapshot`(무거운 JPEG), `SalinityRecord`, `DeviceStatus`/`DeviceEvent`(→Actuator*로 대체). *(주의: `AiResult`는 폐기했으나 비전결과는 `VisionResult`로 유지 — 스냅샷≠비전결과)*
 
@@ -243,8 +250,8 @@ bearerAuth: { type: http, scheme: bearer, bearerFormat: JWT }   # 사용자(emai
 |---|---|
 | **⚠️ [열린 충돌] REFILL_PUMP** | ERD `actuator` enum에 보충펌프 없음(엣지 자율제어로 BE 미추적). 그러나 **FE-002(보충펌프 상태 표시)·FE-010(펌프 수동제어)** 요구와 충돌. → **HW/owner 정합 필요.** 확정 전까지 임의 엔드포인트 생성 안 함 |
 | **공유접근(tank_member)** | **defer(post-v1)** — owner 자동 멤버 소유모델만. 멤버 초대/조회/삭제 API는 owner 확인 후 별도 추가 |
-| ✅ **Jetson 비전(Option A 확정)** | `vision_result` 테이블·`device_type=JETSON`·MQTT `/vision`·`GET /vision/history`·`GET /camera` 반영. **-37 ERD에 `vision_result`·JETSON 추가 요청 필요**(테이블은 -37 소유) |
-| **MQTT 계약** | openapi 밖 → `README.md`에 토픽(**telemetry/event/status/heartbeat/`vision`/cmd**)·페이로드·QoS·인증 정리 예정. `/vision` payload=`{tankId,detectedAt,activityLevel,objectCount,model,correlationId}`(objectCount은 항상 1·단일 개체 가정·비전 미산출) QoS1 |
+| ✅ **Jetson 비전(Option A 확정)** | `vision_result` 테이블·`device_type=JETSON`·MQTT `/ai`·`GET /vision/history`·`GET /camera` 반영. **-37 ERD에 `vision_result`·JETSON 추가 요청 필요**(테이블은 -37 소유) |
+| **MQTT 계약** | openapi 밖 → `README.md`에 토픽(**telemetry/event/status/heartbeat/`ai`/cmd**)·페이로드·QoS·인증 정리 예정. `/ai` payload=`{tankId,detectedAt,activityLevel,objectCount,model,correlationId}`(objectCount 은 **발행하지 않음 — 항상 NULL**) QoS1 |
 
 ---
 
