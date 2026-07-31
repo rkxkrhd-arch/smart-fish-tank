@@ -58,6 +58,20 @@ services:
     ports: ["127.0.0.1:${APP_PORT:-8081}:8080"]     # 호스트8081→컨테이너8080 (8080은 Jenkins 점유). nginx만 접근
     extra_hosts:
       - "host.docker.internal:host-gateway"         # 호스트 mosquitto(1883) 접근
+    # 배포 안전망 — `up -d --build app` 은 컨테이너가 뜨기만 하면 성공을 반환한다.
+    # Flyway 실패나 ddl-auto:validate 실패로 crash-loop 에 빠져도 Jenkins 는 SUCCESS 를 찍는다.
+    # 이 healthcheck 와 배포의 `--wait` 이 짝이 되어야 그 구멍이 막힌다(둘 중 하나만으론 안 된다).
+    #
+    # wget 은 런타임 이미지(eclipse-temurin:21-jre-jammy)에 기본 포함돼 있다 — 실측 확인.
+    # actuator 는 DOWN 일 때 503 을 주고 wget 이 비0으로 끝나므로 HTTP 상태만으로 충분하다.
+    # 포트는 컨테이너 내부 기준 8080 이다(호스트 매핑 8081 이 아니다).
+    # start_period 40s — 실측 부팅 10.2초의 약 4배. 이 구간의 실패는 retries 를 소모하지 않는다.
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 40s
     networks: [sft-net]
 
 volumes:

@@ -34,9 +34,9 @@ class MqttPublishTest {
 
         MqttProperties properties =
                 new MqttProperties("localhost", 1883, "backend_e205", LOCAL_PW, "be-e205-test", true);
-        // TelemetryService 는 null — 이 테스트는 telemetry 를 발행하지 않으므로 쓰이지 않는다.
-        // messageArrived 의 토픽 분기가 telemetry() 일 때만 서비스를 호출하기 때문에 NPE 도 안 난다.
-        MqttClientManager manager = new MqttClientManager(properties, null);
+        // 핸들러 서비스는 전부 null — 이 테스트는 수신 분기를 타지 않으므로 쓰이지 않는다.
+        // messageArrived 는 토픽이 일치하는 분기에서만 서비스를 호출하기 때문에 NPE 도 안 난다.
+        MqttClientManager manager = new MqttClientManager(properties, null, null, null);
 
         try {
             MqttConnectOptions options = new MqttConnectOptions();
@@ -74,9 +74,9 @@ class MqttPublishTest {
     @Test
     void 미연결_상태_발행_실패() {
         MqttProperties properties = new MqttProperties("localhost", 1883, "", "", "be-e205-test-guard", false);
-        // TelemetryService 는 null — 이 테스트는 telemetry 를 발행하지 않으므로 쓰이지 않는다.
-        // messageArrived 의 토픽 분기가 telemetry() 일 때만 서비스를 호출하기 때문에 NPE 도 안 난다.
-        MqttClientManager manager = new MqttClientManager(properties, null);
+        // 핸들러 서비스는 전부 null — 이 테스트는 수신 분기를 타지 않으므로 쓰이지 않는다.
+        // messageArrived 는 토픽이 일치하는 분기에서만 서비스를 호출하기 때문에 NPE 도 안 난다.
+        MqttClientManager manager = new MqttClientManager(properties, null, null, null);
 
         assertThatThrownBy(() -> manager.publish(MqttTopics.feederCommand(), "{}", false))
                 .isInstanceOf(MqttException.class)
