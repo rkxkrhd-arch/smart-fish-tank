@@ -56,7 +56,6 @@ DEFAULT_THRESHOLDS = {
         "feedUnlockAfterMs": 15 * 1000,
     },
     "ammonia": {
-        "unsafeSamples": 3,
         "safeReleaseMs": 30 * 60 * 1000,
     },
     "waterLevel": {
