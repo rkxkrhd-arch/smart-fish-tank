@@ -7,52 +7,13 @@ import { Header } from "@/components/header";
 import { Text } from "@/components/text";
 import { WaterCard, WaterParam } from "@/components/water-card";
 import { colors, STATUS_STYLE } from "@/constants/theme";
-
-const waterParams: WaterParam[] = [
-  {
-    id: "temp",
-    label: "수온",
-    value: "25.4",
-    unit: "°C",
-    status: "normal",
-    icon: "thermometer-outline",
-    iconBg: colors.onTint,
-    iconColor: colors.onIcon,
-  },
-
-  {
-    id: "ph",
-    label: "pH",
-    value: "8.1",
-    unit: "",
-    status: "normal",
-    icon: "flask-outline",
-    iconBg: colors.onTint,
-    iconColor: colors.onIcon,
-  },
-
-  {
-    id: "nh3",
-    label: "암모니아",
-    value: "SAFE",
-    unit: "",
-    status: "normal",
-    icon: "shield-checkmark-outline",
-    iconBg: colors.onTint,
-    iconColor: colors.onIcon,
-  },
-
-  {
-    id: "sal",
-    label: "염분",
-    value: "1.023",
-    unit: "SG",
-    status: "danger",
-    icon: "layers-outline",
-    iconBg: STATUS_STYLE.danger.badgeBg,
-    iconColor: STATUS_STYLE.danger.badgeText,
-  },
-];
+import {
+  getAmmoniaStatus,
+  getPhStatus,
+  getTempStatus,
+  statusIconStyle,
+} from "@/constants/telemetry-status";
+import { useTelemetry } from "@/hooks/use-telemetry";
 
 // devices: Device[] → 장치 자동 제어 상태 4개 버튼에 쓰는 데이터. 타입은 device-button.tsx에 정의.
 const devices: Device[] = [
@@ -85,12 +46,66 @@ const devices: Device[] = [
     label: "급여기",
     icon: "restaurant-outline",
     on: true,
-    sub: "18:00",
+    sub: "ON",
   },
 ];
 
 export default function Index() {
   const insets = useSafeAreaInsets();
+  const telemetry = useTelemetry();
+
+  const temp = telemetry.data?.temperature ?? 25.4;
+  const ph = telemetry.data?.ph ?? 8.1;
+  const ammonia = telemetry.data?.ammonia ?? "SAFE";
+
+  const tempStatus = getTempStatus(temp);
+  const phStatus = getPhStatus(ph);
+  const ammoniaStatus = getAmmoniaStatus(ammonia);
+
+  // 염분(salinity)은 텔레메트리 페이로드에 없는 값이라 아직 실시간 연동 대상이
+  // 아니다 — 확인 전까지는 기존 고정값을 그대로 둔다.
+  const waterParams: WaterParam[] = [
+    {
+      id: "temp",
+      label: "수온",
+      value: temp.toFixed(2),
+      unit: "°C",
+      status: tempStatus,
+      icon: "thermometer-outline",
+      ...statusIconStyle(tempStatus),
+    },
+
+    {
+      id: "ph",
+      label: "pH",
+      value: ph.toFixed(2),
+      unit: "",
+      status: phStatus,
+      icon: "flask-outline",
+      ...statusIconStyle(phStatus),
+    },
+
+    {
+      id: "nh3",
+      label: "암모니아",
+      value: ammonia,
+      unit: "",
+      status: ammoniaStatus,
+      icon: "shield-checkmark-outline",
+      ...statusIconStyle(ammoniaStatus),
+    },
+
+    {
+      id: "sal",
+      label: "염분",
+      value: "1.023",
+      unit: "SG",
+      status: "danger",
+      icon: "layers-outline",
+      iconBg: STATUS_STYLE.danger.badgeBg,
+      iconColor: STATUS_STYLE.danger.badgeText,
+    },
+  ];
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 16 }]}>

@@ -66,3 +66,13 @@ mqtt:
   password: ${MQTT_PASSWORD:}
   client-id: ${MQTT_CLIENT_ID:be-e205-dev}
   enabled: ${MQTT_ENABLED:true}
+
+# --- FCM (푸시 알림) — 값은 .env / IntelliJ Run Configuration 이 주입 ---
+# 서비스 계정 키 JSON 은 절대 커밋하지 않는다. 여기엔 '경로'만 넣는다.
+# enabled 기본값이 false 인 이유: 키가 없는 환경(다른 팀원·CI)에서 부팅이 죽지 않게 한다.
+fcm:
+  credentials-path: ${FCM_CREDENTIALS_PATH:}
+  enabled: ${FCM_ENABLED:false}
+  # 같은 어항·같은 종류 알림을 이 시간 동안 1회만 보낸다.
+  # 기기가 불안정하면 OFFLINE↔ONLINE 이 반복되는데(플래핑) 그대로 내보내면 알림 폭탄이 된다.
+  dedup-window-minutes: ${FCM_DEDUP_WINDOW_MINUTES:10}

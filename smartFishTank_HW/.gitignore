@@ -1,0 +1,17 @@
+# Wi-Fi·MQTT 비밀정보
+secrets.py
+.env
+.env.*
+mosquitto/config/passwords
+mosquitto/config/passwords.bak-*
+
+# 장치별 보정·실행 상태
+calibration.json
+feeder_schedules.json
+processed_commands.json
+scheduler_state.json
+critical_outbox.json
+
+# Python 임시 파일
+__pycache__/
+*.pyc

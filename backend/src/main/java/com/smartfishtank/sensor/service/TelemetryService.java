@@ -1,0 +1,155 @@
+package com.smartfishtank.sensor.service;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartfishtank.sensor.dto.TelemetryPayload;
+import com.smartfishtank.sensor.entity.SensorReading;
+import com.smartfishtank.sensor.mapper.TelemetryMapper;
+import com.smartfishtank.sensor.repository.SensorReadingRepository;
+import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.stereotype.Service;
+
+import java.time.LocalDateTime;
+import java.time.ZoneOffset;
+import java.util.List;
+
+/**
+ * telemetry 페이로드 한 건을 받아 {@code sensor_reading} 행으로 저장한다.
+ *
+ * <p>호출자는 {@code MqttClientManager.messageArrived} 이고, 그건 <b>Paho 수신 스레드</b>다.
+ * 여기서 던진 예외가 콜백 밖으로 나가면 Paho 가 연결을 끊고 그 뒤로 아무 메시지도 들어오지 않는다.
+ * 방어는 호출자에서도 하지만, 이 클래스는 <b>예상되는 실패는 스스로 삼킨다.</b>
+ *
+ * <p>흐름: JSON 파싱 → 매핑(1건 → 최대 5행) → 멱등 저장 → sequence 유실 감지.
+ */
+@Service
+@RequiredArgsConstructor
+@Slf4j
+public class TelemetryService {
+
+    /**
+     * 데모 어항. telemetry payload 에 어항 식별자가 없고 토픽이 {@code e205} 고정이라 상수화한다.
+     * V2 마이그레이션이 {@code tank_id=1} 을 시드로 넣어 두었다.
+     */
+    private static final long DEMO_TANK_ID = 1L;
+
+    private final ObjectMapper objectMapper;
+    private final SensorReadingRepository sensorReadingRepository;
+
+    /**
+     * 마지막으로 본 sequence. DB 에 저장하지 않는다 — {@code sensor_reading} 에 컬럼이 없다.
+     * 유실 감지에만 쓰고 버리므로 앱을 재시작하면 사라지고, 그게 의도다.
+     *
+     * <p>Paho 콜백이 단일 수신 스레드에서 순차로 돌기 때문에 동기화가 없다.
+     * 나중에 스레드풀로 옮기면 이 가정이 깨진다.
+     */
+    private Long lastSequence;
+
+    /**
+     * @param json     UTF-8 로 디코딩된 payload 원문
+     * @param retained 브로커가 보관해 둔 과거 메시지의 재생인가 — sequence 판정에서 제외하는 데 쓴다
+     */
+    // 🔴 여기에 @Transactional 을 붙이면 안 된다.
+    //
+    //   붙였을 때 실제로 벌어진 일(2026-07-30 로컬 재현):
+    //     ① saveAll 이 uq_reading 위반으로 DataIntegrityViolationException
+    //     ② 아래 catch 가 잡아서 "중복 무시" WARN 을 남기고 정상 진행
+    //     ③ 그런데 handle() 이 반환될 때 트랜잭션 매니저가 커밋을 시도하고,
+    //        이미 rollback-only 로 표시된 걸 발견해 UnexpectedRollbackException 을 던진다
+    //     ④ 그 예외가 messageArrived 까지 escape → "[MQTT] 처리 실패" ERROR
+    //
+    //   즉 잡았는데도 예외가 나간다. catch 로 막을 수 없는 종류다 —
+    //   rollback-only 표시는 saveAll 안쪽 프록시가 남기고, 커밋은 그보다 나중에 일어난다.
+    //
+    //   @Transactional 없이도 원자성은 지켜진다. SimpleJpaRepository.saveAll 자체가
+    //   @Transactional 이라 5행이 한 트랜잭션으로 들어가고, 하나가 위반되면 전부 롤백된다.
+    //   바깥 트랜잭션이 없으니 rollback-only 가 전파될 곳도 없어 예외가 catch 안에서 끝난다.
+    public void handle(String json, boolean retained) {
+
+        TelemetryPayload payload = parse(json);
+        if (payload == null) {
+            return;   // parse() 가 이미 원문을 로그에 남겼다
+        }
+
+        // UTC 로 만들어야 한다. 매퍼가 measuredAt 을 UTC 로 변환해 두므로,
+        // 여기가 시스템 기본(KST)이면 두 값의 기준이 9시간 어긋나
+        // "수신이 측정보다 빠름" 인 유령 데이터가 된다. 컬럼은 DATETIME(3) 이라 타임존을 담지 못한다.
+        LocalDateTime receivedAt = LocalDateTime.now(ZoneOffset.UTC);
+
+        List<SensorReading> rows = TelemetryMapper.toReadings(payload, DEMO_TANK_ID, receivedAt);
+
+        if (rows.isEmpty()) {
+            // 전 센서 null 이거나 measuredAt 이 불량이다. 5초 주기라 ERROR 로 두면 로그가 폭발한다.
+            log.warn("[telemetry] 저장할 센서값이 없다: seq={}", payload.sequence());
+            return;
+        }
+
+        try {
+            sensorReadingRepository.saveAll(rows);
+        } catch (DataIntegrityViolationException e) {
+            // uq_reading (tank_id, sensor_type, measured_at) 위반. 어느 measuredAt 인지가 진단의 전부다.
+            log.warn("[telemetry] 중복 무시: measuredAt={} rows={}", payload.measuredAt(), rows.size());
+        }
+
+        checkSequence(payload.sequence(), retained);
+    }
+
+    /**
+     * JSON 파싱. <b>실패를 삼키고 {@code null} 을 돌려준다.</b>
+     *
+     * <p>던지면 {@code handle()} 밖으로 나가 Paho 콜백까지 올라가고, 거기서 못 잡히면
+     * 클라이언트가 연결을 끊어 그 뒤로 아무 메시지도 들어오지 않는다.
+     * 삼키는 대신 원문을 로그에 남겨 진단 가능성을 확보한다.
+     */
+    private TelemetryPayload parse(String json) {
+        try {
+            return objectMapper.readValue(json, TelemetryPayload.class);
+        } catch (JsonProcessingException e) {
+            // SLF4J 규약 — 예외는 플레이스홀더 없이 마지막 인자로 넘긴다. 그래야 스택트레이스가 찍힌다.
+            log.warn("[telemetry] 파싱 실패 — 메시지 폐기: {}", json, e);
+            return null;
+        }
+    }
+
+    /**
+     * sequence 로 유실·재부팅을 감지한다. 저장은 하지 않는다.
+     *
+     * <p>첫 수신에는 판정하지 않는다 — 비교할 직전 값이 없다. 계량기 첫 검침이 사용량이 아닌 것과 같다.
+     * Pico 는 앱과 무관하게 돌고 있었으므로 처음 본 숫자가 큰 것은 정상이다.
+     */
+    private void checkSequence(Long sequence, boolean retained) {
+        if (retained) {
+            return;   // 보관된 과거 메시지의 재생. 기준으로도 쓰지 않는다 — 재시작마다 오탐이 난다
+        }
+        if (sequence == null) {
+            return;
+        }
+        if (lastSequence == null) {
+            lastSequence = sequence;   // 기준만 세운다
+            return;
+        }
+
+        // Long 끼리 == 는 참조 비교다. -128~127 은 캐시돼 있어 작은 값에서만 우연히 동작하므로,
+        // 재부팅 직후에는 맞다가 sequence 가 128 을 넘는 순간 조용히 깨진다. 원시 타입으로 꺼낸다.
+        long seq = sequence;
+        long last = lastSequence;
+        long expected = last + 1;
+
+        if (seq > expected) {
+            log.warn("[telemetry] 유실 {}건 감지 — 기대 seq={} 수신 seq={}", seq - expected, expected, seq);
+        } else if (seq == last) {
+            // 같은 sequence 재수신 = 중복 전달. 저장 쪽에서 이미 WARN 을 남겼다.
+            log.debug("[telemetry] 같은 seq 재수신: {}", seq);
+        } else if (seq < last) {
+            // HW 확답 — Pico 재부팅 시 0 으로 초기화된다. 정상 동작이라 WARN 이 아니다.
+            log.info("[telemetry] Pico 재부팅 감지 — seq {} → {}", last, seq);
+        }
+        // seq == expected 는 정상이라 로그를 남기지 않는다.
+
+        // 어느 갈래든 갱신한다. 유실을 감지한 경우에도 갱신해야 —
+        // 안 하면 기준이 옛 값에 멈춰 이후 모든 메시지가 같은 경고를 영구히 반복한다.
+        lastSequence = sequence;
+    }
+}

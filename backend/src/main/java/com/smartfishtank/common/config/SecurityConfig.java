@@ -43,6 +43,10 @@ public class SecurityConfig {
             "/api/v1/species/**",
             // 임시: 사용자 인증(-58) 구현 전까지 개방. -58 이후 제거하고 JWT 인증으로 전환.
             "/api/v1/tanks/**",
+            // push-tokens 는 두 줄 모두 필요하다 —
+            // POST 는 정확히 "/api/v1/push-tokens", DELETE 는 "/{token}" 경로변수를 붙인다.
+            "/api/v1/push-tokens",
+            "/api/v1/push-tokens/**",
             "/swagger-ui.html",
             "/swagger-ui/**",
             "/v3/api-docs/**",
