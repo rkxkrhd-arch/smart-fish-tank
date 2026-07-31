@@ -54,7 +54,7 @@ const waterParams: WaterParam[] = [
   },
 ];
 
-// devices: Device[] → 장치 상태 4개 버튼에 쓰는 데이터. 타입은 device-button.tsx에 정의.
+// devices: Device[] → 장치 자동 제어 상태 4개 버튼에 쓰는 데이터. 타입은 device-button.tsx에 정의.
 const devices: Device[] = [
   {
     id: "heater",
@@ -107,8 +107,8 @@ export default function Index() {
         ))}
       </View>
 
-      {/* ---------- 장치 상태 ---------- */}
-      <Text style={styles.sectionTitle}>장치 상태</Text>
+      {/* ---------- 장치 자동 제어 상태 ---------- */}
+      <Text style={styles.sectionTitle}>장치 자동 제어 상태</Text>
       <View style={styles.deviceRow}>
         {devices.map((d) => (
           <DeviceButton key={d.id} item={d} />
