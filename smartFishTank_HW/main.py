@@ -55,7 +55,10 @@ def _valid_value(sensor, field="value", require_calibrated=False):
 def _level_value(level):
     if not level or not level.get("valid"):
         return None
-    return bool(level.get("detected"))
+    detected = level.get("detected")
+    if detected is not True and detected is not False:
+        return None
+    return detected
 
 
 def _confirmed_ammonia(ammonia):
@@ -110,6 +113,10 @@ def _sensor_health(sensor_values):
                 "freshwaterAvailable",
             )
         ),
+        "ina3221": bool(
+            sensor_values.get("ina3221", {}).get("connected")
+            and sensor_values.get("ina3221", {}).get("readSuccess")
+        ),
     }
 
 
@@ -144,6 +151,13 @@ def _empty_sensor_values(error):
             "valid": False,
             "calibrated": False,
             "confirmed": False,
+            "error": unavailable,
+        },
+        "ina3221": {
+            "connected": False,
+            "readSuccess": False,
+            "address": "0x%02X" % config.INA3221_ADDRESS,
+            "channels": [],
             "error": unavailable,
         },
         "errors": [
@@ -259,6 +273,7 @@ class SmartFishTankApplication:
                     "sensor_measurement_completed",
                     ammonia=health["ammonia"],
                     errorCount=len(sensor_values.get("errors", [])),
+                    ina3221=health["ina3221"],
                     ph=health["ph"],
                     sequence=payload["sequence"],
                     temperature=health["temperature"],
