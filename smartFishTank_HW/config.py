@@ -1,10 +1,12 @@
-"""Smart Fish Tank Pico 2 W sensing-only firmware configuration.
+"""Smart Fish Tank Pico 2 W sensing and local auto-control configuration.
 
 Hardware used by this firmware:
 - Sensor bus I2C0: GP4/GP5
 - DS18B20 data: GP2
 - Water-level inputs: GP8/GP9/GP10
-- No feeder, actuator, pump, fan, heater, or relay GPIO is initialized.
+- Drain water pump MOSFET: GP12
+- Cooling fan MOSFET: GP14
+- Air pump MOSFET: GP15
 """
 
 PROJECT_VERSION = "4.0.0-sensing-only"
@@ -24,7 +26,19 @@ PIN_LEVEL_TANK_NORMAL = 8       # GP8, physical pin 11
 PIN_LEVEL_TANK_ABNORMAL = 9     # GP9, physical pin 12
 PIN_LEVEL_FRESHWATER = 10       # GP10, physical pin 14
 
-# All other GPIO pins are intentionally untouched by this package.
+# Actuator signal pins. External device power never comes from Pico.
+PIN_WATER_PUMP = 12             # GP12, drain/overfill water pump
+PIN_COOLER = 14                 # GP14, cooling-fan MOSFET input
+PIN_AIR = 15                    # GP15, air-pump MOSFET input
+
+# Keep True until common GND, MOSFET polarity and each load have been checked.
+DEVICE_DRY_RUN = True
+DEVICE_OUTPUT_ACTIVE_HIGH = {
+    "cooler": True,
+    "air": True,
+    "waterPump": True,
+}
+WATER_PUMP_MAX_RUN_MS = 10_000
 
 LEVEL_ACTIVE_LOW = {
     "tankNormal": True,
@@ -95,3 +109,4 @@ NTP_RESYNC_INTERVAL_MS = 6 * 60 * 60 * 1000
 # Local calibration
 # ---------------------------------------------------------------------------
 CALIBRATION_FILE = "/calibration.json"
+CONTROL_CONFIG_FILE = "/control_config.json"
