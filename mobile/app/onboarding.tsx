@@ -53,7 +53,7 @@ export default function OnboardingScreen() {
 
   const handleSubmit = () => {
     // TODO: 백엔드 연동 시 여기서 어항 등록 API를 호출하고 응답 후 이동하도록 교체.
-    router.replace("/(tabs)");
+    router.replace("/(tabs)/home");
   };
 
   return (
@@ -68,10 +68,8 @@ export default function OnboardingScreen() {
       <Text style={styles.subtitle}>우리 집 수조 정보를 알려주세요</Text>
 
       <View style={styles.cardRow}>
-        <View style={[styles.card, styles.cardHalf]}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.label}>염도</Text>
-          </View>
+        <View style={styles.card}>
+          <Text style={styles.label}>염도</Text>
           <View style={styles.inputBox}>
             <TextInput
               style={styles.inputValue}
@@ -83,10 +81,8 @@ export default function OnboardingScreen() {
           </View>
         </View>
 
-        <View style={[styles.card, styles.cardHalf]}>
-          <View style={styles.cardHeaderRow}>
-            <Text style={styles.label}>수조 용량</Text>
-          </View>
+        <View style={styles.card}>
+          <Text style={styles.label}>수조 용량</Text>
           <View style={styles.inputBox}>
             <TextInput
               style={styles.inputValue}
@@ -196,6 +192,7 @@ const styles = StyleSheet.create({
   },
 
   card: {
+    flex: 1,
     backgroundColor: colors.bg,
     borderWidth: 1,
     borderColor: colors.border,
@@ -203,21 +200,11 @@ const styles = StyleSheet.create({
     padding: 16,
   },
 
-  cardHalf: {
-    flex: 1,
-  },
-
-  cardHeaderRow: {
-    flexDirection: "row",
-    justifyContent: "space-between",
-    alignItems: "center",
-    marginBottom: 12,
-  },
-
   label: {
     fontSize: 14,
     fontFamily: "Pretendard-SemiBold",
     color: colors.iconDark,
+    marginBottom: 12,
   },
 
   hint: {
