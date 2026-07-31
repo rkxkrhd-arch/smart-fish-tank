@@ -193,6 +193,8 @@ class SmartFishTankApplication:
             password=_required("MQTT_PASSWORD"),
             keepalive=config.MQTT_KEEPALIVE_SECONDS,
             socket_timeout=config.MQTT_SOCKET_TIMEOUT_SECONDS,
+            ping_timeout=config.MQTT_PING_TIMEOUT_SECONDS,
+            qos1_retry_limit=config.MQTT_QOS1_RETRY_LIMIT,
             use_tls=getattr(secrets, "MQTT_USE_TLS", False),
             tls_verify=getattr(secrets, "MQTT_TLS_VERIFY", True),
             ca_file=getattr(secrets, "MQTT_CA_FILE", None),

@@ -90,28 +90,44 @@ class AutoControlRuntime:
                 health["available"].get(device)
                 and current.get(device) is not None
             ):
-                self._publish_device_state(device, current[device])
+                self.pending_publish.add(device)
+        self.retry_pending_states()
 
-    def retry_pending_states(self):
+    def retry_pending_states(self, max_items=None):
         if self.controller.dry_run or not self.pending_publish:
             return
+        if max_items is None:
+            max_items = getattr(
+                config,
+                "MQTT_STATE_PUBLISHES_PER_LOOP",
+                1,
+            )
+        max_items = max(1, int(max_items))
         current = self.controller.state()
         health = self.controller.health()
-        for device in tuple(self.pending_publish):
+        attempted = 0
+        for device in self.controller.DEVICES:
+            if device not in self.pending_publish:
+                continue
             if (
                 not health["available"].get(device)
                 or current.get(device) is None
             ):
                 self.pending_publish.discard(device)
                 continue
+            if attempted >= max_items:
+                break
+            attempted += 1
             self._publish_device_state(device, current[device])
 
     def shutdown(self):
         self._handle_changes(self.controller.shutdown())
+        self.retry_pending_states()
 
     def _apply_decision(self, decision):
         changes = self.controller.apply(decision)
         self._handle_changes(changes)
+        self.retry_pending_states()
         return changes
 
     def _handle_changes(self, changes):
@@ -121,7 +137,7 @@ class AutoControlRuntime:
             state = change.get("state")
             if state is not True and state is not False:
                 continue
-            self._publish_device_state(change["device"], state)
+            self.pending_publish.add(change["device"])
 
     def _publish_device_state(self, device, enabled):
         if enabled is not True and enabled is not False:
