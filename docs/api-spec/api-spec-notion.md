@@ -14,7 +14,7 @@ contract-first: FE(React Native)와 BE가 이 계약을 보고 병렬 구현한�
 |---|---|---|
 | 1 | 네이밍 | 물리장치 = /actuators, 이력 = /actuators/events (device 3중 의미 충돌 제거) |
 | 2 | 스냅샷 | 증거 스냅샷(JPEG) 삭제 — 무거운 이미지 폐기. camera는 Option A로 부활 |
-| 3 | AI 리포트 | 별도 GET /alerts/{alertId}/ai-report. 알림 상세엔 aiReportStatus·reportId만. SSE ai = ai_report READY 통지 |
+| 3 | AI 리포트 | 별도 GET /alerts/{alertId}/ai-report. 알림 상세엔 aiReportStatus·reportId만. FCM 푸시로 ai_report READY 통지 |
 | 4 | 공유접근 | defer(post-v1). owner 자동 멤버 소유모델만. 멤버 CRUD는 v1 제외 |
 | 5 | REFILL_PUMP | ERD 따름(보충펌프 BE 미추적=엣지 자율제어). 열린 충돌 FE-002/FE-010 정합 필요 |
 | 6 | 기간 확장 | Period = 1h / 24h / 7d / 30d / 90d / 1y (90d·1y는 sensor_reading_1d 집계) |
@@ -24,7 +24,7 @@ contract-first: FE(React Native)와 BE가 이 계약을 보고 병렬 구현한�
 | b | 최신상태 | /tanks/{id}/state 통합 = canonical(대시보드 첫화면) + /sensors/latest 유지 |
 | c | MQTT | openapi paths에 넣지 않음. README에 MQTT 토픽·페이로드 계약 별도 정리 |
 
-그 외 잠정: 인증 = email+password 단순(소셜 없음) · 어항 등록/삭제 v1 포함 · commands 결과 회신 = SSE actuators 이벤트 + 폴링 GET 병행.
+그 외 잠정: 인증 = email+password 단순(소셜 없음) · 어항 등록/삭제 v1 포함 · commands 결과 회신 = 폴링 GET /commands/{id} (SSE 폐기).
 
 ---
 
@@ -99,11 +99,13 @@ contract-first: FE(React Native)와 BE가 이 계약을 보고 병렬 구현한�
 
 염도 이력 조회는 별도 엔드포인트 없이 GET /sensors/history?sensorType=SALINITY 로 조회.
 
-### 3) 실시간 SSE · BE-FR-006
+### 3) ~~실시간 SSE · BE-FR-006~~ — 폐기 (2026-07-31)
+
+SSE 는 구현하지 않는다. 센서 실시간은 앱이 MQTT 를 직접 구독하고, 알림은 FCM, 명령 결과는 폴링으로 처리한다. 아래는 이력.
 
 | 번호 | Method | Path | 설명 |
 |---|---|---|---|
-| 29 | GET | /tanks/{tankId}/stream | SSE 스트림. event 종류 sensors, actuators, alerts, ai. JWT + 어항권한 검사 후 연결, text/event-stream. 미인가 403 |
+| ~~29~~ | ~~GET~~ | ~~/tanks/{tankId}/stream~~ | 폐기 — SSE 스트림. event 종류 sensors, actuators, alerts, ai. JWT + 어항권한 검사 후 연결, text/event-stream. 미인가 403 |
 
 SSE 이벤트 종류:
 
@@ -138,16 +140,16 @@ SSE 이벤트 종류:
 | 번호 | Method | Path | 설명 |
 |---|---|---|---|
 | 37 | POST | /tanks/{tankId}/commands | 수동 명령 (command_type, actuator_id, payload). 권한·안전검증 후 best-effort MQTT 발행 |
-| 38 | GET | /tanks/{tankId}/commands/{commandId} | 명령 상태 폴링 (dispatch_status). 실시간 회신은 SSE actuators 이벤트 |
+| 38 | GET | /tanks/{tankId}/commands/{commandId} | 명령 상태 폴링 (dispatch_status). 결과 회신의 유일한 수단 (SSE 폐기) |
 
 ### 7) Jetson 비전·라이브 영상 · AI-FR-004~007 / FE-005 (Option A)
 
 | 번호 | Method | Path | 설명 |
 |---|---|---|---|
-| 39 | GET | /tanks/{tankId}/vision/history | 행동 그래프. 파라미터 period=1h/24h/7d/30d/90d/1y. 활동량 시계열 (vision_result). objectCount(항상 1, 단일 개체 가정·비전 미산출)이므로 개체수 축은 의미없음 |
+| 39 | GET | /tanks/{tankId}/vision/history | 행동 그래프. 파라미터 period=1h/24h/7d/30d/90d/1y. 활동량 시계열 (vision_result). objectCount(**발행하지 않음 — 항상 NULL**)이므로 개체수 축은 의미없음 |
 | 40 | GET | /tanks/{tankId}/camera | 라이브 영상 인가 URL 발급 (BE는 인가만, 바이트는 FE-Jetson 직결). 스냅샷 아님 |
 
-비전결과 수신은 REST 아님. Jetson이 MQTT smartfishtank/{tankId}/vision 로 발행.
+비전결과 수신은 REST 아님. Jetson이 MQTT smartfishtank/e205/ai 로 발행.
 
 ### 8) 합사 · BE-FR-019 / FE-016
 
@@ -178,7 +180,7 @@ SSE 이벤트 종류:
 | 푸시 | PushTokenRequest |
 | 합사 | Species, CohabitationResult |
 
-VisionResult 필드는 -37 ERD vision_result 테이블과 1:1 일치: vision_id, tank_id, activity_level, object_count(항상 1, 단일 개체 가정·비전 미산출), model, detected_at, created_at.
+VisionResult 필드는 -37 ERD vision_result 테이블과 1:1 일치: vision_id, tank_id, activity_level, object_count(**발행 안 함 — 항상 NULL**), model, detected_at, created_at.
 
 삭제된 스키마: Snapshot(무거운 JPEG), SalinityRecord, DeviceStatus/DeviceEvent(Actuator로 대체). 주의: AiResult는 폐기했으나 비전결과는 VisionResult로 유지(스냅샷 ≠ 비전결과).
 
@@ -247,7 +249,7 @@ bearerAuth : type http, scheme bearer, bearerFormat JWT (사용자, email+passwo
 | 열린 충돌 REFILL_PUMP | ERD actuator enum에 보충펌프 없음(엣지 자율제어로 BE 미추적). 그러나 FE-002(보충펌프 상태 표시)·FE-010(펌프 수동제어)와 충돌. HW/owner 정합 필요. 확정 전까지 임의 엔드포인트 생성 안 함 |
 | 공유접근(tank_member) | defer(post-v1). owner 자동 멤버 소유모델만. 멤버 초대/조회/삭제 API는 owner 확인 후 별도 추가 |
 | Jetson 비전(Option A 확정) | vision_result 테이블·device_type=JETSON·MQTT /vision·GET /vision/history·GET /camera 반영. -37 ERD에 vision_result·JETSON 추가 요청 필요(테이블은 -37 소유) |
-| MQTT 계약 | openapi 밖. README에 토픽(telemetry, event, status, heartbeat, vision, cmd)·페이로드·QoS·인증 정리 예정. vision payload = tankId, detectedAt, activityLevel, objectCount(항상 1, 단일 개체 가정·비전 미산출), model, correlationId. QoS1 |
+| MQTT 계약 | openapi 밖. README에 토픽(telemetry, event, status, heartbeat, vision, cmd)·페이로드·QoS·인증 정리 예정. vision payload = tankId, detectedAt, activityLevel, objectCount(**발행하지 않음 — 항상 NULL**), model, correlationId. QoS1 |
 
 ---
 
