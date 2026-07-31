@@ -14,3 +14,7 @@ venv/
 .DS_Store
 .idea/
 *.iml
+# Firebase 서비스 계정 키 (유출 시 전체 사용자에게 푸시 발송 가능)
+*firebase*.json
+*service-account*.json
+*-adminsdk-*.json

@@ -56,4 +56,9 @@ export const colors = {
   menuIconBg: "#00b4d8",
   tankThumbBg: "#d6f3f8", // 보유 어종 칩 배경 (통일)
   tankStatBg: "#f8f9fb", // 통계 박스 배경
+
+  // 최초 가입 화면 전용 (Figma 기준)
+  textSubtle: "#6b7280", // 부제목("우리 집 수조 정보를 알려주세요")
+  textFaint: "#9ca3af", // 힌트/단위 텍스트, textMuted보다 더 흐린 톤
+  inputBg: "#f7f9fb", // 입력창·스테퍼 마이너스 버튼 배경
 };

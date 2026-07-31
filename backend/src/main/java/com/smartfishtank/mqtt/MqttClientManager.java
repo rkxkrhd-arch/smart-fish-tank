@@ -1,11 +1,14 @@
 package com.smartfishtank.mqtt;
 
+import com.smartfishtank.ai.service.HeartbeatService;
+import com.smartfishtank.ai.service.VisionService;
 import com.smartfishtank.sensor.service.TelemetryService;
-import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 import org.eclipse.paho.client.mqttv3.*;
 import org.eclipse.paho.client.mqttv3.persist.MemoryPersistence;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
@@ -13,7 +16,7 @@ import java.util.List;
 
 /**
  * MQTT 브로커 상주 연결 관리.
- * 부팅 시 connect(@PostConstruct), 종료 시 disconnect(@PreDestroy).
+ * 부팅 시 connect(ApplicationReadyEvent), 종료 시 disconnect(@PreDestroy).
  * mqtt.enabled=false 면 연결을 시도하지 않는다(브로커 없는 환경 보호).
  */
 @Slf4j
@@ -22,16 +25,41 @@ public class MqttClientManager implements MqttCallbackExtended {
 
     private final MqttProperties properties;
     private final TelemetryService telemetryService;
+    private final VisionService visionService;
+    private final HeartbeatService heartbeatService;
     private MqttClient client;
 
-    // 의존 방향은 단방향이다 — TelemetryService 는 이 클래스를 쓰지 않는다.
+    // 의존 방향은 단방향이다 — 핸들러 서비스들은 이 클래스를 쓰지 않는다.
     // 나중에 서비스가 publish 를 하게 되면 순환이 생기니, 그때는 이벤트로 끊어야 한다.
-    public MqttClientManager(MqttProperties properties, TelemetryService telemetryService) {
+    public MqttClientManager(MqttProperties properties, TelemetryService telemetryService,
+                             VisionService visionService, HeartbeatService heartbeatService) {
         this.properties = properties;
         this.telemetryService = telemetryService;
+        this.visionService = visionService;
+        this.heartbeatService = heartbeatService;
     }
 
-    @PostConstruct
+    // 🔴 @PostConstruct 로 되돌리지 마라. 컨텍스트 refresh 중에 구독이 걸리면 이렇게 된다:
+    //
+    //   ① 구독하는 순간 브로커가 retain=true telemetry 를 즉시 배달한다
+    //   ② Paho 콜백 스레드가 saveAll → SimpleJpaRepository 가 @Transactional 이라
+    //      transactionManager 빈을 지연 초기화하려 한다
+    //   ③ 그런데 그 싱글톤 락은 main 스레드가 컨텍스트를 refresh 하며 잡고 있다
+    //
+    // 실측(2026-07-30) — 앱을 끈 뒤 retained 를 먼저 심고 기동하면
+    // "Obtaining singleton bean 'transactionManager' in thread MQTT Call:...
+    //  while other thread holds singleton lock" 경고가 매번 5건 재현된다(로컬 2/2, 운영 1/1).
+    //
+    // ⚠️ 다만 이 경쟁이 실제 장애를 일으킨 적은 아직 없다. 운영 02:03 에도 경고 5건이 났지만
+    //    콜백 스레드가 락을 따내 INSERT 3건을 정상 완료했다. 당시 telemetry 가 멈춘 진짜 원인은
+    //    Pico 와이파이가 꺼져 발행이 없었던 것이고, 이 락 경쟁과는 무관한 별건이다.
+    //    즉 이건 "터진 버그"가 아니라 잠재 결함이다 — 그래도 고쳐야 하는 이유는,
+    //    Paho 콜백이 단일 스레드라서 한 번 지면 이후 모든 메시지가 영구히 처리되지 않기 때문이다.
+    //
+    // ApplicationReadyEvent 는 모든 싱글톤 초기화가 끝난 뒤에 발생하므로
+    // 콜백이 지연 초기화를 유발할 일 자체가 없다. 경쟁이 사라지는 것이 요점이다.
+    // (@PreDestroy 는 그대로 둔다 — 종료 시점은 문제가 없다.)
+    @EventListener(ApplicationReadyEvent.class)
     public void start() {
         if (!properties.enabled()) {
             log.info("MQTT disabled");
@@ -83,7 +111,12 @@ public class MqttClientManager implements MqttCallbackExtended {
         //
         // state · status/connection · ack 는 핸들러가 생긴 뒤에 추가한다.
         // 지금 넣으면 5초마다 로그만 쌓인다.
-        for (String topic : List.of(MqttTopics.commandResult(), MqttTopics.feederStatus(), MqttTopics.telemetry())) {
+        //
+        // ai · heartbeat 는 AI MR(!22)이 서비스만 넣고 구독 배선을 남겨둔 것이다
+        // (같은 파일을 이 브랜치가 수정 중이라 충돌을 피해 후속으로 미뤘다).
+        // 이 두 줄이 있어야 vision_result 에 실제로 데이터가 쌓이기 시작한다.
+        for (String topic : List.of(MqttTopics.commandResult(), MqttTopics.feederStatus(), MqttTopics.telemetry(),
+                                    MqttTopics.ai(), MqttTopics.heartbeat())) {
             try {
                 client.subscribe(topic, 1);
                 log.info("[MQTT] subscribed: {}", topic);
@@ -129,9 +162,15 @@ public class MqttClientManager implements MqttCallbackExtended {
         // 예외를 밖으로 내보내지 않는다. 이 메서드가 throws Exception 이라 던져도 컴파일은 되지만,
         // Paho 콜백에서 escape 하면 클라이언트가 연결을 끊고 재연결·재구독·재실패가 반복된다.
         // 증상이 "조용히 멈춤" 이라 원인 추적이 매우 어렵다. RuntimeException 이 아니라 Exception 을 잡는다.
+        // 분기는 서로 배타적이라(토픽 하나당 하나) 이 try 하나가 모든 분기를 덮는다.
+        // 분기마다 try 를 또 두면 중복이고, 어느 핸들러가 터졌는지는 아래 로그의 topic 으로 식별된다.
         try {
             if (MqttTopics.telemetry().equals(topic)) {
                 telemetryService.handle(payload, message.isRetained());
+            } else if (MqttTopics.ai().equals(topic)) {
+                visionService.handle(payload);
+            } else if (MqttTopics.heartbeat().equals(topic)) {
+                heartbeatService.handle(payload);
             }
             // commandResult · feederStatus 는 아직 핸들러가 없다. 위 로그만으로 둔다.
         } catch (Exception e) {
