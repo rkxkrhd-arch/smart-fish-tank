@@ -1,0 +1,83 @@
+# 배포(Approach A — 단일 EC2, Jenkins가 같은 호스트에서 로컬 compose로 배포):
+#   앱만 갱신:    sudo docker compose up -d --build app   ← 인프라(mysql/redis)는 --no-recreate 로 보존
+#   인프라 최초:  sudo docker compose up -d mysql redis
+#   전체 기동:    docker compose up -d   (app 부팅 시 Spring Flyway가 V1 자동 적용)
+# ※ MQTT 브로커는 우리 compose 밖 — HW팀이 EC2 호스트 1883(smart-fish-mosquitto)에 운영.
+#   앱은 host.docker.internal:1883 으로 접속. nginx(-47)가 /api → 127.0.0.1:8081 프록시.
+name: smartfishtank
+
+services:
+  # ═══ 인프라: 한 번 올려 유지 (배포 때 재생성 금지 = 데이터 보존) ═══
+  mysql:
+    image: mysql:8.0
+    container_name: sft-mysql
+    restart: unless-stopped
+    ports: ["127.0.0.1:${MYSQL_PORT:-3306}:3306"]   # 127.0.0.1 바인딩(외부 비공개). 앱은 서비스명으로 접근
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DATABASE}
+      MYSQL_USER: ${MYSQL_USER}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD}
+    command: --default-time-zone=+00:00
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./infra/mysql/my.cnf:/etc/mysql/conf.d/my.cnf:ro
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "-uroot", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [sft-net]
+
+  redis:
+    image: redis:7-alpine
+    container_name: sft-redis
+    restart: unless-stopped
+    ports: ["127.0.0.1:${REDIS_PORT:-6379}:6379"]
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD}",
+              "--maxmemory", "256mb", "--maxmemory-policy", "allkeys-lru"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks: [sft-net]
+
+  # ═══ 앱: 매 배포 재빌드. Dockerfile은 -42 소유(backend/Dockerfile) ═══
+  # skeleton이 develop merge된 뒤 동작. 그 전엔 인프라만: sudo docker compose up -d mysql redis
+  app:
+    build: ./backend                                # 경로 참조만 (backend/ 안 만듦, -42 소유)
+    container_name: sft-app
+    restart: unless-stopped
+    depends_on:
+      mysql: { condition: service_healthy }
+      redis: { condition: service_healthy }
+    env_file: .env
+    ports: ["127.0.0.1:${APP_PORT:-8081}:8080"]     # 호스트8081→컨테이너8080 (8080은 Jenkins 점유). nginx만 접근
+    extra_hosts:
+      - "host.docker.internal:host-gateway"         # 호스트 mosquitto(1883) 접근
+    # 배포 안전망 — `up -d --build app` 은 컨테이너가 뜨기만 하면 성공을 반환한다.
+    # Flyway 실패나 ddl-auto:validate 실패로 crash-loop 에 빠져도 Jenkins 는 SUCCESS 를 찍는다.
+    # 이 healthcheck 와 배포의 `--wait` 이 짝이 되어야 그 구멍이 막힌다(둘 중 하나만으론 안 된다).
+    #
+    # wget 은 런타임 이미지(eclipse-temurin:21-jre-jammy)에 기본 포함돼 있다 — 실측 확인.
+    # actuator 는 DOWN 일 때 503 을 주고 wget 이 비0으로 끝나므로 HTTP 상태만으로 충분하다.
+    # 포트는 컨테이너 내부 기준 8080 이다(호스트 매핑 8081 이 아니다).
+    # start_period 40s — 실측 부팅 10.2초의 약 4배. 이 구간의 실패는 retries 를 소모하지 않는다.
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8080/actuator/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 40s
+    networks: [sft-net]
+
+volumes:
+  mysql_data:
+  redis_data:
+
+networks:
+  sft-net:
+    driver: bridge

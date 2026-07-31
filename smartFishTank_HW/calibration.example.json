@@ -1,0 +1,18 @@
+{
+  "ph": {
+    "calibrated": false,
+    "neutralMv": 1500.0,
+    "acidMv": 2000.0
+  },
+  "ammonia": {
+    "calibrated": false,
+    "maxDistance": 0.18,
+    "minMargin": 0.012,
+    "profiles": {
+      "SAFE": null,
+      "ALERT": null,
+      "ALARM": null,
+      "TOXIC": null
+    }
+  }
+}
