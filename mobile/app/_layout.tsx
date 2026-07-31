@@ -38,7 +38,7 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <Stack screenOptions={{ headerShown: false }} />
+      <Stack initialRouteName="splash" screenOptions={{ headerShown: false }} />
     </SafeAreaProvider>
   );
 }
