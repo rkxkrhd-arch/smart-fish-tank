@@ -1,0 +1,66 @@
+# =============================================================================
+# mosquitto ACL — 로컬 개발용 (EC2 aclfile 사본 + 계약 v2.0 선반영)
+#
+#   EC2 정본 기준일 : 2026-07-24   ← 아직 v1 (토픽 4종 + Jetson 2종). HW 갱신 대기 중
+#   이 파일 갱신일   : 2026-07-29   ← 계약 v2.0 토픽을 로컬에 선반영
+#
+# ⚠️ 이 파일은 더 이상 EC2 의 순수 사본이 아니다.
+#    "[v2.0 선반영]" 표시가 붙은 줄은 EC2 aclfile 에 아직 없다.
+#    그 토픽들은 로컬 mqtt-local 에서만 통하고, EC2 에서는 조용히 버려진다.
+#    EC2 aclfile 은 HW 팀 소유다 — 직접 수정하지 않는다.
+#
+# 계약 v2.0 에서 사용하지 않기로 한 토픽(그래서 여기 없다):
+#    snapshot · alerts/active · event · config/calibration
+#    경고 판단은 백엔드가 어종 기준(marine_species)으로 하고 alert 테이블에 저장한다.
+#    센서 이력은 DB 에 있으므로 snapshot 불필요. 보정은 HW 자체 처리.
+#
+# 비밀번호는 여기 없다(passwd 파일 별도, 커밋 금지). 토픽 목록은 비밀이 아니다.
+# =============================================================================
+
+# --- Pico 2 WH (급여기·센서. 계정명 raspi_e205 는 옛 이름 그대로) ---
+user raspi_e205
+topic read  smartfishtank/e205/commands/feeder
+topic read  smartfishtank/e205/config/feeder/schedules
+topic write smartfishtank/e205/commands/result
+topic write smartfishtank/e205/status/feeder
+# [v2.0 선반영] 발행 — 센서·상태·명령 처리 결과
+topic write smartfishtank/e205/telemetry
+topic write smartfishtank/e205/state
+topic write smartfishtank/e205/status/connection
+topic write smartfishtank/e205/ack
+# [v2.0 선반영] 구독 — 장치 제어·긴급정지·런타임 설정
+topic read  smartfishtank/e205/commands/device/#
+topic read  smartfishtank/e205/commands/emergency-stop
+topic read  smartfishtank/e205/config/runtime
+
+# --- Spring Boot 백엔드 ---
+user backend_e205
+topic write smartfishtank/e205/commands/feeder
+topic write smartfishtank/e205/config/feeder/schedules
+topic read  smartfishtank/e205/commands/result
+topic read  smartfishtank/e205/status/feeder
+topic read  smartfishtank/e205/ai
+topic read  smartfishtank/e205/heartbeat
+# [v2.0 선반영] 구독 — 센서·상태·명령 처리 결과
+topic read  smartfishtank/e205/telemetry
+topic read  smartfishtank/e205/state
+topic read  smartfishtank/e205/status/connection
+topic read  smartfishtank/e205/ack
+# [v2.0 선반영] 발행 — 장치 제어·긴급정지·런타임 설정(어종별 임계값)
+topic write smartfishtank/e205/commands/device/#
+topic write smartfishtank/e205/commands/emergency-stop
+topic write smartfishtank/e205/config/runtime
+
+# --- Jetson (AI) ---
+user jetson_e205
+topic write smartfishtank/e205/ai
+topic write smartfishtank/e205/heartbeat
+
+# --- Frontend (WSS 실시간, 읽기 전용) ---
+# [v2.0 선반영] 계정 자체가 EC2 에 아직 없다. HW 에 생성 요청 필요.
+# ack · commands/result 는 백엔드 전용이므로 여기 없다(명령 처리 결과 비공개).
+user frontend_e205_ro
+topic read  smartfishtank/e205/telemetry
+topic read  smartfishtank/e205/state
+topic read  smartfishtank/e205/status/connection
+topic read  smartfishtank/e205/status/feeder

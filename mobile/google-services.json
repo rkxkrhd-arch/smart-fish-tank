@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "705615317343",
+    "project_id": "smartfishtank-e205",
+    "storage_bucket": "smartfishtank-e205.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:705615317343:android:fb4aa6c050374931cd0eea",
+        "android_client_info": {
+          "package_name": "com.smartfishtank.mobile"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyDbgPj1cbIRIRSnqRJwxExlK_RPuD-syss"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
