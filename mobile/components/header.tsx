@@ -1,22 +1,31 @@
 import { Ionicons } from "@expo/vector-icons";
-import { StyleSheet, View } from "react-native";
+import { useRouter } from "expo-router";
+import { StyleSheet, TouchableOpacity, View } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
+import { useUnreadNotificationCount } from "@/store/notifications-store";
 
-export function Header({ badgeCount = 3 }: { badgeCount?: number }) {
+export function Header() {
+  const router = useRouter();
+  const badgeCount = useUnreadNotificationCount();
+
   return (
     <View style={styles.header}>
       <Text style={styles.title}>Smart Fish Tank</Text>
 
-      <View style={styles.bellBtn}>
+      <TouchableOpacity
+        style={styles.bellBtn}
+        activeOpacity={0.7}
+        onPress={() => router.push("/notifications")}
+      >
         <Ionicons name="notifications-outline" size={19} color={colors.iconDark} />
         {badgeCount > 0 && (
           <View style={styles.bellBadge}>
             <Text style={styles.bellBadgeText}>{badgeCount}</Text>
           </View>
         )}
-      </View>
+      </TouchableOpacity>
     </View>
   );
 }
