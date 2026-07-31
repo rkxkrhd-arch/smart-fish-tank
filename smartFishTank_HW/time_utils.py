@@ -59,3 +59,57 @@ def iso8601_kst(epoch=None):
         current[4],
         current[5],
     )
+
+
+def parse_iso8601_epoch(value):
+    """Parse YYYY-MM-DDTHH:MM:SSZ or a numeric UTC offset."""
+
+    if not value or not isinstance(value, str):
+        raise ValueError("ISO-8601 string is required")
+
+    text = value.strip()
+    timezone_offset = 0
+    if text.endswith("Z"):
+        text = text[:-1]
+    elif (
+        len(text) >= 6
+        and text[-6] in ("+", "-")
+        and text[-3] == ":"
+    ):
+        sign = 1 if text[-6] == "+" else -1
+        timezone_offset = sign * (
+            int(text[-5:-3]) * 3600
+            + int(text[-2:]) * 60
+        )
+        text = text[:-6]
+
+    if "." in text:
+        text = text.split(".", 1)[0]
+    if len(text) != 19 or text[10] != "T":
+        raise ValueError("unsupported ISO-8601 format")
+
+    parts = (
+        int(text[0:4]),
+        int(text[5:7]),
+        int(text[8:10]),
+        int(text[11:13]),
+        int(text[14:16]),
+        int(text[17:19]),
+        0,
+        0,
+    )
+    try:
+        epoch = time.mktime(parts)
+    except TypeError:
+        epoch = time.mktime(parts + (0,))
+    return int(epoch) - timezone_offset
+
+
+def is_expired(expires_at, now_epoch=None):
+    if not expires_at:
+        return False
+    if not is_time_valid(now_epoch):
+        raise RuntimeError("TIME_NOT_SYNCHRONIZED")
+    if now_epoch is None:
+        now_epoch = time.time()
+    return int(now_epoch) > parse_iso8601_epoch(expires_at)
