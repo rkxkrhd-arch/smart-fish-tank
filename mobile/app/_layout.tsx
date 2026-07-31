@@ -2,6 +2,7 @@ import "../polyfills";
 
 import { useFonts } from "expo-font";
 import { Stack } from "expo-router";
+import { StatusBar } from "expo-status-bar";
 import { useEffect } from "react";
 import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as ScreenOrientation from "expo-screen-orientation";
@@ -38,7 +39,8 @@ export default function RootLayout() {
 
   return (
     <SafeAreaProvider>
-      <Stack initialRouteName="splash" screenOptions={{ headerShown: false }} />
+      <StatusBar style="dark" />
+      <Stack screenOptions={{ headerShown: false }} />
     </SafeAreaProvider>
   );
 }
