@@ -20,6 +20,9 @@ public enum ErrorCode {
     // 어항 (T###)
     TANK_NOT_FOUND(HttpStatus.NOT_FOUND, "T001", "어항을 찾을 수 없습니다."),
     TANK_FORBIDDEN(HttpStatus.FORBIDDEN, "T002", "해당 어항에 대한 권한이 없습니다."),
+    // 어항을 참조하는 테이블이 10개다(device·sensor_reading·alert·tank_livestock 등).
+    // 남은 데이터를 대신 지우지 않고 거부한다 — 삭제로 남의 도메인 데이터를 날리지 않기 위해서다.
+    TANK_HAS_DEPENDENTS(HttpStatus.CONFLICT, "T003", "어항에 연결된 데이터가 있어 삭제할 수 없습니다."),
 
     // 사육 생물 (L###)
     LIVESTOCK_NOT_FOUND(HttpStatus.NOT_FOUND, "L001", "사육 생물을 찾을 수 없습니다."),
