@@ -8,6 +8,8 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import * as ScreenOrientation from "expo-screen-orientation";
 import * as SplashScreen from "expo-splash-screen";
 
+import { colors } from "@/constants/theme";
+
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
@@ -27,11 +29,8 @@ export default function RootLayout() {
     "Pretendard-Black": require("../assets/fonts/Pretendard-Black.otf"),
   });
 
-  useEffect(() => {
-    if (loaded) {
-      SplashScreen.hideAsync();
-    }
-  }, [loaded]);
+  // 스플래시는 app/index.tsx가 목적지를 정한 뒤에 내린다.
+  // 여기서 폰트만 보고 내리면 판정이 끝나기 전에 빈 화면이 스친다.
 
   if (!loaded) {
     return null;
@@ -40,7 +39,14 @@ export default function RootLayout() {
   return (
     <SafeAreaProvider>
       <StatusBar style="dark" />
-      <Stack screenOptions={{ headerShown: false }} />
+      <Stack
+        screenOptions={{
+          headerShown: false,
+          // 화면이 아직 안 그려진 순간에 기본 검은 배경이 드러나지 않게 한다.
+          // 스플래시 배경(app.json)과 같은 흰색이라 전환이 이어져 보인다.
+          contentStyle: { backgroundColor: colors.bg },
+        }}
+      />
     </SafeAreaProvider>
   );
 }
