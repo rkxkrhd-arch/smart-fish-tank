@@ -11,7 +11,24 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 @ConfigurationProperties(prefix = "fcm")
 public record FcmProperties(
         String credentialsPath,
-        boolean enabled,          // 키 없는 환경(팀원·CI)에서 발송을 끄는 게이트
-        int dedupWindowMinutes    // 같은 어항·같은 종류 알림을 억제할 시간 (플래핑 방지)
+        boolean enabled,   // 키 없는 환경(팀원·CI)에서 발송을 끄는 게이트
+        Dedup dedup
 ) {
+
+    /**
+     * 중복 억제 창. {@link com.smartfishtank.notification.entity.DedupProfile} 마다 하나다.
+     *
+     * <p><b>예전에는 단일 값이었다.</b> 그러면 어느 값을 골라도 한쪽이 망가진다 —
+     * 10분이면 기기 알림이 하루 130건이 되고, 60분이면 암모니아 {@code TOXIC} 경보가
+     * 한 시간에 한 번밖에 못 나간다. 근거가 되는 실측은 {@code DedupProfile} 주석에 있다.
+     *
+     * <p>분 값을 enum 이 아니라 여기 둔 이유는 운영 중 조정 대상이기 때문이다.
+     * enum 에 박으면 값을 바꿀 때마다 재배포해야 한다.
+     */
+    public record Dedup(
+            int sensorWindowMinutes,        // 수질·환경 센서 경보
+            int connectivityWindowMinutes,  // 기기·센서 연결 문제 (플래핑이 심하다)
+            int eventWindowMinutes          // 급여 등 단발 사건
+    ) {
+    }
 }

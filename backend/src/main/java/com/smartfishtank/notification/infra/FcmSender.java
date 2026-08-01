@@ -117,12 +117,15 @@ public class FcmSender {
     /**
      * 다건 발송. 같은 내용을 여러 기기에 뿌린다.
      *
-     * @return 죽어서 삭제해야 하는 토큰 목록 (없으면 빈 리스트)
+     * @return 성공·실패 건수와 만료 토큰 목록. 도달 여부까지 돌려주는 이유는
+     *         {@link SendResult} 의 주석을 볼 것 — 호출자가 중복 억제를 확정할지
+     *         판단하는 데 필요하다
      */
-    public List<String> sendAll(List<String> tokens, String title, String body, Map<String, String> data) {
+    public SendResult sendAll(List<String> tokens, String title, String body, Map<String, String> data) {
         if (messaging == null) {
             log.debug("[FCM] 미초기화 — 발송 건너뜀");
-            return List.of();
+            // 실패가 아니라 '시도 안 함'이다. 둘을 섞으면 키 없는 환경에서 억제가 걸린다.
+            return SendResult.skipped();
         }
 
         // 청크마다 내용이 같고 불변 객체라, 루프 밖에서 한 번만 만들어 공유한다.
@@ -130,6 +133,8 @@ public class FcmSender {
 
         // 모든 청크의 결과가 여기 쌓여 호출자에게 전달된다 → 스코프는 메서드 전체.
         List<String> dead = new ArrayList<>();
+        int success = 0;
+        int failure = 0;
 
         for (int start = 0; start < tokens.size(); start += MAX_TOKENS_PER_REQUEST) {
             List<String> chunk = tokens.subList(start, Math.min(start + MAX_TOKENS_PER_REQUEST, tokens.size()));
@@ -151,8 +156,10 @@ public class FcmSender {
                 for (int i = 0; i < responses.size(); i++) {
                     SendResponse r = responses.get(i);
                     if (r.isSuccessful()) {
+                        success++;
                         continue;
                     }
+                    failure++;
                     if (isDeadToken(r.getException().getMessagingErrorCode())) {
                         dead.add(chunk.get(i));
                     }
@@ -165,11 +172,16 @@ public class FcmSender {
                 // 알림은 경보에 딸린 기능이지 그 반대가 아니다.
                 //
                 // 삼킨 뒤 다음 청크로 넘어간다 — 한 청크가 죽어도 나머지 사람은 받아야 한다.
+                //
+                // 다만 '조용히' 삼키지는 않는다. 이 청크의 토큰 전부를 실패로 세어
+                // 호출자가 도달 실패를 알 수 있게 한다. 세지 않으면 전부 실패한 발송이
+                // 성공 0 · 실패 0 으로 보여 '보낼 대상이 없었다'와 구분되지 않는다.
+                failure += chunk.size();
                 log.error("[FCM] 청크 발송 실패 (size={})", chunk.size(), e);
             }
         }
 
-        return dead;
+        return new SendResult(success, failure, dead);
     }
 
     /**
