@@ -22,7 +22,12 @@ public enum ErrorCode {
     TANK_FORBIDDEN(HttpStatus.FORBIDDEN, "T002", "해당 어항에 대한 권한이 없습니다."),
 
     // 사육 생물 (L###)
-    LIVESTOCK_NOT_FOUND(HttpStatus.NOT_FOUND, "L001", "사육 생물을 찾을 수 없습니다.");
+    LIVESTOCK_NOT_FOUND(HttpStatus.NOT_FOUND, "L001", "사육 생물을 찾을 수 없습니다."),
+
+    // 사용자 (U###)
+    // ⚠️ S15P11E205-221 에서 선점했다. -184 에서 같은 상수를 다시 추가하지 마라 —
+    //    enum 이라 중복되면 머지 충돌이 아니라 컴파일 오류가 난다. (-184 에 공지 완료)
+    USER_NOT_FOUND(HttpStatus.NOT_FOUND, "U001", "사용자를 찾을 수 없습니다.");
 
     private final HttpStatus status;
     private final String code;
