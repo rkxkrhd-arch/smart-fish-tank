@@ -99,6 +99,24 @@ mqtt:
 fcm:
   credentials-path: ${FCM_CREDENTIALS_PATH:}
   enabled: ${FCM_ENABLED:false}
-  # 같은 어항·같은 종류 알림을 이 시간 동안 1회만 보낸다.
-  # 기기가 불안정하면 OFFLINE↔ONLINE 이 반복되는데(플래핑) 그대로 내보내면 알림 폭탄이 된다.
-  dedup-window-minutes: ${FCM_DEDUP_WINDOW_MINUTES:10}
+  # 같은 어항·같은 종류·같은 센서 알림을 이 시간 동안 1회만 보낸다(플래핑 방지).
+  #
+  # 타입별로 창이 다른 이유 — 2026-07-30 실측. 단일 값으로는 어느 쪽을 골라도 망가진다.
+  #   Pico 끊김 사이클 11~12분 → 10분 창은 거의 매 사이클 통과 = 하루 130건
+  #   그렇다고 60분으로 통일하면 암모니아 TOXIC 경보가 한 시간에 한 번뿐
+  dedup:
+    # 수질·환경 센서 경보 — 사용자가 빨리 알아야 물고기가 죽지 않는다
+    #
+    # 이 값은 단순한 중복 억제가 아니라 지속 알림의 주기다. 등급이 바뀌면 이 창을 우회해
+    # 즉시 나가고, 등급이 그대로 유지되는 동안에는 이 주기마다 한 번씩 "아직 위험합니다" 가
+    # 다시 나간다. 즉 여기 적힌 분이 곧 "얼마나 자주 다시 알릴 것인가" 다.
+    #
+    # 🔴 3분은 발표 시연용이다. 시연에서 지속 알림이 다시 뜨는 것을 보여줘야 하는데
+    #    10분을 기다릴 수 없다. 발표가 끝나면 운영 기준으로 다시 올린다 —
+    #    3분 주기는 이상이 오래 이어질 때 사용자에게 너무 잦다.
+    #    환경변수로 덮을 수 있으므로 운영 환경은 재배포 없이 FCM_DEDUP_SENSOR_MINUTES 로 올린다.
+    sensor-window-minutes: ${FCM_DEDUP_SENSOR_MINUTES:3}
+    # 기기·센서 연결 문제 — 원인이 네트워크·전원이라 몇 분 단위로 반복된다
+    connectivity-window-minutes: ${FCM_DEDUP_CONNECTIVITY_MINUTES:60}
+    # 급여 등 단발 사건 — 본래 반복되지 않아 중복 발행 안전망으로만 둔다
+    event-window-minutes: ${FCM_DEDUP_EVENT_MINUTES:10}

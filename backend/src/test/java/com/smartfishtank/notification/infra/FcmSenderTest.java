@@ -38,7 +38,7 @@ class FcmSenderTest {
     private static final String TITLE = "수질 경보";
     private static final String BODY = "암모니아 수치가 위험 범위입니다";
     private static final Map<String, String> DATA =
-            Map.of("type", "WATER_QUALITY_CRITICAL", "tankId", "e205");
+            Map.of("type", "SENSOR_ABNORMAL", "tankId", "7");
 
     private FcmSender sender;
     private FirebaseMessaging messaging;
@@ -46,7 +46,8 @@ class FcmSenderTest {
     @BeforeEach
     void setUp() {
         // credentialsPath 는 쓰이지 않는다 — init() 을 호출하지 않으므로.
-        sender = new FcmSender(new FcmProperties("unused.json", true, 10));
+        // dedup 도 null 이다 — 억제는 FcmSender 의 책임이 아니다(NotificationDeduplicator 가 한다).
+        sender = new FcmSender(new FcmProperties("unused.json", true, null));
         messaging = mock(FirebaseMessaging.class);
     }
 
@@ -68,9 +69,14 @@ class FcmSenderTest {
 
     @Test
     void 미초기화면_다건_발송을_건너뛴다() {
-        List<String> dead = sender.sendAll(List.of("token-1", "token-2"), TITLE, BODY, DATA);
+        SendResult result = sender.sendAll(List.of("token-1", "token-2"), TITLE, BODY, DATA);
 
-        assertThat(dead).isEmpty();
+        // 실패(failureCount>0)가 아니라 '시도 안 함'이어야 한다.
+        // 실패로 세면 키 없는 개발 환경에서 억제 로그만 쌓인다.
+        assertThat(result.deadTokens()).isEmpty();
+        assertThat(result.successCount()).isZero();
+        assertThat(result.failureCount()).isZero();
+        assertThat(result.anyDelivered()).isFalse();
         verifyNoInteractions(messaging);
     }
 
@@ -153,7 +159,7 @@ class FcmSenderTest {
     void 토큰이_없으면_발송하지_않는다() throws Exception {
         초기화됨();
 
-        assertThat(sender.sendAll(List.of(), TITLE, BODY, DATA)).isEmpty();
+        assertThat(sender.sendAll(List.of(), TITLE, BODY, DATA).deadTokens()).isEmpty();
         verify(messaging, never()).sendEachForMulticast(any());
     }
 
@@ -165,9 +171,12 @@ class FcmSenderTest {
         BatchResponse 결과 = 응답(성공(), 실패(MessagingErrorCode.UNREGISTERED), 성공());
         when(messaging.sendEachForMulticast(any())).thenReturn(결과);
 
-        List<String> dead = sender.sendAll(List.of("live-0", "dead-1", "live-2"), TITLE, BODY, DATA);
+        SendResult result = sender.sendAll(List.of("live-0", "dead-1", "live-2"), TITLE, BODY, DATA);
 
-        assertThat(dead).containsExactly("dead-1");
+        assertThat(result.deadTokens()).containsExactly("dead-1");
+        assertThat(result.successCount()).isEqualTo(2);
+        assertThat(result.failureCount()).isEqualTo(1);
+        assertThat(result.anyDelivered()).isTrue();
     }
 
     @Test
@@ -177,10 +186,10 @@ class FcmSenderTest {
         BatchResponse 둘째청크 = 응답(실패(MessagingErrorCode.UNREGISTERED));
         when(messaging.sendEachForMulticast(any())).thenReturn(첫청크, 둘째청크);
 
-        List<String> dead = sender.sendAll(토큰들(501), TITLE, BODY, DATA);   // token-0 .. token-500
+        SendResult result = sender.sendAll(토큰들(501), TITLE, BODY, DATA);   // token-0 .. token-500
 
         // chunk.get(i) 가 아니라 tokens.get(i) 로 쓰면 여기서 "token-0" 이 나온다.
-        assertThat(dead).containsExactly("token-500");
+        assertThat(result.deadTokens()).containsExactly("token-500");
     }
 
     @Test
@@ -189,9 +198,10 @@ class FcmSenderTest {
         BatchResponse 결과 = 응답(실패(MessagingErrorCode.UNAVAILABLE), 실패(MessagingErrorCode.UNREGISTERED));
         when(messaging.sendEachForMulticast(any())).thenReturn(결과);
 
-        List<String> dead = sender.sendAll(List.of("live-0", "dead-1"), TITLE, BODY, DATA);
+        SendResult result = sender.sendAll(List.of("live-0", "dead-1"), TITLE, BODY, DATA);
 
-        assertThat(dead).containsExactly("dead-1");
+        assertThat(result.deadTokens()).containsExactly("dead-1");
+        assertThat(result.failureCount()).isEqualTo(2);   // 둘 다 실패, 삭제 대상은 하나
     }
 
     // ---------- 예외 전파 차단 ----------
@@ -216,10 +226,55 @@ class FcmSenderTest {
                 .thenThrow(장애)
                 .thenReturn(둘째청크);
 
-        List<String> dead = sender.sendAll(토큰들(501), TITLE, BODY, DATA);
+        SendResult result = sender.sendAll(토큰들(501), TITLE, BODY, DATA);
 
         verify(messaging, times(2)).sendEachForMulticast(any());
-        assertThat(dead).containsExactly("token-500");   // 뒤 청크 결과가 살아남는다
+        assertThat(result.deadTokens()).containsExactly("token-500");   // 뒤 청크 결과가 살아남는다
+        // 터진 청크의 토큰 500개가 실패로 세어져야 한다. 안 세면 전멸한 발송이
+        // "성공 0 · 실패 0" 으로 보여 '대상이 없었다'와 구분되지 않는다.
+        assertThat(result.failureCount()).isEqualTo(501);
+        assertThat(result.anyDelivered()).isFalse();
+    }
+
+    // ---------- 도달 여부 집계 ----------
+
+    @Test
+    void 전원_성공이면_도달로_본다() throws Exception {
+        초기화됨();
+        BatchResponse 결과 = 응답(성공(), 성공());
+        when(messaging.sendEachForMulticast(any())).thenReturn(결과);
+
+        SendResult result = sender.sendAll(List.of("t1", "t2"), TITLE, BODY, DATA);
+
+        assertThat(result.successCount()).isEqualTo(2);
+        assertThat(result.failureCount()).isZero();
+        assertThat(result.anyDelivered()).isTrue();
+    }
+
+    @Test
+    void 한_명이라도_받으면_도달이다() throws Exception {
+        초기화됨();
+        // 구성원 한 명의 기기가 꺼져 있다고 재발송하면 이미 받은 사람에게 중복으로 간다.
+        BatchResponse 결과 = 응답(성공(), 실패(MessagingErrorCode.UNAVAILABLE));
+        when(messaging.sendEachForMulticast(any())).thenReturn(결과);
+
+        SendResult result = sender.sendAll(List.of("t1", "t2"), TITLE, BODY, DATA);
+
+        assertThat(result.anyDelivered()).isTrue();
+        assertThat(result.deadTokens()).isEmpty();
+    }
+
+    @Test
+    void 전부_실패하면_도달이_아니다() throws Exception {
+        초기화됨();
+        // 이 경우에만 억제 창을 확정하지 않아 다음 판정에서 재시도할 수 있다.
+        BatchResponse 결과 = 응답(실패(MessagingErrorCode.UNAVAILABLE), 실패(MessagingErrorCode.INTERNAL));
+        when(messaging.sendEachForMulticast(any())).thenReturn(결과);
+
+        SendResult result = sender.sendAll(List.of("t1", "t2"), TITLE, BODY, DATA);
+
+        assertThat(result.anyDelivered()).isFalse();
+        assertThat(result.failureCount()).isEqualTo(2);
     }
 
     // ---------- 헬퍼 ----------
