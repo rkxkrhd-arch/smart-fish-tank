@@ -36,10 +36,14 @@ import org.springframework.stereotype.Component;
  * 그래서 {@link DedupProfile} 로 규모를 나누고 분 값은 설정에서 읽는다.
  *
  * <pre>
- * SENSOR       기본 10분   수질·환경 센서값 경보
+ * SENSOR       기본 3분    수질·환경 센서값 경보   ← 발표 시연용. 발표 후 올린다
  * CONNECTIVITY 기본 60분   기기·센서 연결 문제 (플래핑이 심하다)
  * EVENT        기본 10분   급여 등 단발 사건
  * </pre>
+ *
+ * <p>{@code SENSOR} 창은 단순한 중복 억제가 아니라 <b>지속 알림의 주기</b>다 —
+ * 등급이 유지되는 동안 이 주기마다 한 번씩 다시 알린다. 그래서 시연에서는 짧아야 하고
+ * 운영에서는 다시 올려야 한다. {@code DedupProfile.SENSOR} 에 근거를 적어 뒀다.
  *
  * <h2>2단 억제 — 짧은 락으로 잡고, 도달을 확인한 뒤 늘린다</h2>
  *

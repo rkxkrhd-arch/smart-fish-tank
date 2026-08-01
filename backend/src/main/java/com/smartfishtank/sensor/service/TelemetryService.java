@@ -2,6 +2,7 @@ package com.smartfishtank.sensor.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartfishtank.alert.service.AlertPipeline;
 import com.smartfishtank.sensor.dto.TelemetryPayload;
 import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.mapper.TelemetryMapper;
@@ -37,6 +38,16 @@ public class TelemetryService {
 
     private final ObjectMapper objectMapper;
     private final SensorReadingRepository sensorReadingRepository;
+
+    /**
+     * 이상 판정. 저장이 끝난 뒤 같은 스레드에서 부른다.
+     *
+     * <p>이벤트로 끊지 않는 이유는 {@code AlertPipeline} 주석에 있다 — 요지는
+     * {@code @TransactionalEventListener(AFTER_COMMIT)} 가 여기서는 <b>조용히 안 돈다</b>는 것이다.
+     * 이 메서드에 트랜잭션이 없어서(아래 🔴 참조) 활성 트랜잭션이 없고, 그러면 리스너가
+     * 호출되지 않는다. 예외도 로그도 없이 알림 기능 전체가 죽는다.
+     */
+    private final AlertPipeline alertPipeline;
 
     /**
      * 마지막으로 본 sequence. DB 에 저장하지 않는다 — {@code sensor_reading} 에 컬럼이 없다.
@@ -91,6 +102,24 @@ public class TelemetryService {
         } catch (DataIntegrityViolationException e) {
             // uq_reading (tank_id, sensor_type, measured_at) 위반. 어느 measuredAt 인지가 진단의 전부다.
             log.warn("[telemetry] 중복 무시: measuredAt={} rows={}", payload.measuredAt(), rows.size());
+        }
+
+        // 판정에서 retained 를 제외한다. 브로커가 보관해 둔 과거 메시지의 재생이라,
+        // 그대로 판정하면 앱을 재시작할 때마다 옛 수온으로 알림이 나간다.
+        // checkSequence 가 같은 이유로 retained 를 기준에서 빼고 있다.
+        //
+        // "오래된 값이면 판정하지 않는다" 로는 막을 수 없다 — measuredAt 기준으로는 age 가
+        // 음수로 나와 신선도 판정이 영원히 통과한다. Pico 가 한국 시각을 재놓고 UTC 라벨을
+        // 붙여 보내기 때문이다(2026-08-01 HW 담당자 확인 · 실측 clockSkewSeconds 32399).
+        //
+        // 💡 그건 measuredAt 을 쓸 때만의 한계다. sensor_reading.received_at 은 우리 서버가
+        //    찍은 시각이라 기기 시계와 무관하고, now() - received_at 으로 신선도를 실제로
+        //    판정할 수 있다. HW 가 시계를 고치기를 기다릴 필요가 없다.
+        //    ⚠️ 이번 브랜치 범위 밖이다. 여기서 구현하지 마라 — 별도 티켓으로 뺀다.
+        //
+        // 그래서 지금 쓸 수 있는 방어는 이 플래그뿐이다.
+        if (!retained) {
+            alertPipeline.process(DEMO_TANK_ID, rows);
         }
 
         checkSequence(payload.sequence(), retained);

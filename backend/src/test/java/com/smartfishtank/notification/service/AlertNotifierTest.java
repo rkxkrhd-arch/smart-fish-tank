@@ -33,7 +33,7 @@ class AlertNotifierTest {
 
     private static final Long TANK_ID = 7L;
     private static final Long ALERT_ID = 42L;
-    private static final Instant MEASURED_AT = Instant.parse("2026-07-30T01:47:50Z");
+    private static final Instant TRIGGERED_AT = Instant.parse("2026-07-30T01:47:50Z");
 
     private FcmSender sender;
     private PushTokenRepository tokenRepository;
@@ -152,12 +152,102 @@ class AlertNotifierTest {
         notifier.notifyTankMembers(수온이상());
 
         assertThat(발송된_payload())
-                .containsEntry("type", "SENSOR_ABNORMAL")
+                // 🔴 type 은 FE 축(센서명)이다. NotificationType(SENSOR_ABNORMAL)이 아니다.
+                .containsEntry("type", "TEMPERATURE")
                 .containsEntry("tankId", "7")
                 .containsEntry("alertId", "42")
                 .containsEntry("severity", "WARNING")
-                .containsEntry("sensorType", "TEMPERATURE")
-                .containsEntry("measuredAt", "2026-07-30T01:47:50Z");
+                // type 과 겹치지만 남긴다 — FRESHWATER_LEVEL 이 접힌 뒤에도 원본을 알 수 있다.
+                .containsEntry("sensorType", "TEMPERATURE");
+    }
+
+    @Test
+    void 시각은_서버가_판정한_triggeredAt_하나다() {
+        기기가_있고_발송이_성공한다();
+
+        notifier.notifyTankMembers(수온이상());
+
+        // Pico 가 한국 시각을 재놓고 UTC 라벨을 붙여 보낸다 — 기기가 신고한 측정 시각은
+        // +9시간 미래라 화면에 쓸 수 없다(2026-08-01 HW 확인 · 실측 clockSkewSeconds 32399).
+        // 값 자체는 alert.measured_at 컬럼에 그대로 저장되므로 시계를 고치면 살아난다.
+        // 키 이름이 triggeredAt 인 이유는 -189 목록 API 도 같은 이름으로 내려주기 때문이다.
+        assertThat(발송된_payload())
+                .containsEntry("triggeredAt", "2026-07-30T01:47:50Z")
+                .doesNotContainKey("measuredAt");
+    }
+
+    @Test
+    void triggeredAt_은_호출자가_빠뜨려도_채워진다() {
+        기기가_있고_발송이_성공한다();
+
+        notifier.notifyTankMembers(기기오프라인());   // triggeredAt 을 안 넣은 알림
+
+        // "가끔 없는 키" 가 되면 FE 가 그 없는 경우를 또 분기해야 한다.
+        assertThat(발송된_payload()).containsKey("triggeredAt");
+    }
+
+    @Test
+    void sensorType_이_있으면_사건_종류와_무관하게_센서명이_type_이_된다() {
+        기기가_있고_발송이_성공한다();
+
+        notifier.notifyTankMembers(AlertNotification.builder()
+                .tankId(TANK_ID)
+                .type(NotificationType.SENSOR_RECOVERED)   // 회복이어도
+                .severity(Severity.INFO)
+                .sensorType(SensorType.AMMONIA)
+                .title("제목").body("본문")
+                .build());
+
+        // 이상/회복 구분은 stage 가 말한다. type 축은 "어느 대상인가" 하나만 표현한다.
+        assertThat(발송된_payload()).containsEntry("type", "AMMONIA");
+    }
+
+    @Test
+    void 보충수_잔량은_어항_수위로_접힌다() {
+        기기가_있고_발송이_성공한다();
+
+        notifier.notifyTankMembers(AlertNotification.builder()
+                .tankId(TANK_ID)
+                .type(NotificationType.SENSOR_ABNORMAL)
+                .severity(Severity.WARNING)
+                .sensorType(SensorType.FRESHWATER_LEVEL)
+                .title("제목").body("본문")
+                .build());
+
+        // FE 목록에 보충통 수위가 없다(사용자 결정). 원본은 sensorType 에 남는다.
+        assertThat(발송된_payload())
+                .containsEntry("type", "WATER_LEVEL")
+                .containsEntry("sensorType", "FRESHWATER_LEVEL");
+    }
+
+    @Test
+    void 급여는_완료와_실패가_같은_type_으로_접힌다() {
+        기기가_있고_발송이_성공한다();
+
+        notifier.notifyTankMembers(급여(NotificationType.FEEDING_DONE));
+        assertThat(발송된_payload()).containsEntry("type", "FEEDING");
+    }
+
+    @Test
+    void 센서를_알_수_없는_센서경보는_type_키를_비운다() {
+        기기가_있고_발송이_성공한다();
+
+        // 호출자 버그다. 아무 값이나 고르면 FE 가 엉뚱한 화면으로 보내고,
+        // 그건 발송 로그만 봐서는 절대 찾을 수 없다. 차라리 키를 비운다.
+        notifier.notifyTankMembers(AlertNotification.builder()
+                .tankId(TANK_ID)
+                .type(NotificationType.SENSOR_ABNORMAL)
+                .severity(Severity.WARNING)
+                .title("제목").body("본문")
+                .build());
+
+        assertThat(발송된_payload()).doesNotContainKey("type");
+    }
+
+    private static AlertNotification 급여(NotificationType type) {
+        return AlertNotification.builder()
+                .tankId(TANK_ID).type(type).severity(Severity.INFO)
+                .title("제목").body("본문").build();
     }
 
     @Test
@@ -167,10 +257,16 @@ class AlertNotifierTest {
         notifier.notifyTankMembers(수온이상());
 
         // 판단 근거다. 값만 주면 사용자는 29.3℃가 왜 문제인지 알 수 없다.
+        //
+        // unit 은 표시용 기호(℃)이고 direction 은 FE 계약값(UP/DOWN)이다.
+        // 예전에는 각각 "C" 와 "ABOVE" 였다 — 저장용 기계값과 백엔드 내부 어휘였고,
+        // FE 와 합의한 값이 아니라 우리가 테스트에 적어둔 값이었다.
+        // 2026-08-01 FE 알림 요청서로 표시 계약이 확정되면서 둘 다 바뀌었다.
         assertThat(발송된_payload())
                 .containsEntry("value", "29.3")
-                .containsEntry("unit", "C")
-                .containsEntry("direction", "ABOVE")
+                .containsEntry("unit", "℃")
+                .containsEntry("direction", "UP")
+                .containsEntry("stage", "DANGER")
                 .containsEntry("thresholdMin", "24.0")
                 .containsEntry("thresholdMax", "27.0");
     }
@@ -183,13 +279,14 @@ class AlertNotifierTest {
                 .tankId(TANK_ID)
                 .type(NotificationType.SENSOR_ABNORMAL)
                 .severity(Severity.WARNING)
+                .sensorType(SensorType.PH)
                 .title("제목").body("본문")
                 // 호출자가 실수로(또는 악의로) 계약 필드를 넣어도 FE 분기가 흔들리면 안 된다.
-                .extra(Map.of("type", "FEEDING_DONE", "tankId", "999"))
+                .extra(Map.of("type", "FEEDING", "tankId", "999"))
                 .build());
 
         assertThat(발송된_payload())
-                .containsEntry("type", "SENSOR_ABNORMAL")
+                .containsEntry("type", "PH")
                 .containsEntry("tankId", "7");
     }
 
@@ -203,7 +300,7 @@ class AlertNotifierTest {
         assertThat(발송된_payload())
                 .doesNotContainKey("alertId")
                 .doesNotContainKey("sensorType")
-                .doesNotContainKey("measuredAt")
+                // 기기 연결 알림은 센서가 없으니 type 은 사건명 쪽에서 나온다. 이름이 같다.
                 .containsEntry("type", "DEVICE_OFFLINE");
     }
 
@@ -238,19 +335,20 @@ class AlertNotifierTest {
                 .type(NotificationType.SENSOR_ABNORMAL)
                 .severity(Severity.WARNING)
                 .sensorType(SensorType.TEMPERATURE)
-                .measuredAt(MEASURED_AT)
+                .triggeredAt(TRIGGERED_AT)
                 .title("수온이 높습니다")
                 .body("29.3℃ · 권장 24.0~27.0℃")
                 .extra(Map.of(
                         "value", "29.3",
-                        "unit", "C",
-                        "direction", "ABOVE",
+                        "unit", "℃",
+                        "direction", "UP",
+                        "stage", "DANGER",
                         "thresholdMin", "24.0",
                         "thresholdMax", "27.0"))
                 .build();
     }
 
-    /** 센서와 무관한 알림 — sensorType · measuredAt · alertId 가 모두 없다. */
+    /** 센서와 무관한 알림 — sensorType · triggeredAt · alertId 가 모두 없다. */
     private static AlertNotification 기기오프라인() {
         return AlertNotification.builder()
                 .tankId(TANK_ID)

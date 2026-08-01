@@ -70,8 +70,16 @@ public enum SensorType {
      *
      * <p>HW 가 telemetry 로 보내오는 {@code unit} 문자열을 쓰지 않는 이유 —
      * 그쪽은 {@code "C"} · {@code "c"} · {@code "celsius"} 중 무엇이 올지 우리가 통제할 수
-     * 없다. 기계값({@code data.unit})은 받은 그대로 전달하고, <b>사용자가 읽는 문장에는
-     * 여기 값만</b> 쓴다. 그래야 문장이 HW 구현에 흔들리지 않는다.
+     * 없다. 저장({@code sensor_reading.unit})은 받은 그대로 하고, <b>사람이 보는 곳에는
+     * 여기 값만</b> 쓴다. 그래야 표시가 HW 구현에 흔들리지 않는다.
+     *
+     * <p><b>푸시 payload 의 {@code data.unit} 도 여기 값이다</b>(2026-08-01 FE 알림 요청서).
+     * payload 는 기계값이 아니라 <b>표시 계약</b>이다 — FE 가 목록에 그대로 붙인다.
+     * 이전에 {@code sensor_reading.unit}({@code "C"})을 그대로 보내기로 했던 결정은 철회됐다.
+     * 되돌리지 마라.
+     *
+     * <p>⚠️ pH·암모니아는 <b>빈 문자열</b>이다. 단위가 없는 값이라서 그렇고, 그게 맞다.
+     * {@code null} 이 아니므로 payload 에서 키가 사라지지는 않는다.
      */
     public String unitSymbol() {
         return unitSymbol;

@@ -25,22 +25,30 @@ import lombok.Builder;
  *         .type(NotificationType.SENSOR_ABNORMAL)
  *         .severity(Severity.WARNING)
  *         .sensorType(SensorType.TEMPERATURE)
- *         .measuredAt(Instant.now())
+ *         .triggeredAt(Instant.now())
  *         .title(msg.title()).body(msg.body())
- *         .extra(Map.of("value", "29.3", "direction", "ABOVE"))
+ *         .extra(Map.of("value", "29.3", "direction", "UP"))
  *         .build();
  * </pre>
  *
- * @param tankId     대상 어항. 필수
- * @param alertId    경보 식별자. FE 가 탭했을 때 상세로 이동하는 데 쓴다. 경보에 연결되지
- *                   않은 알림(급여 완료 등)은 {@code null}
- * @param type       무슨 일이 일어났는가. 필수 — FE 의 화면 분기 기준
- * @param severity   얼마나 심각한가. 필수
- * @param sensorType 어느 센서인가. 센서와 무관한 알림은 {@code null}
- * @param measuredAt 센서가 값을 <b>측정한</b> 시각. 발송 시각이 아니다 — 밀린 알림에서
- *                   둘이 크게 벌어질 수 있고, 사용자에게 의미 있는 건 측정 시각이다.
- *                   {@code null} 가능
- * @param title      사용자가 읽는 제목
+ * @param tankId      대상 어항. 필수
+ * @param alertId     경보 식별자. FE 가 탭했을 때 상세로 이동하는 데 쓴다. 경보에 연결되지
+ *                    않은 알림(급여 완료 등)은 {@code null}
+ * @param type        무슨 일이 일어났는가. 필수. <b>이 값이 그대로 payload 에 나가지 않는다</b> —
+ *                    {@code data.type} 은 {@code PushType}(센서명 축)이다
+ * @param severity    얼마나 심각한가. 필수
+ * @param sensorType  어느 센서인가. 센서와 무관한 알림은 {@code null}
+ * @param triggeredAt <b>판정을 내린 서버 시각.</b> {@code alert} 행을 만들 때 쓴 그 값이고,
+ *                    행이 없는 알림(지속 알림 등)은 발송 시점의 서버 시각이다.
+ *                    <p>🔴 센서의 <b>측정</b> 시각이 아니다. Pico 가 한국 시각을 재놓고 UTC
+ *                    라벨을 붙여 보내서 +9시간 미래로 온다(2026-08-01 HW 담당자 확인,
+ *                    실측 clockSkewSeconds 32399 와 일치). 그래서 측정 시각은 화면에 쓸 수 없다.
+ *                    기기가 신고한 값 자체는 {@code alert.measured_at} 컬럼에 그대로 저장되므로
+ *                    HW 가 시계를 고치면 그때 살아난다.
+ *                    <p>키 이름이 {@code triggeredAt} 인 이유는 {@code -189} 목록 API 응답도
+ *                    같은 이름·같은 의미로 내려주기 때문이다. FE 가 한 개념을 두 이름으로
+ *                    다루지 않게 한다. {@code null} 이면 {@code AlertNotifier} 가 현재 시각으로 채운다
+ * @param title       사용자가 읽는 제목
  * @param body       사용자가 읽는 본문
  * @param extra      센서별 선택 필드({@code value} · {@code unit} · {@code thresholdMin} ·
  *                   {@code grade} 등). {@code null} 가능.
@@ -56,7 +64,7 @@ public record AlertNotification(
         NotificationType type,
         Severity severity,
         SensorType sensorType,
-        Instant measuredAt,
+        Instant triggeredAt,
         String title,
         String body,
         Map<String, String> extra
