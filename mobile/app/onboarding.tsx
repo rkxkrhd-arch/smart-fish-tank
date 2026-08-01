@@ -1,6 +1,9 @@
+import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
+  ActivityIndicator,
+  Alert,
   ScrollView,
   StyleSheet,
   TextInput,
@@ -11,13 +14,18 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
+import { getSpeciesList, Species } from "@/lib/api/species";
+import { createUser } from "@/lib/api/user";
+import { hideSplash } from "@/lib/splash";
+import { saveSession } from "@/lib/storage";
 import {
   DEFAULT_CAPACITY,
   DEFAULT_SALINITY,
-  DEFAULT_SELECTED_SPECIES_IDS,
-  DEFAULT_SPECIES_COUNTS,
-  ONBOARDING_SPECIES,
 } from "@/constants/onboarding-mock";
+
+// 접혔을 때 보여줄 어종 수. 서버가 준 순서대로 앞에서부터 자른다.
+// 어떤 어종이 앞에 올지는 DB 순서가 정한다 — 앱에 이름·id를 박지 않기 위해서다.
+const VISIBLE_SPECIES_COUNT = 8;
 
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -25,21 +33,49 @@ export default function OnboardingScreen() {
 
   const [salinity, setSalinity] = useState(DEFAULT_SALINITY);
   const [capacity, setCapacity] = useState(DEFAULT_CAPACITY);
-  const [selectedIds, setSelectedIds] = useState<string[]>(
-    DEFAULT_SELECTED_SPECIES_IDS
-  );
-  const [counts, setCounts] = useState<Record<string, number>>(
-    DEFAULT_SPECIES_COUNTS
-  );
 
-  const toggleSpecies = (id: string) => {
+  // 어종 목록은 서버에서 받는다. speciesId가 환경마다 달라 앱에 박을 수 없다.
+  const [speciesList, setSpeciesList] = useState<Species[] | null>(null);
+  const [speciesFailed, setSpeciesFailed] = useState(false);
+
+  // 선택 상태는 speciesId(숫자)로 관리한다. 서버에 그대로 보내는 값이다.
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [counts, setCounts] = useState<Record<number, number>>({});
+  const [expanded, setExpanded] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
+
+  // 이 화면이 그려진 뒤에 스플래시를 내린다. 그래야 중간에 빈 화면이 안 보인다.
+  useEffect(() => {
+    hideSplash();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      const result = await getSpeciesList();
+      if (cancelled) return;
+
+      if (result.ok) {
+        setSpeciesList(result.species);
+      } else {
+        setSpeciesFailed(true);
+      }
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const toggleSpecies = (id: number) => {
     setSelectedIds((prev) =>
       prev.includes(id) ? prev.filter((sid) => sid !== id) : [...prev, id]
     );
     setCounts((prev) => (prev[id] ? prev : { ...prev, [id]: 1 }));
   };
 
-  const changeCount = (id: string, delta: number) => {
+  const changeCount = (id: number, delta: number) => {
     setCounts((prev) => ({
       ...prev,
       [id]: Math.max(1, (prev[id] ?? 1) + delta),
@@ -47,12 +83,81 @@ export default function OnboardingScreen() {
   };
 
   const selectedSpecies = useMemo(
-    () => ONBOARDING_SPECIES.filter((s) => selectedIds.includes(s.id)),
-    [selectedIds]
+    () => (speciesList ?? []).filter((s) => selectedIds.includes(s.speciesId)),
+    [speciesList, selectedIds]
   );
 
-  const handleSubmit = () => {
-    // TODO: 백엔드 연동 시 여기서 어항 등록 API를 호출하고 응답 후 이동하도록 교체.
+  // 접힌 상태에서 보여줄 목록.
+  //
+  // 앞 VISIBLE_SPECIES_COUNT개에 더해, 뒤쪽이라도 이미 고른 어종은 항상 남긴다.
+  // 안 그러면 골라놓고 접었을 때 사라진 것처럼 보인다.
+  const visibleSpecies = useMemo(() => {
+    if (speciesList === null) return [];
+    if (expanded) return speciesList;
+
+    return speciesList.filter(
+      (s, i) =>
+        i < VISIBLE_SPECIES_COUNT || selectedIds.includes(s.speciesId),
+    );
+  }, [speciesList, expanded, selectedIds]);
+
+  const hiddenCount = (speciesList?.length ?? 0) - visibleSpecies.length;
+
+  const handleSubmit = async () => {
+    if (submitting) return;
+
+    const salinityValue = Number(salinity);
+    const capacityValue = Number(capacity);
+
+    if (!Number.isFinite(salinityValue) || salinityValue <= 0) {
+      Alert.alert("염도를 확인해주세요", "숫자로 입력해주세요. 예: 1.023");
+      return;
+    }
+
+    if (!Number.isInteger(capacityValue) || capacityValue <= 0) {
+      Alert.alert("수조 용량을 확인해주세요", "리터 단위 숫자로 입력해주세요.");
+      return;
+    }
+
+    if (selectedSpecies.length === 0) {
+      Alert.alert("어종을 선택해주세요", "최소 한 종은 선택해야 합니다.");
+      return;
+    }
+
+    setSubmitting(true);
+
+    const result = await createUser({
+      salinity: salinityValue,
+      volumeLiter: capacityValue,
+      livestock: selectedSpecies.map((s) => ({
+        speciesId: s.speciesId,
+        quantity: counts[s.speciesId] ?? 1,
+      })),
+    });
+
+    if (!result.ok) {
+      setSubmitting(false);
+      Alert.alert(
+        "등록에 실패했어요",
+        "네트워크 상태를 확인하고 다시 시도해주세요.",
+      );
+      return;
+    }
+
+    // 저장에 실패하면 다음 실행에서 온보딩이 또 뜬다.
+    // 조용히 넘어가면 원인을 못 찾으므로 여기서 멈추고 알린다.
+    try {
+      await saveSession(result.session);
+    } catch (error) {
+      console.warn("등록 정보 저장에 실패했습니다.", error);
+      setSubmitting(false);
+      Alert.alert(
+        "저장에 실패했어요",
+        "다시 시도해주세요. 계속되면 앱을 재설치해주세요.",
+      );
+      return;
+    }
+
     router.replace("/(tabs)/home");
   };
 
@@ -99,23 +204,54 @@ export default function OnboardingScreen() {
         <Text style={styles.sectionTitle}>어종 선택</Text>
         <Text style={styles.selectedCount}>{selectedIds.length}종 선택됨</Text>
       </View>
-      <View style={styles.chipRow}>
-        {ONBOARDING_SPECIES.map((s) => {
-          const active = selectedIds.includes(s.id);
-          return (
+      {speciesFailed ? (
+        <Text style={styles.empty}>
+          어종 목록을 불러오지 못했어요. 네트워크를 확인하고 앱을 다시 켜주세요.
+        </Text>
+      ) : speciesList === null ? (
+        <ActivityIndicator style={styles.speciesLoading} color={colors.iconDark} />
+      ) : (
+        <>
+          <View style={styles.chipRow}>
+            {visibleSpecies.map((s) => {
+              const active = selectedIds.includes(s.speciesId);
+              return (
+                <TouchableOpacity
+                  key={s.speciesId}
+                  style={[styles.chip, active && styles.chipActive]}
+                  activeOpacity={0.7}
+                  onPress={() => toggleSpecies(s.speciesId)}
+                >
+                  <Text
+                    style={[styles.chipText, active && styles.chipTextActive]}
+                  >
+                    {s.commonName}
+                  </Text>
+                </TouchableOpacity>
+              );
+            })}
+          </View>
+
+          {(expanded || hiddenCount > 0) && (
             <TouchableOpacity
-              key={s.id}
-              style={[styles.chip, active && styles.chipActive]}
+              style={styles.expandBtn}
               activeOpacity={0.7}
-              onPress={() => toggleSpecies(s.id)}
+              onPress={() => setExpanded((prev) => !prev)}
             >
-              <Text style={[styles.chipText, active && styles.chipTextActive]}>
-                {s.name}
+              <Text style={styles.expandBtnText}>
+                {expanded
+                  ? "접기"
+                  : `전체 보기 (${speciesList.length}종)`}
               </Text>
+              <Ionicons
+                name={expanded ? "chevron-up" : "chevron-down"}
+                size={14}
+                color={colors.menuIconBg}
+              />
             </TouchableOpacity>
-          );
-        })}
-      </View>
+          )}
+        </>
+      )}
 
       <View style={styles.sectionHeaderRow}>
         <Text style={styles.sectionTitle}>마리 수 설정</Text>
@@ -126,23 +262,25 @@ export default function OnboardingScreen() {
       ) : (
         <View style={styles.countCard}>
           {selectedSpecies.map((s, i) => (
-            <View key={s.id}>
+            <View key={s.speciesId}>
               {i > 0 && <View style={styles.divider} />}
               <View style={styles.countRow}>
-                <Text style={styles.countLabel}>{s.name}</Text>
+                <Text style={styles.countLabel}>{s.commonName}</Text>
                 <View style={styles.stepper}>
                   <TouchableOpacity
                     style={styles.stepBtn}
                     activeOpacity={0.7}
-                    onPress={() => changeCount(s.id, -1)}
+                    onPress={() => changeCount(s.speciesId, -1)}
                   >
                     <Text style={styles.stepBtnTextMinus}>−</Text>
                   </TouchableOpacity>
-                  <Text style={styles.countValue}>{counts[s.id] ?? 1}</Text>
+                  <Text style={styles.countValue}>
+                    {counts[s.speciesId] ?? 1}
+                  </Text>
                   <TouchableOpacity
                     style={[styles.stepBtn, styles.stepBtnPlus]}
                     activeOpacity={0.7}
-                    onPress={() => changeCount(s.id, 1)}
+                    onPress={() => changeCount(s.speciesId, 1)}
                   >
                     <Text style={styles.stepBtnTextPlus}>+</Text>
                   </TouchableOpacity>
@@ -156,11 +294,16 @@ export default function OnboardingScreen() {
       <Text style={styles.helper}>입력한 정보는 나중에 언제든 변경할 수 있어요</Text>
 
       <TouchableOpacity
-        style={styles.submitBtn}
+        style={[styles.submitBtn, submitting && styles.submitBtnDisabled]}
         activeOpacity={0.7}
         onPress={handleSubmit}
+        disabled={submitting}
       >
-        <Text style={styles.submitBtnText}>입력 완료</Text>
+        {submitting ? (
+          <ActivityIndicator color={colors.white} />
+        ) : (
+          <Text style={styles.submitBtnText}>입력 완료</Text>
+        )}
       </TouchableOpacity>
     </ScrollView>
   );
@@ -262,7 +405,22 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     flexWrap: "wrap",
     gap: 8,
-    marginBottom: 24,
+    marginBottom: 12,
+  },
+
+  expandBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 4,
+    paddingVertical: 10,
+    marginBottom: 16,
+  },
+
+  expandBtnText: {
+    fontSize: 13,
+    fontFamily: "Pretendard-SemiBold",
+    color: colors.menuIconBg,
   },
 
   chip: {
@@ -292,6 +450,10 @@ const styles = StyleSheet.create({
   empty: {
     fontSize: 12,
     color: colors.textFaint,
+    marginBottom: 24,
+  },
+
+  speciesLoading: {
     marginBottom: 24,
   },
 
@@ -378,6 +540,10 @@ const styles = StyleSheet.create({
     backgroundColor: colors.iconDark,
     alignItems: "center",
     justifyContent: "center",
+  },
+
+  submitBtnDisabled: {
+    opacity: 0.6,
   },
 
   submitBtnText: {

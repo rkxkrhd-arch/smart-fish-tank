@@ -1,3 +1,4 @@
+import { useEffect } from "react";
 import { StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -14,6 +15,7 @@ import {
   statusIconStyle,
 } from "@/constants/telemetry-status";
 import { useTelemetry } from "@/hooks/use-telemetry";
+import { hideSplash } from "@/lib/splash";
 
 // devices: Device[] → 장치 자동 제어 상태 4개 버튼에 쓰는 데이터. 타입은 device-button.tsx에 정의.
 const devices: Device[] = [
@@ -53,6 +55,11 @@ const devices: Device[] = [
 export default function Index() {
   const insets = useSafeAreaInsets();
   const telemetry = useTelemetry();
+
+  // 이 화면이 그려진 뒤에 스플래시를 내린다. 그래야 중간에 빈 화면이 안 보인다.
+  useEffect(() => {
+    hideSplash();
+  }, []);
 
   const temp = telemetry.data?.temperature ?? 25.4;
   const ph = telemetry.data?.ph ?? 8.1;
