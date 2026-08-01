@@ -47,6 +47,13 @@ public class SecurityConfig {
             // POST 는 정확히 "/api/v1/push-tokens", DELETE 는 "/{token}" 경로변수를 붙인다.
             "/api/v1/push-tokens",
             "/api/v1/push-tokens/**",
+            // 온보딩(-221). POST /users 는 신원 없이 부르는 유일한 API 다 —
+            // 서버가 userId 를 새로 만들어 주므로 앱이 보낼 식별자가 없다.
+            // push-tokens 와 같은 이유로 두 줄이 다 필요하다:
+            // "/api/v1/users/**" 는 "/api/v1/users" 자체를 매칭하지 않는다.
+            // TODO(-192): JWT 도입 시 GET /users/me 는 이 와일드카드에서 빼야 한다.
+            "/api/v1/users",
+            "/api/v1/users/**",
             "/swagger-ui.html",
             "/swagger-ui/**",
             "/v3/api-docs/**",

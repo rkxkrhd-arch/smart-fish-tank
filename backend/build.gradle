@@ -82,6 +82,24 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+
+    // Testcontainers 가 Docker 데몬을 못 잡는 문제를 푼다 (S15P11E205-221).
+    //
+    // 증상: Docker Engine 29 에서 컨테이너 기동 전에 아래로 죽는다.
+    //   UnixSocketClientProviderStrategy: failed with exception BadRequestException
+    //   (Status 400: client version 1.32 is too old. Minimum supported API version is 1.40)
+    //
+    // 원인: Docker 29 가 API 1.40 미만을 잘라냈는데(Server MinAPIVersion=1.40),
+    //   Testcontainers 1.21.2 가 물고 있는 docker-java 3.4.2 는 협상 없이 1.32 로 붙는다.
+    //   docker-java 는 DOCKER_API_VERSION 환경변수를 읽지 않는다 — 시스템 프로퍼티만 본다.
+    //   그래서 빌드 파일에서 넣어야 하고, 이건 각자 셸에 환경변수를 걸어두는 것보다
+    //   CI 를 포함한 모든 실행에서 동일하게 먹는다.
+    //
+    // 1.41 인 이유: Docker 20.10(최대 1.41)과 Docker 29(최소 1.40) 양쪽에서 성립하는 유일한 구간이다.
+    //   더 높이면 구버전 Docker 를 쓰는 팀원 쪽이 깨진다.
+    //   ⚠️ 근본 해결은 Testcontainers 상향이다. 그건 BOM 을 건드려 다른 브랜치 테스트에
+    //      영향이 가므로 이번 티켓 범위 밖으로 뒀다. 올릴 때 이 두 줄을 지우면 된다.
+    systemProperty 'api.version', System.getenv().getOrDefault('DOCKER_API_VERSION', '1.41')
 }
 
 // 산출물명 고정 → -47 배포 스크립트가 jar 경로를 확정 (build.gradle 미편집)
