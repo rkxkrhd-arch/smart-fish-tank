@@ -45,6 +45,29 @@ public enum NotificationType {
     DEVICE_OFFLINE(DedupProfile.CONNECTIVITY),
 
     /**
+     * 기기 연결 복구. {@code 오프라인 → 온라인} 전이에 <b>1회</b>만 나간다({@code S15P11E205-230}).
+     *
+     * <h2>🔴 왜 {@link #DEVICE_OFFLINE} 을 재사용하지 않고 값을 하나 더 만들었나</h2>
+     *
+     * 억제기 키가 {@code (tankId, type, sensorType)} 이라 <b>같은 타입을 쓰면 끊김과 복구가
+     * 60분 창을 공유한다.</b> 그러면 둘 중 하나가 반드시 망가진다.
+     *
+     * <pre>
+     * 창을 지키면       끊김 12분 뒤의 복구가 조용히 삼켜진다 — 복구 알림이 사실상 안 나간다
+     * 쿨타임을 우회하면 복구 발송이 창을 60분 뒤로 다시 민다. 그 뒤 40분 안에 재차 끊기면
+     *                   끊김 알림이 막히고, <b>사용자에게 남은 마지막 메시지가 "복구되었습니다"
+     *                   인 채로 기기는 죽어 있다</b> — 침묵보다 나쁘다. 거짓이기 때문이다
+     * </pre>
+     *
+     * 값을 나누면 두 방향이 각자의 창을 갖고 두 문제가 동시에 사라진다.
+     *
+     * <p>FE 축({@link PushType})은 {@code DEVICE_OFFLINE} 하나로 접힌다 —
+     * {@code FEEDING_DONE}/{@code FEEDING_FAILED} 가 {@code FEEDING} 으로 접히는 것과 같다.
+     * 끊김인지 복구인지는 {@code stage} 가 말한다(<b>{@code NORMAL} 이면 복귀</b>).
+     */
+    DEVICE_ONLINE(DedupProfile.CONNECTIVITY),
+
+    /**
      * 센서값이 정상 범위를 벗어났다. {@code 정상 → 이상} 전이에 <b>1회</b>만 나간다.
      *
      * <p>센서는 5초 주기다. 이상치가 지속되는 동안 매번 보내면 시간당 720건이라
