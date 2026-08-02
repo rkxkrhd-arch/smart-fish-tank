@@ -53,9 +53,14 @@ public final class AlertTitleResolver {
                                  AlertDirection direction) {
 
         if (sensorType == null) {
-            // 센서가 없는 알림은 지금 생성 주체가 없다(기기 연결 · 누수 · 급여).
-            // 그래도 목록이 빈 제목을 보여주면 안 되므로 종류 이름으로 최소한의 문장을 만든다.
-            return typeOnlyTitle(alertType);
+            // 센서가 없는 알림. 종류 이름으로 문장을 만든다.
+            //
+            // 🔴 stage 를 함께 넘긴다. 이 분기가 아래 "stage == NORMAL" 검사보다 먼저라서,
+            //    넘기지 않으면 기기 복구 행(stage=NORMAL)이 끊김과 똑같은 제목을 받는다 —
+            //    본문은 "다시 연결되었습니다" 인데 제목은 "확인해 주세요" 가 되어 반대말을 한다.
+            //    (S15P11E205-230 이 DEVICE 행의 생성 주체가 되면서 실제로 발생하는 조합이다.
+            //     recoveredTitle 로 보낼 수는 없다 — 그쪽은 sensorType 을 요구한다.)
+            return typeOnlyTitle(alertType, stage);
         }
 
         if (stage == Stage.NORMAL) {
@@ -92,8 +97,14 @@ public final class AlertTitleResolver {
                 : direction.toDirection();
     }
 
-    /** 센서가 없는 알림의 제목. {@code switch} 에 {@code default} 를 두지 않아 값이 늘면 컴파일이 깨진다. */
-    private static String typeOnlyTitle(AlertType alertType) {
+    /**
+     * 센서가 없는 알림의 제목. {@code switch} 에 {@code default} 를 두지 않아 값이 늘면 컴파일이 깨진다.
+     *
+     * <p>{@code DEVICE} 만 {@code stage} 를 본다. 기기 연결은 <b>끊김과 복구가 모두 행으로 남는</b>
+     * 유일한 무센서 알림이라서다({@code S15P11E205-230}). 누수·급여는 아직 생성 주체가 없고,
+     * 생길 때 복구 개념이 있으면 같은 방식으로 갈래를 늘리면 된다.
+     */
+    private static String typeOnlyTitle(AlertType alertType, Stage stage) {
         if (alertType == null) {
             return "알림";
         }
@@ -101,7 +112,9 @@ public final class AlertTitleResolver {
             case WATER_QUALITY -> "수질을 확인해 주세요";
             case LEAK -> "누수가 감지되었습니다";
             case SENSOR -> "센서를 확인해 주세요";
-            case DEVICE -> "기기 연결을 확인해 주세요";
+            case DEVICE -> stage == Stage.NORMAL
+                    ? "기기 연결이 복구되었습니다"
+                    : "기기 연결을 확인해 주세요";
             case FEEDING -> "급여 알림";
         };
     }

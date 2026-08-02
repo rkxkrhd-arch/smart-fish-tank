@@ -132,7 +132,9 @@ public enum PushType {
 
         return switch (type) {
             case FEEDING_DONE, FEEDING_FAILED -> FEEDING;
-            case DEVICE_OFFLINE -> DEVICE_OFFLINE;
+            // 복구도 같은 값으로 접는다. FE 축은 "어느 대상에 대한 것인가" 이고 대상은 둘 다 기기다.
+            // 끊김인지 복구인지는 stage 가 말한다(NORMAL 이면 복귀) — FEEDING_DONE/FAILED 와 같은 구조.
+            case DEVICE_OFFLINE, DEVICE_ONLINE -> DEVICE_OFFLINE;
             case SENSOR_FAULT -> SENSOR_FAULT;
 
             // 센서 경보인데 어느 센서인지 모른다 = 호출자의 버그다.
