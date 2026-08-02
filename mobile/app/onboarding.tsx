@@ -21,7 +21,7 @@ import { saveSession } from "@/lib/storage";
 import {
   DEFAULT_CAPACITY,
   DEFAULT_SALINITY,
-} from "@/constants/onboarding-mock";
+} from "@/constants/onboarding-defaults";
 
 // 접혔을 때 보여줄 어종 수. 서버가 준 순서대로 앞에서부터 자른다.
 // 어떤 어종이 앞에 올지는 DB 순서가 정한다 — 앱에 이름·id를 박지 않기 위해서다.

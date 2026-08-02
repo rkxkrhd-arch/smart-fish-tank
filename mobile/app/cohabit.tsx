@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import {
@@ -13,27 +13,44 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
 import {
-  CANDIDATE_SPECIES,
   CohabitationResult,
   getCohabitationResult,
 } from "@/constants/cohabit-mock";
 import { LivestockSummaryCard } from "@/components/cohabit/livestock-summary-card";
 import { SpeciesSelectCard } from "@/components/cohabit/species-select-card";
 import { CohabitResultCard } from "@/components/cohabit/result-card";
+import { useLivestock } from "@/hooks/use-livestock";
+import { getSpeciesList, Species } from "@/lib/api/species";
 
 export default function CohabitScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { items: livestock } = useLivestock();
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [species, setSpecies] = useState<Species[]>([]);
+  const [selectedId, setSelectedId] = useState<number | null>(null);
   const [count, setCount] = useState(1);
   const [loading, setLoading] = useState(false);
   const [result, setResult] = useState<CohabitationResult | null>(null);
 
-  const selectedSpecies =
-    CANDIDATE_SPECIES.find((s) => s.id === selectedId) ?? null;
+  // 합사 후보는 서버 도감을 그대로 쓴다. speciesId가 환경마다 달라 앱에 박을 수 없다.
+  useEffect(() => {
+    let cancelled = false;
 
-  const handleSelect = (id: string) => {
+    (async () => {
+      const res = await getSpeciesList();
+      if (!cancelled && res.ok) setSpecies(res.species);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const selectedSpecies =
+    species.find((s) => s.speciesId === selectedId) ?? null;
+
+  const handleSelect = (id: number) => {
     setSelectedId(id);
     setCount(1);
     setResult(null);
@@ -43,9 +60,10 @@ export default function CohabitScreen() {
     if (!selectedSpecies) return;
     setLoading(true);
     setResult(null);
-    // TODO: 백엔드 연동 시 GET /tanks/{tankId}/cohabitation?speciesId= 호출로 교체.
+    // TODO: 백엔드 연동 시 GET /tanks/{tankId}/cohabitation 호출로 교체.
+    //       지금 판정은 서버 도감의 aggression 값을 쓰지만 점수 계산은 앱이 임의로 한다.
     setTimeout(() => {
-      setResult(getCohabitationResult(selectedSpecies, count));
+      setResult(getCohabitationResult(selectedSpecies, count, livestock ?? []));
       setLoading(false);
     }, 900);
   };
@@ -69,6 +87,7 @@ export default function CohabitScreen() {
       <LivestockSummaryCard />
 
       <SpeciesSelectCard
+        species={species}
         selectedId={selectedId}
         onSelect={handleSelect}
         count={count}
@@ -90,7 +109,7 @@ export default function CohabitScreen() {
               !selectedSpecies && styles.ctaTextDisabled,
             ]}
           >
-            AI 궁합 확인하기
+            확인하기
           </Text>
         )}
       </TouchableOpacity>
@@ -103,7 +122,7 @@ export default function CohabitScreen() {
 
       {result && selectedSpecies && (
         <CohabitResultCard
-          speciesName={selectedSpecies.name}
+          speciesName={selectedSpecies.commonName}
           count={count}
           result={result}
         />

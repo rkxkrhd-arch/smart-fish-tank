@@ -1,30 +1,38 @@
-import { StyleSheet, View } from "react-native";
+import { ActivityIndicator, StyleSheet, View } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
-import { CURRENT_LIVESTOCK } from "@/constants/cohabit-mock";
+import { useLivestock } from "@/hooks/use-livestock";
 
 export function LivestockSummaryCard() {
-  const totalCount = CURRENT_LIVESTOCK.reduce((sum, l) => sum + l.count, 0);
+  const { items, loading, failed, totalCount, speciesCount } = useLivestock();
 
   return (
     <View style={styles.card}>
       <Text style={styles.title}>내 어항 현황</Text>
       <Text style={styles.subtitle}>
-        총 {totalCount}마리 · {CURRENT_LIVESTOCK.length}종 사육 중
+        총 {totalCount}마리 · {speciesCount}종 사육 중
       </Text>
 
-      <View style={styles.list}>
-        {CURRENT_LIVESTOCK.map((l, i) => (
-          <View key={l.id}>
-            {i > 0 && <View style={styles.divider} />}
-            <View style={styles.row}>
-              <Text style={styles.name}>{l.name}</Text>
-              <Text style={styles.count}>{l.count}마리</Text>
+      {loading ? (
+        <ActivityIndicator style={styles.state} color={colors.textMuted} />
+      ) : failed ? (
+        <Text style={styles.state}>어항 정보를 불러오지 못했어요</Text>
+      ) : items?.length === 0 ? (
+        <Text style={styles.state}>등록된 어종이 없어요</Text>
+      ) : (
+        <View style={styles.list}>
+          {items?.map((item, i) => (
+            <View key={item.livestockId}>
+              {i > 0 && <View style={styles.divider} />}
+              <View style={styles.row}>
+                <Text style={styles.name}>{item.commonName}</Text>
+                <Text style={styles.count}>{item.quantity}마리</Text>
+              </View>
             </View>
-          </View>
-        ))}
-      </View>
+          ))}
+        </View>
+      )}
     </View>
   );
 }
@@ -56,6 +64,13 @@ const styles = StyleSheet.create({
     backgroundColor: colors.tankStatBg,
     borderRadius: 12,
     paddingHorizontal: 12,
+  },
+
+  state: {
+    fontSize: 12,
+    fontFamily: "Pretendard-Medium",
+    color: colors.textMuted,
+    paddingVertical: 12,
   },
 
   row: {

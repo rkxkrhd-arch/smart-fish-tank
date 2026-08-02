@@ -4,7 +4,7 @@ import { StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
-import { FishEntry } from "@/constants/tank-info-mock";
+import { FishEntry } from "@/constants/tank-info";
 import { SpeciesPickerModal } from "@/components/tank-info/species-picker-modal";
 
 export function FishRow({

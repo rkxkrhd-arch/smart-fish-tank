@@ -3,6 +3,7 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   Platform,
   ScrollView,
@@ -13,17 +14,16 @@ import {
 } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
+import { AutoControlBlock } from "@/components/manual-control/auto-control-block";
 import { ControlRow } from "@/components/manual-control/control-row";
-import { DeviceBlock } from "@/components/manual-control/device-block";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
 import {
-  DEVICE_CONTROLS,
+  AUTO_CONTROLS,
   INITIAL_AUTO_STATE,
   INITIAL_FEED_TIME,
-  INITIAL_MANUAL_STATE,
   INITIAL_SALINITY,
-} from "@/constants/manual-control-mock";
+} from "@/constants/manual-control";
 
 function formatTime(date: Date) {
   const h = String(date.getHours()).padStart(2, "0");
@@ -36,10 +36,28 @@ export default function ManualControlScreen() {
   const insets = useSafeAreaInsets();
 
   const [autoOn, setAutoOn] = useState(INITIAL_AUTO_STATE);
-  const [manualOn, setManualOn] = useState(INITIAL_MANUAL_STATE);
   const [salinity, setSalinity] = useState(INITIAL_SALINITY);
   const [feedTime, setFeedTime] = useState(INITIAL_FEED_TIME);
   const [showTimePicker, setShowTimePicker] = useState(false);
+  const [saving, setSaving] = useState(false);
+
+  async function handleSaveSettings() {
+    if (saving) return;
+
+    const salinityValue = Number(salinity);
+    if (!Number.isFinite(salinityValue) || salinityValue <= 0) {
+      Alert.alert("염분을 확인해주세요", "숫자로 입력해주세요. 예: 1.023");
+      return;
+    }
+
+    setSaving(true);
+    // TODO: 백엔드 연동 시 염분·급여 시간 저장 API 호출로 교체.
+    //       POST /tanks/{tankId}/salinity, 급여 예약 API 가 필요하다.
+    setTimeout(() => {
+      setSaving(false);
+      Alert.alert("저장했어요", "염분과 급여 시간이 반영됐어요.");
+    }, 500);
+  }
 
   function handleFeedNow() {
     Alert.alert("급여 시작", "지금 바로 급여를 시작할까요?", [
@@ -65,23 +83,30 @@ export default function ManualControlScreen() {
       </View>
 
       <View style={styles.card}>
-        {DEVICE_CONTROLS.map((device, i) => (
-          <View key={device.id}>
+        {AUTO_CONTROLS.map((control, i) => (
+          <View key={control.id}>
             {i > 0 && <View style={styles.divider} />}
-            <DeviceBlock
-              device={device}
-              autoOn={autoOn[device.id]}
-              onAutoChange={(value) =>
-                setAutoOn((prev) => ({ ...prev, [device.id]: value }))
+            <AutoControlBlock
+              control={control}
+              on={autoOn[control.id]}
+              onChange={(value) =>
+                setAutoOn((prev) => ({ ...prev, [control.id]: value }))
               }
-              manualOn={manualOn[device.id]}
-              onManualChange={(value) =>
-                setManualOn((prev) => ({ ...prev, [device.id]: value }))
-              }
-              onFeedNow={handleFeedNow}
             />
           </View>
         ))}
+      </View>
+
+      <View style={styles.card}>
+        <ControlRow icon="restaurant-outline" label="급여">
+          <TouchableOpacity
+            style={styles.feedBtn}
+            activeOpacity={0.7}
+            onPress={handleFeedNow}
+          >
+            <Text style={styles.feedBtnText}>지금 급여</Text>
+          </TouchableOpacity>
+        </ControlRow>
       </View>
 
       <View style={styles.card}>
@@ -132,6 +157,19 @@ export default function ManualControlScreen() {
           </TouchableOpacity>
         )}
       </View>
+
+      <TouchableOpacity
+        style={[styles.saveBtn, saving && styles.saveBtnDisabled]}
+        activeOpacity={0.8}
+        disabled={saving}
+        onPress={handleSaveSettings}
+      >
+        {saving ? (
+          <ActivityIndicator color={colors.white} />
+        ) : (
+          <Text style={styles.saveBtnText}>저장</Text>
+        )}
+      </TouchableOpacity>
     </ScrollView>
   );
 }
@@ -228,5 +266,36 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Pretendard-Bold",
     color: colors.menuIconBg,
+  },
+
+  feedBtn: {
+    backgroundColor: colors.onTint,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 8,
+  },
+
+  feedBtnText: {
+    fontSize: 13,
+    fontFamily: "Pretendard-SemiBold",
+    color: colors.onBorder,
+  },
+
+  saveBtn: {
+    backgroundColor: colors.text,
+    borderRadius: 14,
+    paddingVertical: 16,
+    alignItems: "center",
+    marginTop: 4,
+  },
+
+  saveBtnDisabled: {
+    opacity: 0.6,
+  },
+
+  saveBtnText: {
+    fontSize: 15,
+    fontFamily: "Pretendard-Bold",
+    color: colors.white,
   },
 });
