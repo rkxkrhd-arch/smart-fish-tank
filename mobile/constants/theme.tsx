@@ -1,13 +1,5 @@
-export type Status = "normal" | "warning" | "danger";
-
-export const STATUS_STYLE: Record<
-  Status,
-  { badgeBg: string; badgeText: string; label: string }
-> = {
-  normal: { badgeBg: "#e0f7e8", badgeText: "#22c55e", label: "정상" },
-  warning: { badgeBg: "#fff0db", badgeText: "#a2610d", label: "주의" },
-  danger: { badgeBg: "#ffe7e7", badgeText: "#b00c0c", label: "위험" },
-};
+// 상태 단계와 색은 constants/alert-stage.ts의 AlertStage / ALERT_STAGE_STYLE로 통일했다.
+// 여기 있던 Status(3단계)는 암모니아의 "경고"를 담지 못해 걷어냈다.
 
 export const colors = {
   text: "#000000",
