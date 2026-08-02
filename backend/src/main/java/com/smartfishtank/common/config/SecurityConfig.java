@@ -43,6 +43,12 @@ public class SecurityConfig {
             "/api/v1/species/**",
             // 임시: 사용자 인증(-58) 구현 전까지 개방. -58 이후 제거하고 JWT 인증으로 전환.
             "/api/v1/tanks/**",
+            // 알림 조회(-189). push-tokens·users 와 같은 이유로 두 줄이 다 필요하다 —
+            // "/api/v1/alerts/**" 는 "/api/v1/alerts" 자체를 매칭하지 않는다.
+            // 빠지면 anyRequest().authenticated() 에 걸려 컨트롤러가 아예 호출되지 않는다(로그도 없다).
+            // 목록·개수는 "/api/v1/tanks/**" 로 통과하지만 상세와 읽음은 이 두 줄이 없으면 401 이다.
+            "/api/v1/alerts",
+            "/api/v1/alerts/**",
             // push-tokens 는 두 줄 모두 필요하다 —
             // POST 는 정확히 "/api/v1/push-tokens", DELETE 는 "/{token}" 경로변수를 붙인다.
             "/api/v1/push-tokens",

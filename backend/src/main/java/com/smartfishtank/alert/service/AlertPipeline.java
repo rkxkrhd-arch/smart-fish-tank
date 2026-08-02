@@ -194,7 +194,7 @@ public class AlertPipeline {
     /**
      * 지속 알림 — 등급이 그대로여도 이상이면 다시 알린다.
      *
-     * <p><b>새 로직이 없다.</b> 주기를 정하는 것은 이미 있는 억제 창이다
+     * <p><b>주기를 정하는 새 로직이 없다.</b> 그 일은 이미 있는 억제 창이 한다
      * ({@code fcm.dedup.sensor-window-minutes}, <b>현재 기본 3분 — 발표 시연용</b>이고
      * 발표 후 운영 기준으로 올린다). {@code bypassCooldown=false} 로
      * 넘기면 창이 지나기 전에는 {@code AlertNotifier} 가 조용히 막고, 창이 지나면 통과한다.
@@ -215,6 +215,12 @@ public class AlertPipeline {
      * <p>상태가 없거나 Redis 를 못 읽었으면 id 도 없다. 그때는 {@code alertId} 없이 보낸다
      * ({@code AlertNotifier} 가 {@code null} 키를 생략한다).
      *
+     * <h2>다만 상태의 TTL 은 여기서 민다</h2>
+     *
+     * 그러지 않으면 위 문장이 <b>1시간을 넘기는 순간 거짓이 된다</b> — 키가 만료돼 다음 샘플이
+     * 최초 발생으로 오판되고, 행이 하나 더 생겨 목록에 같은 사건이 두 줄로 보인다.
+     * {@code JudgeStateStore#touch} 참고. (S15P11E205-189, 2026-08-01 실증)
+     *
      * <h2>{@code last_alert_at} 은 건드리지 않는다</h2>
      *
      * 갱신하려면 <b>실제로 발송됐는지</b>를 알아야 하는데 {@code notifyTankMembers} 가
@@ -226,6 +232,20 @@ public class AlertPipeline {
         if (!judgement.abnormal()) {
             return;
         }
+
+        // 🔴 상태의 만료를 미룬다. 이게 없으면 등급 변화 없이 1시간이 지날 때 키가 사라지고,
+        //    다음 샘플이 "직전 없음" 으로 읽혀 최초 발생으로 오판된다 — alert 행이 하나 더
+        //    생기고 쿨타임까지 우회해 즉시 재발송된다(2026-08-01 실증, S15P11E205-189).
+        //    write() 가 아니라 touch() 인 이유는 JudgeState.v 가 "마지막 전이 시점의
+        //    스냅샷" 이어야 하기 때문이다. 자세한 근거는 JudgeStateStore#touch 에 있다.
+        //
+        //    정상이 지속될 때는 부르지 않는다(위 abnormal 검사). 키가 없는 상태에서 이상이
+        //    오면 어차피 발송하는 것이 맞아서, 정상 어항의 키를 붙잡아 둘 이유가 없다.
+        //
+        //    발송보다 앞이다. 이 클래스의 부작용 순서 원칙(① 기록 ② 상태 ③ 발송)과 같다 —
+        //    상태 연장이 발송 성공 여부에 매달리면 안 된다.
+        judgeStateStore.touch(tankId);
+
         Long alertId = previous.map(JudgeState::alertId).orElse(null);
         // 행이 없으니 행의 시각도 없다. 지금이 이 알림이 나가는 시각이다.
         // 전이 알림과 같은 정밀도(밀리초)로 맞춘다 — FE 가 두 종류를 같은 형식으로 받아야 한다.

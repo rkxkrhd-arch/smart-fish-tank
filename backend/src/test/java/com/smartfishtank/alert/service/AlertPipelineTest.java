@@ -177,6 +177,35 @@ class AlertPipelineTest {
     }
 
     @Test
+    @DisplayName("🔴 지속 알림은 판정 상태의 TTL 을 민다 — 안 그러면 1시간 뒤 같은 사건이 새 행으로 다시 쌓인다")
+    void continuedAlertTouchesState() {
+        temperature("28.0");   // 전이 — write 1회
+        temperature("28.5");   // 지속
+        temperature("29.0");   // 지속
+
+        // write() 는 전이 때만 TTL 을 연장하고 read() 로는 연장되지 않는다. 그래서 등급 변화 없이
+        // 1시간이 지나면 키가 사라지고, 다음 샘플이 "직전 없음" 으로 읽혀 최초 발생으로 오판된다 —
+        // alert 행이 하나 더 생기고 쿨타임까지 우회해 즉시 재발송된다(2026-08-01 실증).
+        verify(stateStore, times(2)).touch(TANK_ID);
+
+        // 🔴 지속마다 write 하면 안 된다. JudgeState.v 가 현재값으로 덮여
+        //    "마지막 전이 시점의 스냅샷" 이라는 설계가 무너진다.
+        verify(stateStore, times(1)).write(anyLong(), any(), any());
+    }
+
+    @Test
+    @DisplayName("정상이 지속될 때는 TTL 을 밀지 않는다 — 키가 없는 상태에서 이상이 오면 어차피 발송이 맞다")
+    void stableNormalDoesNotTouchState() {
+        temperature("28.0");   // 전이(이상)
+        temperature("25.0");   // 회복 전이
+        temperature("25.1");   // 정상 지속
+        temperature("25.2");   // 정상 지속
+
+        // 정상 어항의 키를 붙잡아 둘 이유가 없다. 만료돼도 무해하고 메모리만 쓴다.
+        verify(stateStore, never()).touch(anyLong());
+    }
+
+    @Test
     @DisplayName("판정 상태를 못 읽으면 지속 알림에 alertId 가 없다 — 없는 키는 넣지 않는다")
     void continuedAlertWithoutStateHasNoAlertId() {
         temperature("28.0");

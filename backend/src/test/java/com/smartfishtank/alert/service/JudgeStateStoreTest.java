@@ -22,6 +22,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
@@ -156,6 +157,35 @@ class JudgeStateStoreTest {
         assertThatCode(() -> store.write(TANK_ID, SensorType.TEMPERATURE,
                 new JudgeState(null, "CRITICAL", "at", 7L))).doesNotThrowAnyException();
     }
+
+    // ---------- TTL 연장 (S15P11E205-189) ----------
+
+    @Test
+    @DisplayName("touch 는 TTL 만 민다 — 값도 등급도 건드리지 않는다")
+    void touchExtendsTtlOnly() {
+        store.touch(TANK_ID);
+
+        verify(redis).expire(KEY, Duration.ofHours(1));
+
+        // 🔴 이게 이 테스트의 핵심이다. write() 를 부르면 JudgeState.v 가 현재값으로 덮여
+        //    "마지막 전이 시점의 스냅샷" 이라는 설계가 무너진다.
+        verify(hash, never()).put(anyString(), any(), any());
+    }
+
+    @Test
+    @DisplayName("touch 실패는 삼킨다 — 여기서 던지면 판정 흐름이 멈춘다")
+    void touchFailureIsSwallowed() {
+        when(redis.expire(anyString(), any(Duration.class)))
+                .thenThrow(new QueryTimeoutException("redis down"));
+
+        // 연장에 실패해도 최악의 결과가 "지금의 동작"(1시간 뒤 오판)일 뿐이다.
+        assertThatCode(() -> store.touch(TANK_ID)).doesNotThrowAnyException();
+    }
+
+    // ⚠️ "없는 키를 되살리지 않는다" 는 Redis EXPIRE 의 계약이지 우리 코드의 분기가 아니다.
+    //    (키가 없으면 false 를 돌려줄 뿐 만들지 않는다.) mock 으로는 증명할 수 없어
+    //    단언하지 않는다 — 여기서 통과시켜도 실제 Redis 를 보증하지 못하기 때문이다.
+    //    대신 우리가 책임지는 부분("expire 말고 아무것도 부르지 않는다")을 위에서 고정했다.
 
     // ---------- 헬퍼 ----------
 
