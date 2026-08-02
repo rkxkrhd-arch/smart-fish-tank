@@ -1,5 +1,7 @@
 package com.smartfishtank.mqtt;
 
+import com.smartfishtank.actuator.mqtt.ActuatorTopics;
+import com.smartfishtank.actuator.service.ActuatorStateService;
 import com.smartfishtank.ai.service.HeartbeatService;
 import com.smartfishtank.ai.service.VisionService;
 import com.smartfishtank.control.service.FeederInboundService;
@@ -13,6 +15,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Component;
 
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 
 /**
@@ -29,6 +32,7 @@ public class MqttClientManager implements MqttCallbackExtended {
     private final VisionService visionService;
     private final HeartbeatService heartbeatService;
     private final FeederInboundService feederInboundService;
+    private final ActuatorStateService actuatorStateService;
     private MqttClient client;
 
     // 수신 방향은 단방향이다 — 여기 주입되는 핸들러 서비스들은 이 클래스를 쓰지 않는다.
@@ -39,12 +43,14 @@ public class MqttClientManager implements MqttCallbackExtended {
     // 그때는 이벤트로 끊어야 한다.
     public MqttClientManager(MqttProperties properties, TelemetryService telemetryService,
                              VisionService visionService, HeartbeatService heartbeatService,
-                             FeederInboundService feederInboundService) {
+                             FeederInboundService feederInboundService,
+                             ActuatorStateService actuatorStateService) {
         this.properties = properties;
         this.telemetryService = telemetryService;
         this.visionService = visionService;
         this.heartbeatService = heartbeatService;
         this.feederInboundService = feederInboundService;
+        this.actuatorStateService = actuatorStateService;
     }
 
     // 🔴 @PostConstruct 로 되돌리지 마라. 컨텍스트 refresh 중에 구독이 걸리면 이렇게 된다:
@@ -123,8 +129,24 @@ public class MqttClientManager implements MqttCallbackExtended {
         // ai · heartbeat 는 AI MR(!22)이 서비스만 넣고 구독 배선을 남겨둔 것이다
         // (같은 파일을 이 브랜치가 수정 중이라 충돌을 피해 후속으로 미뤘다).
         // 이 두 줄이 있어야 vision_result 에 실제로 데이터가 쌓이기 시작한다.
-        for (String topic : List.of(MqttTopics.commandResult(), MqttTopics.feederStatus(), MqttTopics.telemetry(),
-                                    MqttTopics.ai(), MqttTopics.heartbeat())) {
+        //
+        // device/cooler · device/air · device/water-pump 는 HW 자동제어 장치 상태다(S15P11E205-231).
+        // 토픽 문자열은 ActuatorTopics 가 소유한다 — 여기에 리터럴을 늘어놓지 않는 이유는
+        // 토픽↔장치 매핑이 한 곳에만 있어야 하기 때문이다(MqttTopicsTest 가 못 지키는 영역이라
+        // ActuatorTopicsTest 가 완전 리터럴로 고정한다).
+        //
+        // ⚠️ retain=true 라 구독하는 순간 3건이 즉시 배달되고 그 콜백이 DB 를 쓴다.
+        //    위 @PostConstruct 금지 사유가 이 토픽들에도 그대로 적용된다.
+        //
+        // ⚠️ EC2 aclfile 에는 backend_e205 의 device/* 읽기 권한이 아직 없다(HW팀 소유).
+        //    그래서 운영에서는 구독 로그만 찍히고 메시지가 오지 않는다 — 코드 문제가 아니다.
+        //    infra/mosquitto/acl 의 "[EC2 요청 필요]" 블록 참조.
+        List<String> topics = new ArrayList<>(List.of(
+                MqttTopics.commandResult(), MqttTopics.feederStatus(), MqttTopics.telemetry(),
+                MqttTopics.ai(), MqttTopics.heartbeat()));
+        topics.addAll(ActuatorTopics.deviceStateTopics());
+
+        for (String topic : topics) {
             try {
                 client.subscribe(topic, 1);
                 log.info("[MQTT] subscribed: {}", topic);
@@ -185,6 +207,11 @@ public class MqttClientManager implements MqttCallbackExtended {
                 // retain=true 라 구독 직후와 앱 재시작 때마다 옛 메시지가 다시 들어온다.
                 // 핸들러가 이벤트를 남기지 않고 상태만 맞추는 이유다.
                 feederInboundService.handleStatus(payload);
+            } else if (ActuatorTopics.isDeviceState(topic)) {
+                // 토픽 3개를 else-if 3개로 펼치지 않는다 — 어느 장치인지는 핸들러가 판정한다.
+                // feederStatus 와 같은 이유로 retain 재전송이 잦지만, 여기도 이벤트를 남기지 않고
+                // 상태만 맞추므로 중복 수신이 문제가 되지 않는다(같은 값이면 UPDATE 도 생략한다).
+                actuatorStateService.handle(topic, payload);
             }
         } catch (Exception e) {
             log.error("[MQTT] 처리 실패 topic={} payload={}", topic, payload, e);
