@@ -33,6 +33,16 @@ export async function getUserId(): Promise<number | null> {
   return readNumber(USER_ID_KEY);
 }
 
+/** 내 어항 번호. 내 어항 정보·합사 화면이 쓴다. 센서 계열은 이 값을 쓰면 안 된다. */
+export async function getMyTankId(): Promise<number | null> {
+  return readNumber(MY_TANK_ID_KEY);
+}
+
+/** 센서 어항 번호. 홈·그래프·알림이 쓴다. 하드웨어가 달린 실제 어항이다. */
+export async function getSensorTankId(): Promise<number | null> {
+  return readNumber(SENSOR_TANK_ID_KEY);
+}
+
 /**
  * 서버가 준 세 값을 저장한다.
  *

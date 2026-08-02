@@ -24,7 +24,7 @@ export function CohabitResultCard({
           </Text>
           <Text style={styles.score}>궁합 점수 {result.score}점</Text>
         </View>
-        <StatusBadge status={result.status} />
+        <StatusBadge stage={result.stage} />
       </View>
 
       <View style={styles.summaryBox}>
@@ -45,7 +45,7 @@ export function CohabitResultCard({
           <View key={p.targetName}>
             {i > 0 && <View style={styles.divider} />}
             <View style={styles.pairwiseRow}>
-              <StatusBadge status={p.status} />
+              <StatusBadge stage={p.stage} />
               <View style={styles.pairwiseText}>
                 <Text style={styles.pairwiseName}>{p.targetName}</Text>
                 <Text style={styles.pairwiseReason}>{p.reason}</Text>

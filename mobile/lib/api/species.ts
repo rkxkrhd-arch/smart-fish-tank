@@ -10,6 +10,13 @@ import { apiGet } from "@/lib/api-client";
 export type Species = {
   speciesId: number;
   commonName: string;
+  scientificName: string | null;
+  /** 최소 권장 수조 용량(L). 합사 판단에 쓴다. */
+  minTankLiter: number | null;
+  /** 공격성. 합사 판단에 쓴다. */
+  aggression: "PEACEFUL" | "SEMI_AGGRESSIVE" | "AGGRESSIVE" | null;
+  /** 도감 설명. 합사 후보 목록의 한 줄 설명으로 쓴다. */
+  careNote: string | null;
 };
 
 export type SpeciesListResult =

@@ -8,8 +8,16 @@ import { AiSummaryCard } from "@/components/graph/ai-summary-card";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
 import { AI_BEHAVIOR_DETAILS } from "@/constants/ai-behavior-detail-mock";
-import { markNotificationRead } from "@/store/notifications-store";
+import { markAlertRead } from "@/lib/api/alerts";
+import { getUserId } from "@/lib/storage";
 
+/**
+ * 이상 행동 알림 상세.
+ *
+ * ⚠️ 본문은 아직 목업이다(`AI_BEHAVIOR_DETAILS`).
+ *    `GET /api/v1/alerts/{alertId}/ai-report` 가 나오면 그걸로 교체한다.
+ *    AI 쪽 활동량 실측값이 계속 0이라 백엔드도 붙이지 못한 상태다.
+ */
 export default function NotificationDetailScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
@@ -17,8 +25,16 @@ export default function NotificationDetailScreen() {
 
   const detail = id ? AI_BEHAVIOR_DETAILS[id] : undefined;
 
+  // 푸시를 탭해 바로 들어오는 경로가 있어 여기서도 읽음 처리를 한다.
+  // 목록을 거쳐 들어온 경우 중복 호출이 되지만 서버가 멱등이라 문제없다.
   useEffect(() => {
-    if (id) markNotificationRead(id);
+    const alertId = Number(id);
+    if (!Number.isInteger(alertId) || alertId <= 0) return;
+
+    (async () => {
+      const userId = await getUserId();
+      if (userId !== null) markAlertRead(userId, alertId);
+    })();
   }, [id]);
 
   if (!detail) {
@@ -102,12 +118,9 @@ export default function NotificationDetailScreen() {
         <TouchableOpacity
           style={styles.btnFilled}
           activeOpacity={0.7}
-          onPress={() => {
-            if (id) markNotificationRead(id);
-            router.back();
-          }}
+          onPress={() => router.back()}
         >
-          <Text style={styles.btnFilledText}>확인 처리</Text>
+          <Text style={styles.btnFilledText}>확인</Text>
         </TouchableOpacity>
       </View>
     </ScrollView>

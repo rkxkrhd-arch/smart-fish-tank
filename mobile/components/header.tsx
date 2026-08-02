@@ -4,11 +4,11 @@ import { StyleSheet, TouchableOpacity, View } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
-import { useUnreadNotificationCount } from "@/store/notifications-store";
+import { useUnreadCount } from "@/hooks/use-unread-count";
 
 export function Header() {
   const router = useRouter();
-  const badgeCount = useUnreadNotificationCount();
+  const badgeCount = useUnreadCount();
 
   return (
     <View style={styles.header}>

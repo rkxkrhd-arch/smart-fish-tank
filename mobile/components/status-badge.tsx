@@ -1,14 +1,14 @@
 import { StyleSheet, View } from "react-native";
 
 import { Text } from "@/components/text";
-import { STATUS_STYLE, Status } from "@/constants/theme";
+import { AlertStage, ALERT_STAGE_STYLE } from "@/constants/alert-stage";
 
-export function StatusBadge({ status }: { status: Status }) {
-  const cfg = STATUS_STYLE[status];
+export function StatusBadge({ stage }: { stage: AlertStage }) {
+  const cfg = ALERT_STAGE_STYLE[stage];
 
   return (
-    <View style={[styles.badge, { backgroundColor: cfg.badgeBg }]}>
-      <Text style={[styles.text, { color: cfg.badgeText }]}>{cfg.label}</Text>
+    <View style={[styles.badge, { backgroundColor: cfg.tint }]}>
+      <Text style={[styles.text, { color: cfg.accent }]}>{cfg.label}</Text>
     </View>
   );
 }
