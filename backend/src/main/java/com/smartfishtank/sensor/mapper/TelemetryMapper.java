@@ -1,5 +1,6 @@
 package com.smartfishtank.sensor.mapper;
 
+import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.dto.TelemetryPayload;
 import com.smartfishtank.sensor.entity.AmmoniaLevel;
 import com.smartfishtank.sensor.entity.SensorReading;
@@ -172,36 +173,53 @@ public final class TelemetryMapper {
     /**
      * 두 소자 조합 → 어항 수위 상태.
      *
+     * <h2>🔴 2026-08-02 정정 (S15P11E205-232) — 네 조합 중 둘이 뒤집혀 있었다</h2>
+     *
      * <pre>
-     * normal | abnormal | value | status
-     *  true  |  false   |   1   | NORMAL
-     *  false |  false   |   0   | LOW           보충 필요
-     *  false |  true    |   2   | HIGH          넘침
-     *  true  |  true    |   9   | SENSOR_FAULT  물리적으로 불가능 = 고장
+     * 아래 | 위   | value | status        옛 코드
+     * true | true |   2   | HIGH          ← SENSOR_FAULT 로 잘못 저장하고 있었다
+     * true | false|   1   | NORMAL        그대로
+     * false| false|   0   | LOW           그대로
+     * false| true |   9   | SENSOR_FAULT  ← HIGH 로 잘못 저장하고 있었다
      * </pre>
      *
-     * <p>마지막 조합을 정상으로 흘려보내면 <b>고장난 센서를 믿고 자동제어가 돈다.</b>
-     * 두 소자가 동시에 참일 수 없다는 사실이 공짜로 얻는 고장 진단이다.
+     * <p><b>어느 접점이 위인지를 짐작했던 것이 원인이다.</b> {@code tankAbnormal}(GP9) 이
+     * 정상 수위선 <b>위</b>에 달린 과수위 접점이다. 근거는 {@link TankLevelState} 에 있다 —
+     * HW 펌웨어가 {@code tankNormal} 이 참일 때만 {@code tankAbnormal} 참을 과수위로 인정하고
+     * 배수 펌프를 돌린다.
+     *
+     * <p>💡 <b>운영 진단에 직결된다.</b> 옛 코드에서 {@code SENSOR_FAULT} 가 나오는 조합은
+     * {@code (true,true)} 하나뿐인데 그건 실제로 <b>과수위</b>다. 즉 지금까지 "수위 센서 고장"
+     * 으로 보이던 것이 <b>물이 넘친 정상 동작</b>이었을 수 있다.
+     *
+     * <p>value 코드(0·1·2·9)와 status 문자열은 <b>바꾸지 않았다.</b> 어느 조합이 어디로 가는지만
+     * 고친다. 조회 계층과 FE 표시가 쓰는 어휘를 건드리면 이 티켓의 범위를 벗어난다.
+     *
+     * @param lowerSubmerged 아래 접점 — payload 의 {@code tankNormal}
+     * @param upperSubmerged 위 접점 — payload 의 {@code tankAbnormal}
      */
-    private static SensorReading tankWaterRow(Long tankId, boolean normal, boolean abnormal,
+    private static SensorReading tankWaterRow(Long tankId, boolean lowerSubmerged, boolean upperSubmerged,
                                               LocalDateTime measuredAt, LocalDateTime receivedAt) {
-        int value;
-        String status;
+        // 물리 판정은 TankLevelState 한 곳에만 둔다. 여기에 조건문을 다시 쓰면 규칙이 두 벌이 되고,
+        // 두 벌이 되는 순간 한쪽만 고치는 사고가 난다 — 이 메서드가 그 사고의 실물이었다.
+        TankLevelState state = TankLevelState.of(lowerSubmerged, upperSubmerged);
 
-        if (normal && abnormal) {
-            value = 9;
-            status = "SENSOR_FAULT";
-            log.warn("[telemetry] 수위 센서 모순 (tankNormal·tankAbnormal 동시 true) — 센서 고장 의심");
-        } else if (normal) {
-            value = 1;
-            status = "NORMAL";
-        } else if (abnormal) {
-            value = 2;
-            status = "HIGH";
-        } else {
-            value = 0;
-            status = "LOW";
+        if (state == TankLevelState.FAULT) {
+            log.warn("[telemetry] 수위 센서 모순 (아래 노출인데 위 잠김) — 센서 고장 의심");
         }
+
+        int value = switch (state) {
+            case LOW -> 0;
+            case NORMAL -> 1;
+            case OVERFILL -> 2;
+            case FAULT -> 9;
+        };
+        String status = switch (state) {
+            case LOW -> "LOW";
+            case NORMAL -> "NORMAL";
+            case OVERFILL -> "HIGH";
+            case FAULT -> "SENSOR_FAULT";
+        };
 
         return row(tankId, SensorType.WATER_LEVEL, BigDecimal.valueOf(value),
                 UNIT_STATE, status, measuredAt, receivedAt);

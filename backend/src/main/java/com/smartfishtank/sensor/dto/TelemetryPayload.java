@@ -39,8 +39,15 @@ public record TelemetryPayload(
      * 수위 센서 3종.
      *
      * <p>{@code tankNormal} 과 {@code tankAbnormal} 은 <b>같은 어항 수위를 두 소자가</b> 보는 것이라
-     * 조합에 의미가 있다(둘 다 참이면 물리적으로 불가능 = 고장).
-     * {@code freshwaterAvailable} 은 어항이 아니라 <b>담수 보충통</b>이라 물리적으로 별개다.
+     * 조합에 의미가 있다. {@code tankAbnormal}(GP9) 이 <b>위</b>쪽 과수위 접점이고
+     * {@code tankNormal}(GP8) 이 아래다. 그래서 <b>{@code (tankNormal=false, tankAbnormal=true)}
+     * 가 물리적으로 불가능한 조합 = 고장</b>이다 — 아래가 노출됐는데 위가 잠길 수는 없다.
+     * 판정은 {@code TankLevelState} 한 곳에서만 한다.
+     *
+     * <p>🔴 2026-08-02 정정(-232). 이전 판에는 "둘 다 참이면 물리적으로 불가능 = 고장" 이라고
+     * 적혀 있었으나 <b>틀렸다.</b> 둘 다 잠긴 것은 과수위이고 HW 펌웨어가 그때 배수 펌프를 돌린다.
+     *
+     * <p>{@code freshwaterAvailable} 은 어항이 아니라 <b>담수 보충통</b>이라 물리적으로 별개다.
      */
     public record WaterLevel(
             Boolean tankNormal,
