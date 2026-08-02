@@ -32,6 +32,13 @@ import org.springframework.stereotype.Service;
  * 그래서 <b>알림이 제어보다 먼저 온다</b> — 26.0 주의 알림 → 26.2 냉각팬 작동.
  * 반대였다면 "냉각팬은 도는데 알림은 안 온다" 가 됐다.
  *
+ * <h2>염도는 다른 센서와 성격이 다르다</h2>
+ *
+ * <p>구간을 만드는 방식은 수온·pH 와 똑같지만, <b>들어오는 값이 측정치가 아니라 추정치</b>다.
+ * 염분 센서가 없어 수위 접점 두 개에서 역산하기 때문이다({@code SalinityCalculator}).
+ * 접점이 두 개라 값이 세 개뿐이고, 그래서 <b>5구간 중 최대 3개까지만 점등된다.</b>
+ * 나머지 2구간이 영영 안 켜지는 것은 버그가 아니라 희소 도달이다.
+ *
  * <h2>여러 어종이면 교집합</h2>
  *
  * <pre>
@@ -85,6 +92,12 @@ public class SpeciesThresholdResolver {
         put(bands, SensorType.PH, tankId, species,
                 MarineSpecies::getPhMin, MarineSpecies::getPhMax,
                 properties.margin().ph());
+        // 🔴 도감 salinity_min/max 는 ppt 다(흰동가리 26.60~33.20). 이 구간에 SG 값을 재면
+        // classify 가 예외도 로그도 없이 영원히 CRITICAL + BELOW 를 돌려준다.
+        // 그래서 sensor_reading 에는 ppt 로 저장하고 SG 변환은 FE 경계에서만 한다 — SalinityUnits.
+        put(bands, SensorType.SALINITY, tankId, species,
+                MarineSpecies::getSalinityMin, MarineSpecies::getSalinityMax,
+                properties.margin().salinity());
         return bands;
     }
 

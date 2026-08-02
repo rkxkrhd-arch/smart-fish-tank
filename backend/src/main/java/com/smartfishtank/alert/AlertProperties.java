@@ -49,14 +49,29 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 public record AlertProperties(@DefaultValue Margin margin) {
 
     /**
-     * 센서별 여유폭. 단위는 그 센서의 단위 그대로다(수온 ℃ · pH).
+     * 센서별 여유폭. 단위는 그 센서의 단위 그대로다(수온 ℃ · pH · 염도 ppt).
      *
      * <p>여기 없는 센서는 <b>판정 대상이 아니다.</b> 수위·보충수는 도감에 범위 자체가 없고
      * 값이 연속값이 아니라 상태 코드(0/1/2/9)라 ±여유폭 개념이 성립하지 않는다.
-     * 염도는 도감에 범위가 있지만 센서가 없다({@code TelemetryPayload} 에 필드가 없다).
+     *
+     * <h2>🔴 염도 여유폭만 교차검증이 없다</h2>
+     *
+     * <p>수온 1.0 과 pH 0.3 은 HW 펌웨어 상수·FE 하드코딩과 <b>정확히 맞아떨어져</b> 검증됐다
+     * (위 표). 염도에는 그런 대조군이 없다 — HW 가 염도를 다루지 않기 때문이다.
+     * 그래서 2.0 ppt 는 <b>도감 폭에서 유도한 값</b>이지 실측이 아니다.
+     *
+     * <pre>
+     * 흰동가리 도감 폭   33.20 - 26.60 = 6.60 ppt
+     * 여유폭 2.0        도감 폭의 약 30% — 주의 구간이 정상 구간을 압도하지 않는 선
+     * </pre>
+     *
+     * <p>염도가 3단 계단이라는 점이 이 선택을 덜 위험하게 만든다. 값이 세 개뿐이라
+     * 여유폭을 조금 흔들어도 판정이 바뀌는 경우가 드물다. 조정이 필요하면
+     * {@code ALERT_MARGIN_SALINITY} 환경변수로 재배포만 하면 된다.
      */
     public record Margin(
             @DefaultValue("1.0") BigDecimal temperature,
-            @DefaultValue("0.3") BigDecimal ph) {
+            @DefaultValue("0.3") BigDecimal ph,
+            @DefaultValue("2.0") BigDecimal salinity) {
     }
 }

@@ -312,8 +312,12 @@ SELECT COUNT(*)
                     WHERE ar.alert_id = a.alert_id AND ar.user_id = :userId)
 ```
 
-응답은 `{"unreadCount": 3}` 하나뿐이다. 목록 DTO 를 재사용하지 않는다 —
+응답은 `{"count": 3}` 하나뿐이다. 목록 DTO 를 재사용하지 않는다 —
 홈이 주기적으로 부를 수 있어 페이로드를 최소로 둔다.
+
+> 🔧 **2026-08-03 정정 (S15P11E205-234).** 필드명이 `unreadCount` 로 구현돼 있어
+> FE 요청서(`FE-요청-알림조회API-0802.md` §1-3)의 `count` 와 어긋나 있었다.
+> "안 읽은" 이라는 한정은 경로(`/alerts/unread-count`)가 이미 말하므로 `count` 가 정본이다.
 
 ---
 
@@ -500,7 +504,7 @@ FE 가 본 500 은 `/api/v1/tanks/**` 가 `permitAll` 이라 인증을 통과한
 2. `triggeredAt` 이 `+09:00` 오프셋 문자열이고, UTC 저장값과 정확히 9시간 차이다
 3. `value` 가 JSON **숫자**다 (문자열 `"26.5"` 가 아니다) · 암모니아는 `null`
 4. 읽음 POST 두 번 → 200 두 번, `alert_read` 행은 1개 (멱등)
-5. A 가 읽어도 B 의 `unreadCount` 는 줄지 않는다 — `acknowledged_by` 재사용을 막은 이유 그 자체
+5. A 가 읽어도 B 의 `count` 는 줄지 않는다 — `acknowledged_by` 재사용을 막은 이유 그 자체
 6. 어항 구성원이 아닌 사용자는 403 이다 (0 이 아니다, §7 반박 3)
 7. 없는 경로가 404 이고 `code` 가 `C003` 이다
 8. 같은 밀리초 `triggered_at` 두 행에서 페이지 경계가 흔들리지 않는다

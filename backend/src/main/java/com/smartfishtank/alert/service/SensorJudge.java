@@ -19,18 +19,32 @@ import org.springframework.stereotype.Component;
  * <p>그래서 전이 판정(Redis)과 발송(FCM)을 전부 빼고 <b>판정 규칙만</b> 단위 테스트할 수 있다.
  * 이 클래스가 틀리면 나머지가 아무리 맞아도 잘못된 알림이 나간다.
  *
- * <h2>판정 대상은 3종뿐이다</h2>
+ * <h2>판정 대상은 4종이다</h2>
  *
  * <pre>
  * TEMPERATURE       도감 교집합 ± 여유폭
  * PH                도감 교집합 ± 여유폭
+ * SALINITY          도감 교집합 ± 여유폭 — 단위는 ppt 다 (2026-08-03 · S15P11E205-234)
  * AMMONIA           단계 그대로 (도감에 범위가 없다)
  *
  * WATER_LEVEL       제외 — 도감에 범위가 없고, 값이 연속값이 아니라 상태 코드(0/1/2/9)라
  *                          ±여유폭 개념이 성립하지 않는다
  * FRESHWATER_LEVEL  제외 — 보충통이라 어종 기준과 무관하다
- * (SALINITY)        제외 — 도감엔 범위가 있으나 센서가 없다(TelemetryPayload 에 필드가 없다)
  * </pre>
+ *
+ * <h2>염도는 값의 출처만 다르고 판정 규칙은 같다</h2>
+ *
+ * <p>염분 센서가 없다. {@code TelemetryPayload} 에도 필드가 없다. 그래서 이 값은 수위 접점
+ * 두 개에서 증발 보존으로 역산한 <b>추정치</b>다({@code sensor.domain.SalinityCalculator}).
+ * 이 클래스는 그 사실을 알 필요가 없다 — 여기 도착하는 시점에는 다른 연속값과 똑같은
+ * {@code SensorReading} 이다. 파생이라는 사실은 행의 {@code status='ESTIMATED'} 에 남는다.
+ *
+ * <p>🔴 <b>{@code value} 는 반드시 ppt 여야 한다.</b> 구간이 {@code marine_species} 에서
+ * 오고 그건 ppt(26.60~33.20)인데 값이 SG(1.023)면 {@code classify} 가 <b>예외도 로그도 없이
+ * 영원히 {@code CRITICAL} + {@code BELOW}</b> 를 돌려준다. SG 변환은 FE 경계에서만 한다.
+ *
+ * <p>접점이 두 개라 관측 가능한 값이 셋뿐이다. 그래서 <b>5구간 중 최대 3개까지만 점등된다</b> —
+ * 계약 위반이 아니라 희소 도달이다.
  *
  * <h2>{@code null} 은 여기 도달하지 않는다</h2>
  *
