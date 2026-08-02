@@ -99,6 +99,49 @@ public class JudgeStateStore {
         }
     }
 
+    /**
+     * 값과 등급은 그대로 두고 <b>만료만 미룬다.</b>
+     *
+     * <h2>왜 필요한가 (S15P11E205-189, 2026-08-01 실증)</h2>
+     *
+     * {@link #write} 는 <b>전이할 때만</b> 불리고 TTL 도 그때만 연장된다. {@link #read} 로는
+     * 연장되지 않는다. 그래서 등급 변화 없이 이상이 1시간 넘게 이어지면 키가 만료되고,
+     * 다음 샘플이 <b>"직전 없음"</b> 으로 읽혀 최초 발생으로 오판된다.
+     *
+     * <pre>
+     * 14:00 전이   write() · TTL 시작 · alert 행 생성(id=128)
+     * 14:03~ 지속  발송만 한다 → TTL 연장 없음
+     * 15:00 만료   등급은 그대로 "주의" 인데 상태만 사라진다
+     * 15:00+       최초 발생으로 오판 → alert 행이 하나 더(id=129) · 쿨타임 우회로 즉시 재발송
+     * </pre>
+     *
+     * 같은 사건이 목록에 1시간마다 한 줄씩 쌓이고 {@code alertId} 도 바뀐다 —
+     * "행은 전이마다 하나, 목록은 한 줄" 이라는 설계가 1시간을 넘기는 순간 거짓이 된다.
+     *
+     * <h2>🔴 이 자리에서 {@link #write} 를 부르면 안 된다</h2>
+     *
+     * {@code JudgeState.v} 는 <b>마지막 전이 시점의 스냅샷</b>이다. 지속마다 {@code write} 하면
+     * {@code v}·{@code at} 이 현재값으로 덮여 "직전 전이 때 값이 얼마였나" 를 되찾을 수 없다.
+     * 여기서는 만료 시각만 민다.
+     *
+     * <p>TTL 은 Hash <b>키 단위</b>라 어항 전체가 함께 연장된다. 그게 원래 설계이며
+     * ({@code write} 도 똑같이 동작한다) 그래서 인자에 센서를 받지 않는다.
+     *
+     * <p>없는 키에는 아무 일도 일어나지 않는다 — Redis {@code EXPIRE} 는 키가 없으면
+     * {@code false} 를 돌려줄 뿐 키를 만들지 않는다. 만료된 상태가 되살아나지 않는다.
+     *
+     * <p>실패는 삼킨다. {@code write} 와 같은 정책이다 — 연장에 실패해도 최악의 결과가
+     * 지금의 동작(1시간 뒤 오판)일 뿐이고, 여기서 던지면 판정 흐름을 멈춘다.
+     */
+    public void touch(long tankId) {
+        try {
+            redis.expire(key(tankId), TTL);
+        } catch (RuntimeException e) {
+            log.warn("[alert] 판정 상태 TTL 연장 실패 — 지속 이상이 최초 발생으로 오판될 수 있다 (tankId={})",
+                    tankId, e);
+        }
+    }
+
     private String key(long tankId) {
         return KEY_PREFIX + tankId + KEY_SUFFIX;
     }

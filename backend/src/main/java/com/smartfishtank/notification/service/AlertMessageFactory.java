@@ -73,6 +73,52 @@ public final class AlertMessageFactory {
         return new AlertMessage(rangeTitle(sensorType, direction), body.toString());
     }
 
+    // ================================================================ 제목 (S15P11E205-189)
+    //
+    // 아래 넷은 원래 이 클래스 안에만 있던 문구 조각이다. 공개하는 이유는
+    // 알림 목록 API 가 같은 제목을 다시 만들어야 하기 때문이다 —
+    // alert 테이블에 title 컬럼이 없다(본문만 message 에 저장된다).
+    //
+    // 🔴 목록 쪽에 제목 규칙을 따로 두지 않는다. 두 벌이 되는 순간 한쪽만 고쳐지는 날이 오고,
+    //    그러면 같은 사건인데 푸시와 목록의 문구가 달라진다.
+    //    발송 경로(range·recovered·ammonia·fault)도 이 넷을 호출하므로 코드가 한 벌이다.
+    //
+    // 인자를 SensorType·Direction·AmmoniaGrade 로 잡은 것은 의도된 것이다.
+    // alert.domain.Stage 를 받으면 notification → alert 방향 의존이 생겨 패키지 순환이 된다
+    // (alert 는 이미 notification 을 import 한다). 저장된 stage 로 넷 중 하나를 고르는 일은
+    // alert 패키지의 AlertTitleResolver 가 한다.
+
+    /** 범위를 벗어났을 때의 제목. 예: {@code "수온이 높습니다"} */
+    public static String rangeTitle(SensorType sensorType, Direction direction) {
+        // 보충수는 "높다"가 의미 없는 센서다. 부족한 쪽만 자연스러운 문장을 따로 쓴다.
+        if (sensorType == SensorType.FRESHWATER_LEVEL && direction == Direction.BELOW) {
+            return "보충수가 부족합니다";
+        }
+        return sensorType.subject() + (direction == Direction.ABOVE ? " 높습니다" : " 낮습니다");
+    }
+
+    /** 정상으로 돌아왔을 때의 제목. 예: {@code "수온이 정상으로 돌아왔습니다"} */
+    public static String recoveredTitle(SensorType sensorType) {
+        return sensorType.subject() + " 정상으로 돌아왔습니다";
+    }
+
+    /**
+     * 암모니아 제목. 예: {@code "암모니아 경고"}
+     *
+     * <p>{@link AmmoniaGrade#SAFE} 는 회복이라 {@link #recoveredTitle} 과 같은 문장이 된다 —
+     * 암모니아는 "정상" 이 별도 상태가 아니라 등급 하나이기 때문이다.
+     */
+    public static String ammoniaTitle(AmmoniaGrade grade) {
+        return grade.isAbnormal()
+                ? SensorType.AMMONIA.label() + " " + grade.label()
+                : recoveredTitle(SensorType.AMMONIA);
+    }
+
+    /** 센서 고장·미수신의 제목. 예: {@code "수온 센서를 확인해 주세요"} */
+    public static String faultTitle(SensorType sensorType) {
+        return sensorType.label() + " 센서를 확인해 주세요";
+    }
+
     /**
      * 암모니아. 등급이 유일한 정보이고 {@code thresholdMin/Max} 가 없다.
      *
@@ -86,7 +132,7 @@ public final class AlertMessageFactory {
 
         if (!grade.isAbnormal()) {
             return new AlertMessage(
-                    SensorType.AMMONIA.subject() + " 정상으로 돌아왔습니다",
+                    ammoniaTitle(grade),
                     ppmRef == null ? "안전 단계입니다" : "현재 약 " + ppm(ppmRef) + "ppm · 안전 단계입니다");
         }
 
@@ -97,9 +143,7 @@ public final class AlertMessageFactory {
                 ? grade.label() + " 단계"
                 : "약 " + ppm(ppmRef) + "ppm";
 
-        return new AlertMessage(
-                SensorType.AMMONIA.label() + " " + grade.label(),
-                detail + " · " + hint);
+        return new AlertMessage(ammoniaTitle(grade), detail + " · " + hint);
     }
 
     /**
@@ -113,7 +157,7 @@ public final class AlertMessageFactory {
         Objects.requireNonNull(value, "value");
 
         return new AlertMessage(
-                sensorType.subject() + " 정상으로 돌아왔습니다",
+                recoveredTitle(sensorType),
                 "현재 " + measurement(sensorType, value));
     }
 
@@ -127,19 +171,11 @@ public final class AlertMessageFactory {
         Objects.requireNonNull(sensorType, "sensorType");
 
         return new AlertMessage(
-                sensorType.label() + " 센서를 확인해 주세요",
+                faultTitle(sensorType),
                 "값이 들어오지 않습니다 · 기기 연결과 전원을 확인해 주세요");
     }
 
     // ---------------------------------------------------------------- 내부
-
-    private static String rangeTitle(SensorType sensorType, Direction direction) {
-        // 보충수는 "높다"가 의미 없는 센서다. 부족한 쪽만 자연스러운 문장을 따로 쓴다.
-        if (sensorType == SensorType.FRESHWATER_LEVEL && direction == Direction.BELOW) {
-            return "보충수가 부족합니다";
-        }
-        return sensorType.subject() + (direction == Direction.ABOVE ? " 높습니다" : " 낮습니다");
-    }
 
     /**
      * 실측값 표시. 단위 기호가 없는 센서(pH)는 숫자만 남아 뜻이 사라지므로 이름을 앞에 붙인다.

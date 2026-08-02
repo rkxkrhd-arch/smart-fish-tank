@@ -36,4 +36,16 @@ public enum AlertDirection {
             case BELOW -> DOWN;
         };
     }
+
+    /**
+     * 내부 어휘로 되돌린다. 저장된 계약값으로 <b>문구를 다시 만들 때</b> 쓴다
+     * ({@code AlertMessageFactory} 가 내부 어휘를 받기 때문이다).
+     *
+     * <p>{@link #of} 와 정확히 역이고 두 값뿐이라 손실이 없다.
+     * 여기에 두는 이유는 이 enum 이 이미 {@link Direction} 을 알고 있어서다 —
+     * 다른 곳에 두면 두 어휘를 아는 지점이 하나 더 늘어난다.
+     */
+    public Direction toDirection() {
+        return this == UP ? Direction.ABOVE : Direction.BELOW;
+    }
 }
