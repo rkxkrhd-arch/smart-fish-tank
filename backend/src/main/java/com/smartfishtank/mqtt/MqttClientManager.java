@@ -2,6 +2,7 @@ package com.smartfishtank.mqtt;
 
 import com.smartfishtank.ai.service.HeartbeatService;
 import com.smartfishtank.ai.service.VisionService;
+import com.smartfishtank.control.service.FeederInboundService;
 import com.smartfishtank.sensor.service.TelemetryService;
 import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
@@ -27,16 +28,23 @@ public class MqttClientManager implements MqttCallbackExtended {
     private final TelemetryService telemetryService;
     private final VisionService visionService;
     private final HeartbeatService heartbeatService;
+    private final FeederInboundService feederInboundService;
     private MqttClient client;
 
-    // 의존 방향은 단방향이다 — 핸들러 서비스들은 이 클래스를 쓰지 않는다.
-    // 나중에 서비스가 publish 를 하게 되면 순환이 생기니, 그때는 이벤트로 끊어야 한다.
+    // 수신 방향은 단방향이다 — 여기 주입되는 핸들러 서비스들은 이 클래스를 쓰지 않는다.
+    //
+    // 발행은 S15P11E205-195 에서 생겼지만 순환이 되지 않았다.
+    // FeederCommandService(발행) → MqttClientManager → FeederInboundService(수신) 로
+    // 클래스가 나뉘어 고리가 닫히지 않는다. 한 클래스가 발행과 수신을 겸하게 되면
+    // 그때는 이벤트로 끊어야 한다.
     public MqttClientManager(MqttProperties properties, TelemetryService telemetryService,
-                             VisionService visionService, HeartbeatService heartbeatService) {
+                             VisionService visionService, HeartbeatService heartbeatService,
+                             FeederInboundService feederInboundService) {
         this.properties = properties;
         this.telemetryService = telemetryService;
         this.visionService = visionService;
         this.heartbeatService = heartbeatService;
+        this.feederInboundService = feederInboundService;
     }
 
     // 🔴 @PostConstruct 로 되돌리지 마라. 컨텍스트 refresh 중에 구독이 걸리면 이렇게 된다:
@@ -171,8 +179,13 @@ public class MqttClientManager implements MqttCallbackExtended {
                 visionService.handle(payload);
             } else if (MqttTopics.heartbeat().equals(topic)) {
                 heartbeatService.handle(payload);
+            } else if (MqttTopics.commandResult().equals(topic)) {
+                feederInboundService.handleResult(payload);
+            } else if (MqttTopics.feederStatus().equals(topic)) {
+                // retain=true 라 구독 직후와 앱 재시작 때마다 옛 메시지가 다시 들어온다.
+                // 핸들러가 이벤트를 남기지 않고 상태만 맞추는 이유다.
+                feederInboundService.handleStatus(payload);
             }
-            // commandResult · feederStatus 는 아직 핸들러가 없다. 위 로그만으로 둔다.
         } catch (Exception e) {
             log.error("[MQTT] 처리 실패 topic={} payload={}", topic, payload, e);
         }
