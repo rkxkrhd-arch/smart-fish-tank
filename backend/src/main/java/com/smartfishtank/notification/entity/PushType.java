@@ -35,22 +35,27 @@ package com.smartfishtank.notification.entity;
 public enum PushType {
 
     /** 수온 */
-    TEMPERATURE,
+    TEMPERATURE(true),
 
     /** 염도 */
-    SALINITY,
+    SALINITY(true),
 
     /** 산성도 */
-    PH,
+    PH(true),
 
     /** 암모니아 */
-    AMMONIA,
+    AMMONIA(true),
 
-    /** 어항 수위. 보충통 잔량({@code FRESHWATER_LEVEL})도 여기로 접힌다. */
-    WATER_LEVEL,
+    /**
+     * 어항 수위. 보충통 잔량({@code FRESHWATER_LEVEL})도 여기로 접힌다.
+     *
+     * <p>사용자 설정에서는 {@code lowWaterRefill}(저수위 자동 보충 알림) 한 칸이 이 값을 덮는다.
+     * 접기가 여기서 이미 끝나 있어서 <b>센서 두 개가 토글 하나를 공유하는 것이 저절로 된다.</b>
+     */
+    WATER_LEVEL(true),
 
     /** 급여. 완료·실패가 모두 여기로 접힌다. */
-    FEEDING,
+    FEEDING(true),
 
     /**
      * 이상 행동.
@@ -59,13 +64,50 @@ public enum PushType {
      * 트리거였던 {@code vision_result.abnormal_behavior} 는 제거된 상태다.
      * FE 계약 목록에 있어서 <b>자리만 열어 둔다.</b>
      */
-    BEHAVIOR,
+    BEHAVIOR(true),
 
-    /** 센서 고장 · 값 미수신 */
-    SENSOR_FAULT,
+    /** 센서 고장 · 값 미수신. <b>사용자가 끌 수 없다</b> — {@link #userConfigurable()} 참고. */
+    SENSOR_FAULT(false),
 
-    /** 기기 연결 끊김 */
-    DEVICE_OFFLINE;
+    /** 기기 연결 끊김. <b>사용자가 끌 수 없다</b> — {@link #userConfigurable()} 참고. */
+    DEVICE_OFFLINE(false);
+
+    private final boolean userConfigurable;
+
+    PushType(boolean userConfigurable) {
+        this.userConfigurable = userConfigurable;
+    }
+
+    /**
+     * 사용자가 이 알림을 끌 수 있는가. {@code false} 면 설정과 무관하게 항상 발송한다.
+     *
+     * <h2>기기 문제를 끌 수 없게 한 이유 (2026-08-01 확정)</h2>
+     *
+     * <b>① 의미가 다르다.</b> "수온 알림 끄기" 는 <i>수온이 높다고 알리지 마라</i> 이지
+     * <i>온도계가 죽어도 알리지 마라</i> 가 아니다. 값이 범위를 벗어난 것과 값을 믿을 수 없는 것은
+     * 사용자가 할 행동이 다르다 — 앞은 어항을 손보는 것이고 뒤는 기기를 손보는 것이다.
+     * {@link NotificationType} 이 이 둘을 이미 다른 타입으로 나눠둔 이유와 같다.
+     *
+     * <p><b>② 실패의 무게가 비대칭이다.</b>
+     * <pre>
+     * 껐는데 보냄     가벼운 성가심. 억제 창이 60분이라 드물다
+     * 켰는데 안 보냄  사용자는 "조용하니 정상" 으로 읽는다. 실제로는 아무것도 측정되지 않는 중이다
+     *                → 알림 체계 전체가 조용히 죽는다
+     * </pre>
+     *
+     * <p><b>③ FE 도 같은 결론이다.</b> 요청서에서 {@code DEVICE_OFFLINE} 억제를 30분 이상으로
+     * 올려달라고 했을 뿐(우리는 이미 60분) <b>토글 항목 추가는 불필요하다고 명시</b>했다.
+     *
+     * <p>🔴 <b>"수온 토글이 꺼져 있으면 수온 센서의 {@code SENSOR_FAULT} 도 막자" 는 안은
+     * 검토하고 기각했다.</b> 되살리지 마라 — 센서 고장은 그 센서의 <i>값에 대한</i> 알림이 아니라
+     * <i>기기에 대한</i> 알림이고, 그렇게 하면 토글의 의미가 사용자가 이해한 것과 달라진다.
+     *
+     * <p>이 정보를 enum 이 들고 있어서 <b>예외 목록을 코드 어딘가에 따로 두지 않는다.</b>
+     * 값이 {@code false} 인 상수가 정확히 그 둘이고, 필터를 건너뛰는 조건이 여기서 읽힌다.
+     */
+    public boolean userConfigurable() {
+        return userConfigurable;
+    }
 
     /**
      * 내부 축 두 개 → FE 축 하나.

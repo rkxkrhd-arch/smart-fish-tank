@@ -87,7 +87,7 @@ class AlertNotifierTest {
 
     @Test
     void 전부_실패하면_억제_창을_확정하지_않는다() {
-        when(tokenRepository.findFcmTokensByTankId(TANK_ID)).thenReturn(List.of("t1"));
+        토큰이(List.of("t1"));
         when(sender.sendAll(anyList(), anyString(), anyString(), any()))
                 .thenReturn(new SendResult(0, 1, List.of()));
 
@@ -100,7 +100,7 @@ class AlertNotifierTest {
 
     @Test
     void 발송을_건너뛴_경우도_억제하지_않는다() {
-        when(tokenRepository.findFcmTokensByTankId(TANK_ID)).thenReturn(List.of("t1"));
+        토큰이(List.of("t1"));
         // fcm.enabled=false 인 개발 환경 — 시도조차 하지 않았다.
         when(sender.sendAll(anyList(), anyString(), anyString(), any()))
                 .thenReturn(SendResult.skipped());
@@ -124,7 +124,7 @@ class AlertNotifierTest {
     @Test
     void 구성원_전원에게_보내고_만료_토큰을_정리한다() {
         List<String> tokens = List.of("t1", "t2", "t3");
-        when(tokenRepository.findFcmTokensByTankId(TANK_ID)).thenReturn(tokens);
+        토큰이(tokens);
         when(sender.sendAll(eq(tokens), anyString(), anyString(), any()))
                 .thenReturn(new SendResult(2, 1, List.of("t2")));
 
@@ -137,7 +137,8 @@ class AlertNotifierTest {
 
     @Test
     void 발송이_터져도_예외가_밖으로_나가지_않는다() {
-        when(tokenRepository.findFcmTokensByTankId(TANK_ID)).thenThrow(new RuntimeException("DB 장애"));
+        when(tokenRepository.findFcmTokensByTankIdAndPushType(eq(TANK_ID), anyString()))
+                .thenThrow(new RuntimeException("DB 장애"));
 
         // 호출자는 경보를 저장하는 흐름이다. 알림 실패가 그 트랜잭션을 되돌리면 안 된다.
         assertThatCode(() -> notifier.notifyTankMembers(수온이상())).doesNotThrowAnyException();
@@ -316,9 +317,25 @@ class AlertNotifierTest {
     // ---------- 픽스처 ----------
 
     private void 기기가_있고_발송이_성공한다() {
-        when(tokenRepository.findFcmTokensByTankId(TANK_ID)).thenReturn(List.of("t1"));
+        토큰이(List.of("t1"));
         when(sender.sendAll(anyList(), anyString(), anyString(), any()))
                 .thenReturn(new SendResult(1, 0, List.of()));
+    }
+
+    /**
+     * 두 조회 경로를 함께 스텁한다.
+     *
+     * <p>{@code -190} 이후 토큰 조회가 두 갈래다 — 사용자가 끌 수 있는 종류는 설정을 건 쿼리로,
+     * 끌 수 없는 종류({@code SENSOR_FAULT}·{@code DEVICE_OFFLINE})는 기존 쿼리로 간다.
+     * 이 아래 테스트들의 관심사는 그 분기가 아니라 <b>분기 뒤의 흐름</b>(억제 창 확정·만료 토큰
+     * 정리·payload 계약)이라, 어느 쪽으로 가든 같은 토큰이 나오게 해서 분기를 무력화한다.
+     *
+     * <p>분기 자체는 {@link AlertNotifierSettingFilterTest} 가 따로 확인한다.
+     */
+    private void 토큰이(List<String> tokens) {
+        when(tokenRepository.findFcmTokensByTankId(TANK_ID)).thenReturn(tokens);
+        when(tokenRepository.findFcmTokensByTankIdAndPushType(eq(TANK_ID), anyString()))
+                .thenReturn(tokens);
     }
 
     private Map<String, String> 발송된_payload() {
