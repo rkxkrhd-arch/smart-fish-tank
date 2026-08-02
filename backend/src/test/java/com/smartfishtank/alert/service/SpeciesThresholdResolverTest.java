@@ -2,6 +2,7 @@ package com.smartfishtank.alert.service;
 
 import com.smartfishtank.alert.AlertProperties;
 import com.smartfishtank.alert.domain.ThresholdBand;
+import com.smartfishtank.alert.domain.WaterGrade;
 import com.smartfishtank.livestock.TankLivestock;
 import com.smartfishtank.livestock.TankLivestockRepository;
 import com.smartfishtank.sensor.entity.SensorType;
@@ -41,7 +42,7 @@ class SpeciesThresholdResolverTest {
 
     private static AlertProperties 설정() {
         return new AlertProperties(new AlertProperties.Margin(
-                new BigDecimal("1.0"), new BigDecimal("0.3")));
+                new BigDecimal("1.0"), new BigDecimal("0.3"), new BigDecimal("2.0")));
     }
 
     @Test
@@ -88,6 +89,45 @@ class SpeciesThresholdResolverTest {
     }
 
     @Test
+    @DisplayName("염도도 도감 범위와 여유폭으로 구간이 만들어진다 — 흰동가리 26.60~33.20 ppt ± 2.0")
+    void salinityBandComesFromSpeciesRange() {
+        stub(species("24.0", "26.0", "7.9", "8.3", "26.60", "33.20"));
+
+        ThresholdBand salinity = resolver.resolve(TANK_ID).get(SensorType.SALINITY);
+
+        assertThat(salinity).as("이 구간이 없으면 SensorJudge 가 염도를 그냥 건너뛴다").isNotNull();
+        assertThat(salinity.normalMin()).as("도감 하한 ppt").isEqualByComparingTo("26.60");
+        assertThat(salinity.normalMax()).as("도감 상한 ppt").isEqualByComparingTo("33.20");
+        assertThat(salinity.warnMin()).isEqualByComparingTo("24.60");
+        assertThat(salinity.warnMax()).isEqualByComparingTo("35.20");
+    }
+
+    /**
+     * 🔴 이 단언이 없으면 SG 오염을 못 잡는다. 값이 SG(1.023)면 {@code classify} 가
+     * 예외도 로그도 없이 <b>영원히 CRITICAL + BELOW</b> 를 돌려준다.
+     */
+    @Test
+    @DisplayName("🔴 염도 구간은 ppt 축이다 — SG 값 1.023 은 이 구간에서 위험 아래쪽으로 떨어진다")
+    void salinityBandIsOnPptAxisNotSg() {
+        stub(species("24.0", "26.0", "7.9", "8.3", "26.60", "33.20"));
+
+        ThresholdBand salinity = resolver.resolve(TANK_ID).get(SensorType.SALINITY);
+
+        assertThat(salinity.classify(new BigDecimal("30.56")))
+                .as("SG 1.023 을 ppt 로 환산한 값이라야 정상이다").isEqualTo(WaterGrade.NORMAL);
+        assertThat(salinity.classify(new BigDecimal("1.023")))
+                .as("SG 를 그대로 넣으면 조용히 위험이 된다").isEqualTo(WaterGrade.CRITICAL);
+    }
+
+    @Test
+    @DisplayName("염도 범위가 null 인 어종은 염도를 판정하지 않는다 — 컬럼이 nullable 이다")
+    void nullSalinityRangeIsExcluded() {
+        stub(species("24.0", "26.0", "7.9", "8.3", null, null));
+
+        assertThat(resolver.resolve(TANK_ID)).doesNotContainKey(SensorType.SALINITY);
+    }
+
+    @Test
     @DisplayName("어종이 0행이면 빈 구간표 — 오류가 아니라 '판정하지 않는다' 는 정상 상태다")
     void noLivestock() {
         when(livestockRepository.findByTankId(anyLong(), any(Sort.class))).thenReturn(List.of());
@@ -123,13 +163,26 @@ class SpeciesThresholdResolverTest {
         when(livestockRepository.findByTankId(anyLong(), any(Sort.class))).thenReturn(rows);
     }
 
+    /** 염도 범위가 없는 어종. 기존 테스트는 수온·pH 만 보므로 이쪽을 쓴다. */
     private static MarineSpecies species(String tempMin, String tempMax, String phMin, String phMax) {
+        return species(tempMin, tempMax, phMin, phMax, null, null);
+    }
+
+    private static MarineSpecies species(String tempMin, String tempMax,
+                                         String phMin, String phMax,
+                                         String salinityMin, String salinityMax) {
         return MarineSpecies.builder()
                 .commonName("테스트어종")
-                .tempMin(tempMin == null ? null : new BigDecimal(tempMin))
-                .tempMax(tempMax == null ? null : new BigDecimal(tempMax))
-                .phMin(phMin == null ? null : new BigDecimal(phMin))
-                .phMax(phMax == null ? null : new BigDecimal(phMax))
+                .tempMin(decimal(tempMin))
+                .tempMax(decimal(tempMax))
+                .phMin(decimal(phMin))
+                .phMax(decimal(phMax))
+                .salinityMin(decimal(salinityMin))
+                .salinityMax(decimal(salinityMax))
                 .build();
+    }
+
+    private static BigDecimal decimal(String value) {
+        return value == null ? null : new BigDecimal(value);
     }
 }

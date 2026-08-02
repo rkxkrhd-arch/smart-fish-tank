@@ -249,12 +249,15 @@ class AlertQueryApiTest extends AlertQueryTestSupport {
         mockMvc.perform(post("/api/v1/alerts/" + alertId + "/read").header("X-User-Id", userA))
                 .andExpect(status().isOk());
 
+        // 🔴 필드명은 count 다. FE 요청서(FE-요청-알림조회API-0802.md §1-3)가 명시한 모양이
+        // { success, data: { count } } 라, unreadCount 로 내보내면 배지가 영원히 비어 있다.
         mockMvc.perform(get("/api/v1/tanks/" + tankId + "/alerts/unread-count")
                         .header("X-User-Id", userA))
-                .andExpect(jsonPath("$.data.unreadCount").value(0));
+                .andExpect(jsonPath("$.data.count").value(0))
+                .andExpect(jsonPath("$.data.unreadCount").doesNotExist());
         mockMvc.perform(get("/api/v1/tanks/" + tankId + "/alerts/unread-count")
                         .header("X-User-Id", userB))
-                .andExpect(jsonPath("$.data.unreadCount").value(1));
+                .andExpect(jsonPath("$.data.count").value(1));
     }
 
     @Test

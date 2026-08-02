@@ -28,12 +28,17 @@ class SensorJudgeTest {
 
     private final SensorJudge judge = new SensorJudge();
 
-    /** 흰동가리 도감 24.0~26.0 · 여유폭 1.0 · pH 7.9~8.3 · 여유폭 0.3 */
+    /**
+     * 흰동가리 도감 24.0~26.0 · 여유폭 1.0 · pH 7.9~8.3 · 여유폭 0.3
+     * · 염도 26.60~33.20 ppt · 여유폭 2.0
+     */
     private static final Map<SensorType, ThresholdBand> BANDS = Map.of(
             SensorType.TEMPERATURE,
             ThresholdBand.of(new BigDecimal("24.0"), new BigDecimal("26.0"), new BigDecimal("1.0")),
             SensorType.PH,
-            ThresholdBand.of(new BigDecimal("7.9"), new BigDecimal("8.3"), new BigDecimal("0.3")));
+            ThresholdBand.of(new BigDecimal("7.9"), new BigDecimal("8.3"), new BigDecimal("0.3")),
+            SensorType.SALINITY,
+            ThresholdBand.of(new BigDecimal("26.60"), new BigDecimal("33.20"), new BigDecimal("2.0")));
 
     // ---------- 연속값 ----------
 
@@ -81,6 +86,58 @@ class SensorJudgeTest {
         assertThat(j.severity()).isEqualTo(Severity.INFO);
         assertThat(j.direction()).isNull();
         assertThat(j.measuredValue()).isEqualByComparingTo("25.0");
+    }
+
+    // ---------- 염도 ----------
+
+    @ParameterizedTest(name = "염도 {0} ppt → {1}")
+    @CsvSource({"30.56, NORMAL", "26.60, NORMAL", "33.20, NORMAL",
+                "34.0, WARNING", "25.0, WARNING",
+                "36.0, CRITICAL", "24.0, CRITICAL"})
+    @DisplayName("염도도 도감 범위 ± 여유폭으로 3단계가 된다 — 센서가 없을 뿐 판정 규칙은 같다")
+    void salinity(String value, String grade) {
+        Judgement j = judge.judge(reading(SensorType.SALINITY, value, "ppt", "ESTIMATED"), BANDS)
+                .orElseThrow();
+
+        assertThat(j.grade()).isEqualTo(grade);
+        assertThat(j.sensorType()).isEqualTo(SensorType.SALINITY);
+    }
+
+    /**
+     * 물이 증발하면 소금이 남아 염도가 올라간다. 그때 필요한 조치는 <b>담수 보충</b>이고,
+     * {@code AlertMessageFactory} 는 그 문장을 {@code direction} 으로 고른다.
+     */
+    @Test
+    @DisplayName("증발로 염도가 올라가면 위쪽 위험이다 — 방향이 뒤집히면 '염분을 보충하라' 는 반대 안내가 나간다")
+    void evaporationRaisesSalinityAbove() {
+        Judgement j = judge.judge(reading(SensorType.SALINITY, "36.0", "ppt", "ESTIMATED"), BANDS)
+                .orElseThrow();
+
+        assertThat(j.abnormal()).isTrue();
+        assertThat(j.direction()).isEqualTo(Direction.ABOVE);
+        assertThat(j.stage()).isEqualTo(Stage.DANGER);
+        assertThat(j.measuredValue()).as("추정치라도 값은 싣는다").isEqualByComparingTo("36.0");
+    }
+
+    /**
+     * 🔴 회귀 방지. 값이 SG(1.023)면 예외도 로그도 없이 <b>영원히 CRITICAL + BELOW</b> 다.
+     * 판정·저장은 ppt 로 하고 SG 변환은 FE 경계에서만 한다.
+     */
+    @Test
+    @DisplayName("🔴 SG 를 그대로 넣으면 조용히 영원한 위험이 된다 — 내부 축은 ppt 다")
+    void sgValueWouldBeSilentlyCritical() {
+        Judgement j = judge.judge(reading(SensorType.SALINITY, "1.023", "SG", "ESTIMATED"), BANDS)
+                .orElseThrow();
+
+        assertThat(j.grade()).isEqualTo("CRITICAL");
+        assertThat(j.direction()).isEqualTo(Direction.BELOW);
+    }
+
+    @Test
+    @DisplayName("염도 구간이 없으면 판정하지 않는다 — 도감 범위가 비었거나 어종이 0행인 어항")
+    void salinityWithoutBandIsSkipped() {
+        assertThat(judge.judge(reading(SensorType.SALINITY, "36.0", "ppt", "ESTIMATED"), Map.of()))
+                .isEmpty();
     }
 
     // ---------- 암모니아 ----------
