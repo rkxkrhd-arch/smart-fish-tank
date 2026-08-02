@@ -95,11 +95,12 @@ class TelemetryMapperTest {
         // 정상/이상 판정은 어종 기준(marine_species)으로 나중에 한다. 수신 시점엔 판정 전이다.
         assertThat(temp.getStatus()).isEqualTo("RAW");
 
-        // (tankNormal=false, tankAbnormal=true) → 넘침
+        // (tankNormal=false, tankAbnormal=true) → 아래는 노출인데 위가 잠겼다 = 물리적으로 불가능
+        // 이 실데이터가 EC2 에서 "수위 센서 고장" 으로 보이던 바로 그 조합이다.
         SensorReading water = rows.get(SensorType.WATER_LEVEL);
-        assertThat(water.getValue()).isEqualByComparingTo("2");
+        assertThat(water.getValue()).isEqualByComparingTo("9");
         assertThat(water.getUnit()).isEqualTo("STATE");
-        assertThat(water.getStatus()).isEqualTo("HIGH");
+        assertThat(water.getStatus()).isEqualTo("SENSOR_FAULT");
 
         // freshwaterAvailable=false → 보충통 비어 있음
         SensorReading fresh = rows.get(SensorType.FRESHWATER_LEVEL);
@@ -168,19 +169,24 @@ class TelemetryMapperTest {
     }
 
     @Test
-    @DisplayName("(false,true) → HIGH(2) — 넘침")
+    @DisplayName("(true,true) → HIGH(2) — 위 접점까지 잠긴 과수위다")
     void 수위_높음() throws Exception {
-        SensorReading r = byType(map(waterLevelJson("false", "true"))).get(SensorType.WATER_LEVEL);
+        // 🔴 2026-08-02 정정(-232). 옛 코드는 이 조합을 SENSOR_FAULT 로 저장했다.
+        //    tankAbnormal(GP9)이 정상 수위선 "위" 에 달린 과수위 접점이라, 아래가 잠긴 상태에서
+        //    위까지 잠겨야 넘침이다. HW 펌웨어(auto_control.py:344-356)도 정확히 이 조합에서만
+        //    배수 펌프를 돌린다 — 즉 고장이 아니라 정상 동작하는 과수위 상태다.
+        SensorReading r = byType(map(waterLevelJson("true", "true"))).get(SensorType.WATER_LEVEL);
         assertThat(r.getValue()).isEqualByComparingTo("2");
         assertThat(r.getStatus()).isEqualTo("HIGH");
     }
 
     @Test
-    @DisplayName("(true,true) → SENSOR_FAULT(9) — 물리적으로 불가능한 조합이다")
+    @DisplayName("(false,true) → SENSOR_FAULT(9) — 아래가 노출인데 위가 잠길 수는 없다")
     void 수위_모순은_고장이다() throws Exception {
-        // 두 소자가 동시에 참일 수 없다. 이 모순 자체가 공짜로 얻는 고장 신호다.
+        // 물이 줄면 중력 때문에 위쪽이 먼저 노출된다. 아래가 마른 채로 위가 잠기는 상태는
+        // 만들 수 없다. 이 모순 자체가 공짜로 얻는 고장 신호다 —
         // 정상으로 흘려보내면 고장난 센서를 믿고 자동제어가 돌아간다.
-        SensorReading r = byType(map(waterLevelJson("true", "true"))).get(SensorType.WATER_LEVEL);
+        SensorReading r = byType(map(waterLevelJson("false", "true"))).get(SensorType.WATER_LEVEL);
         assertThat(r.getValue()).isEqualByComparingTo("9");
         assertThat(r.getStatus()).isEqualTo("SENSOR_FAULT");
     }
