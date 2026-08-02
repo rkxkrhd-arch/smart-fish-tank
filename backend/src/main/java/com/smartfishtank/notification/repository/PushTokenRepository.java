@@ -33,4 +33,60 @@ public interface PushTokenRepository extends JpaRepository<PushToken, Long> {
              WHERE tm.tank_id = :tankId
             """, nativeQuery = true)
     List<String> findFcmTokensByTankId(@Param("tankId") Long tankId);
+
+    /**
+     * 어항 구성원 중 <b>이 종류의 알림을 켜 둔 사람</b>의 토큰만. {@code -190} 의 본체다.
+     *
+     * <h2>토글은 표시 필터가 아니라 발송 필터다</h2>
+     *
+     * FE 가 받아서 숨기는 방식은 의미가 없다 — 그때는 이미 푸시 배너가 뜬 뒤다.
+     * 그래서 거르는 자리가 <b>발송 직전인 여기</b>여야 한다.
+     *
+     * <h2>🔴 {@code s.user_id IS NULL} 가드를 빼지 마라</h2>
+     *
+     * {@code LEFT JOIN} 이라 설정 행이 없는 사용자는 {@code s.*} 가 전부 {@code NULL} 이 되고,
+     * {@code NULL = TRUE} 는 참이 아니다. 가드를 빼면 <b>정확히 반대로</b> 동작한다 —
+     * 행이 없는 사용자 전원이 알림을 잃는다. 온보딩 전에 가입한 사용자가 여기 해당한다.
+     *
+     * <p>그리고 이건 <b>성공 로그가 정상으로 보인다.</b> 발송 건수만 줄어들 뿐 예외도 경고도
+     * 나지 않아서, 증상이 "왜인지 알림이 안 온다" 하나뿐이라 찾기가 매우 어렵다.
+     *
+     * <p>없으면 보내는 쪽(fail-open)을 고른 이유는 알림을 <b>못 받는 쪽이 더 나쁘기</b> 때문이다.
+     * 조회 API 도 같은 원칙으로 행이 없으면 전부 {@code true} 를 내려준다 —
+     * 화면에 보이는 값과 실제 발송 동작이 어긋나지 않게 한다.
+     *
+     * <h2>컬럼을 문자열로 조립하지 않는다</h2>
+     *
+     * {@link com.smartfishtank.notification.entity.PushType} 이름을 파라미터로 받아
+     * {@code CASE} 로 고른다. 허용 목록이 SQL 자체에 박혀서 주입 여지가 없다.
+     *
+     * <p><b>조인 한 번으로 끝낸다.</b> 토큰을 가져온 뒤 사용자마다 설정을 조회하면 N+1 인데,
+     * 여기는 5초 주기로 판정이 도는 경로다. {@code push_token(idx_token_user)} ·
+     * {@code tank_member(idx_member_user)} 가 이미 있고 {@code user_notification_setting} 은
+     * PK 가 {@code user_id} 라 이 조인은 PK 룩업이다. 추가 인덱스가 필요 없다.
+     *
+     * @param pushType {@code PushType.name()}. <b>{@code userConfigurable() == true} 인 값만
+     *                 넘긴다</b> — {@code SENSOR_FAULT}·{@code DEVICE_OFFLINE} 을 넘기면
+     *                 {@code CASE} 가 {@code NULL} 로 떨어져 아무에게도 안 가고, 그건 이 둘을
+     *                 항상 보내기로 한 결정과 정반대다. 호출자({@code AlertNotifier})가 분기한다
+     */
+    @Query(value = """
+            SELECT pt.fcm_token
+              FROM push_token pt
+              JOIN tank_member tm ON tm.user_id = pt.user_id
+              LEFT JOIN user_notification_setting s ON s.user_id = pt.user_id
+             WHERE tm.tank_id = :tankId
+               AND (s.user_id IS NULL
+                    OR CASE :pushType
+                         WHEN 'WATER_LEVEL' THEN s.low_water_refill
+                         WHEN 'TEMPERATURE' THEN s.temperature
+                         WHEN 'SALINITY'    THEN s.salinity
+                         WHEN 'PH'          THEN s.ph
+                         WHEN 'AMMONIA'     THEN s.ammonia
+                         WHEN 'FEEDING'     THEN s.feeding
+                         WHEN 'BEHAVIOR'    THEN s.behavior
+                       END = TRUE)
+            """, nativeQuery = true)
+    List<String> findFcmTokensByTankIdAndPushType(@Param("tankId") Long tankId,
+                                                  @Param("pushType") String pushType);
 }
