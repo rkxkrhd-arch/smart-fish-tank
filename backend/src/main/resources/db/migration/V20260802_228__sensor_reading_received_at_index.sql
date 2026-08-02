@@ -1,0 +1,34 @@
+-- =============================================================================
+-- S15P11E205-228 그래프 조회 API — received_at 조회용 인덱스
+--
+-- 왜 필요한가
+--   그래프의 모든 시간 조건 조회는 measured_at 이 아니라 received_at 을 쓴다.
+--   Pico 가 한국 시각을 재고 그것을 UTC 인 것처럼 라벨을 붙여 보내기 때문이다
+--   (HW 실측 clockSkewSeconds = 32398~32399, 정확히 +9시간).
+--   measured_at 으로 최근 24시간을 조회하면 실제로 잡히는 구간이
+--   33시간 전 ~ 9시간 전이 되어 최근 9시간이 통째로 빈다.
+--   received_at 은 서버가 직접 찍는 값이라(TelemetryService) 기기 시계와 무관하다.
+--
+--   그런데 기존 인덱스는 전부 measured_at 축이다.
+--     PRIMARY KEY (id, measured_at)
+--     UNIQUE KEY  uq_reading (tank_id, sensor_type, measured_at)
+--   그래서 received_at 범위 조회가 인덱스를 타지 못한다. 이 인덱스가 그것을 메운다.
+--
+-- 컬럼 순서
+--   (tank_id, sensor_type, received_at) — 앞의 둘은 등치 조건, 마지막이 범위 조건이다.
+--   범위 컬럼을 맨 뒤에 두어야 앞 두 개로 좁힌 뒤 시간 구간을 이어서 훑는다.
+--   덤으로 "그 센서의 마지막 수신 시각"(MAX(received_at)) 이 인덱스 역방향 첫 행
+--   1건만 읽고 끝난다.
+--
+-- ⚠️ 파티션 프루닝은 이 인덱스로 해결되지 않는다.
+--   sensor_reading 은 PARTITION BY RANGE COLUMNS(measured_at) 이라
+--   received_at 조건만으로는 파티션을 하나도 못 쳐낸다.
+--   그래서 조회 쿼리는 received_at 범위와 함께 measured_at 하한을 같이 걸어야 한다.
+--   상한은 걸면 안 된다 — measured_at 이 미래로 밀려 있어 전부 걸러진다.
+--   자세한 근거와 EXPLAIN 실측은 docs/be/S15P11E205-228-graph-query-design.md §2.3.
+--
+-- ⚠️ alert 테이블은 건드리지 않는다. S15P11E205-186 이 동시에 ALTER 중이다.
+-- =============================================================================
+
+ALTER TABLE sensor_reading
+  ADD KEY idx_reading_received (tank_id, sensor_type, received_at);
