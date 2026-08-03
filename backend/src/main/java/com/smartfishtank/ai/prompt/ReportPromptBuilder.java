@@ -61,8 +61,8 @@ public class ReportPromptBuilder {
             [규칙]
             - 한국어 존댓말. analysis 는 3~5문장이고 한 문장은 60자를 넘기지 않는다.
             - [입력] 에 없는 수치·어종·장비를 지어내지 마라. 모르는 것은 언급하지 마라.
-            - 단위를 바꾸지 마라. 염도는 ppt 이고 수온은 섭씨다.
-            - "확인 안 됨" 이라고 적힌 값은 <b>없는 값</b>이다. 정상이라고 단정하지 마라.
+            - 단위를 바꾸지 마라. 염분은 ppt 이고 수온은 섭씨다.
+            - "확인 안 됨" 이라고 적힌 값은 없는 값이다. 정상이라고 단정하지 마라.
             - 화면에 그대로 나가는 문장이다. 인사말·머리말·마크다운·코드블록을 붙이지 마라.
             """;
 
@@ -123,7 +123,7 @@ public class ReportPromptBuilder {
             }
             sb.append(" — 적정 수온 ").append(range(species.tempMin(), species.tempMax(), "℃"));
             sb.append(", 적정 pH ").append(range(species.phMin(), species.phMax(), ""));
-            sb.append(", 적정 염도 ")
+            sb.append(", 적정 염분 ")
                     .append(range(species.salinityMinPpt(), species.salinityMaxPpt(),
                             PromptUnits.SALINITY_UNIT));
             sb.append('\n');

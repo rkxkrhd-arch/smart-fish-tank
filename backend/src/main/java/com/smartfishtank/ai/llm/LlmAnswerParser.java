@@ -48,6 +48,15 @@ public class LlmAnswerParser {
     /** 권장 조치 최대 개수. 넘으면 앞에서부터 취한다. */
     private static final int RECOMMENDATION_LIMIT = 5;
 
+    /**
+     * 그래프 카드 요약의 최대 길이.
+     *
+     * <p>{@code AiSummaryCard} 가 {@code numberOfLines={5}} 로 다섯 줄에서 잘라 그린다
+     * ({@code components/graph/ai-summary-card.tsx:17}). 그보다 긴 글자는 <b>어차피 보이지
+     * 않는데</b> Redis 와 응답 크기만 차지한다.
+     */
+    private static final int SUMMARY_MAX = 400;
+
     /** 문장 앞에 붙어 오는 불릿 기호들. 표시 형식은 FE 소유라 값에 섞이면 안 된다. */
     private static final String BULLETS = "·-*•–—";
 
@@ -73,6 +82,27 @@ public class LlmAnswerParser {
         }
 
         return new LlmAnswer(truncate(analysis, ANALYSIS_MAX), recommendations(root));
+    }
+
+    /**
+     * 그래프 카드용 요약 한 줄짜리 응답을 읽는다.
+     *
+     * <p>알림 리포트와 <b>필드 이름이 다르다</b>({@code summary} vs {@code analysis}).
+     * 같은 이름을 재사용하면 두 지시문 중 하나를 고칠 때 다른 쪽이 조용히 따라 깨진다 —
+     * 응답 형식이 지시문에 박혀 있어서 컴파일러가 잡아주지 않는 종류의 결합이다.
+     *
+     * @throws LlmException {@code summary} 가 없거나 공백. 빈 카드가 나가는 것을 막는다
+     */
+    public String parseSummary(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw LlmException.permanent("LLM 응답 본문이 비어 있다");
+        }
+
+        String summary = text(readJson(unwrap(raw)), "summary");
+        if (summary.isBlank()) {
+            throw LlmException.permanent("LLM 응답에 summary 가 없다");
+        }
+        return truncate(summary, SUMMARY_MAX);
     }
 
     // ---------------------------------------------------------------- 내부
