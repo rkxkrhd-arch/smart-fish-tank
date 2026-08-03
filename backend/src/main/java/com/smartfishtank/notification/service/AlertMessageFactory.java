@@ -124,7 +124,9 @@ public final class AlertMessageFactory {
             // 28.5℃로 주의에서 위험으로 바뀌었어요.
             body.append(valueText(sensorType, value)).append("로 ");
         }
-        body.append(previous.label()).append("에서 ").append(current.label()).append("으로 바뀌었어요.");
+        body.append(previous.label()).append("에서 ")
+                .append(current.label()).append(euroPostposition(current.label()))
+                .append(" 바뀌었어요.");
 
         if (sensorType == SensorType.AMMONIA) {
             body.append(" 환수를 서둘러 주세요.");
@@ -308,6 +310,34 @@ public final class AlertMessageFactory {
             // 수위·보충통은 센서 문구를 쓰지 않는다. refillStarted/refillFinished 로 간다.
             case WATER_LEVEL, FRESHWATER_LEVEL -> null;
         };
+    }
+
+    /**
+     * 앞말의 받침에 따라 {@code "으로"} 와 {@code "로"} 를 고른다.
+     *
+     * <pre>
+     *   위험 → 위험으로     받침(ㅁ)이 있다
+     *   경고 → 경고로       받침이 없다
+     *   주의 → 주의로       받침이 없다
+     * </pre>
+     *
+     * <p>고정 문자열로 두면 <b>"경고으로 바뀌었어요"</b> 가 나간다. 단계 이름이 넷뿐이라
+     * 표로 적어도 되지만, 단계가 늘 때 조용히 틀리는 쪽보다 규칙으로 두는 편이 안전하다.
+     *
+     * <p>한글 음절은 유니코드에서 {@code 0xAC00} 부터 초성·중성·종성 순으로 배열돼 있고,
+     * 종성이 28가지라 {@code (코드 - 0xAC00) % 28 == 0} 이면 받침이 없다.
+     * 한글이 아닌 글자(pH 처럼)로 끝나면 받침 없는 것으로 다룬다 — 단계 이름은 늘 한글이라
+     * 실제로 걸리지 않지만, 여기서 예외를 던지면 문구 하나 때문에 알림이 사라진다.
+     */
+    private static String euroPostposition(String word) {
+        if (word == null || word.isEmpty()) {
+            return "로";
+        }
+        char last = word.charAt(word.length() - 1);
+        if (last < 0xAC00 || last > 0xD7A3) {
+            return "로";
+        }
+        return (last - 0xAC00) % 28 == 0 ? "로" : "으로";
     }
 
     /** 예: {@code "28.5℃"} · {@code "8.1"}(pH 는 단위 기호가 없다) */
