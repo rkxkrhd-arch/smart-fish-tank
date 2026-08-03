@@ -72,10 +72,40 @@ public class AlertQueryService {
                 .map(this::toItem)
                 .toList();
 
-        return AlertListResponse.of(items, pageNumber, pageSize, repository.countByTank(tankId));
+        // 🔴 총 개수도 숨김을 반영해야 한다. 목록만 걸러내고 여기를 그대로 두면
+        // content 는 비었는데 totalPages·hasNext 가 살아남아 FE 가 빈 페이지를 계속 부른다.
+        return AlertListResponse.of(items, pageNumber, pageSize, repository.countVisible(tankId, userId));
     }
 
-    /** 알림 하나. 그 알림이 달린 어항의 구성원만 볼 수 있다. */
+    /**
+     * 알림 하나. 그 알림이 달린 어항의 구성원만 볼 수 있다.
+     *
+     * <h2>🔴 내가 <b>숨긴</b> 알림도 200 이다. 404 가 아니다</h2>
+     *
+     * 목록에서 지운 알림을 열면 {@code hidden: true} 가 붙은 정상 응답이 나간다.
+     * 넷을 저울질한 결과다.
+     *
+     * <pre>
+     * ① 푸시 딥링크가 이 경로의 주된 진입점이다.
+     *    AlertPipeline 이 푸시 payload 에 alertId 를 싣고 지속 알림은 그 id 를 재사용한다.
+     *    알림함에서 지워도 안드로이드 알림 서랍의 옛 푸시는 그대로 남아 있고,
+     *    그걸 탭하면 여기가 불린다. 404 를 주면 멀쩡히 존재하는 알림인데 앱이 오류 화면을 띄운다.
+     *
+     * ② 404(A001)는 이미 다른 뜻이다 — "그 행이 없다".
+     *    여기에 "네가 숨겼다" 를 겹치면 FE 가 <b>낡은 alertId 라 목록을 다시 받아야 하는 상황</b>과
+     *    <b>내가 지운 것</b>을 구별할 수 없다. TankAccessGuard 가 404/403 을 굳이 가른 것과 같은 이유다.
+     *
+     * ③ 숨김은 알림의 생명주기가 아니라 <b>목록 뷰의 사용자 설정</b>이다.
+     *    alert 행을 일부러 살려두는 것(Redis JudgeState.alertId · ai_report.alert_id)이
+     *    이 기능의 전제인데, 정본 리소스가 뷰 설정 때문에 사라지면 그 전제를 스스로 뒤집는다.
+     *
+     * ④ 200 이면 FE 가 무언가 보여줄 수 있다 — 내용 + "알림함에서 삭제한 알림입니다" 안내.
+     *    404 면 아무것도 못 한다.
+     * </pre>
+     *
+     * <p>대신 <b>목록·개수에서는 확실히 뺀다.</b> 사용자가 "지웠는데 남아 있다" 고 느끼는 곳은
+     * 알림함이지 딥링크로 연 상세 화면이 아니다.
+     */
     @Transactional(readOnly = true)
     public AlertDetailResponse getAlert(long alertId, long userId) {
         AlertRow row = findAlert(alertId, userId);
@@ -94,6 +124,7 @@ public class AlertQueryService {
                 value(row),
                 unit(row),
                 row.read(),
+                row.hidden(),
                 triggeredAt(row));
     }
 
