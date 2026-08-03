@@ -108,6 +108,15 @@ mqtt:
   password: ${MQTT_PASSWORD:}
   client-id: ${MQTT_CLIENT_ID:be-e205-dev}
   enabled: ${MQTT_ENABLED:true}
+  # 자동제어 설정을 control/config 로 내려보낼지. 🔴 기본 꺼짐이다.
+  #
+  # 켜기 전에 둘을 확인한다 — 하나라도 없으면 브로커가 조용히 버려서
+  # "동작하는 것처럼 보이는데 아무 일도 안 일어나는" 상태가 된다.
+  #   ① aclfile 에 control/config 읽기(raspi_e205)·쓰기(backend_e205) 추가 + HUP
+  #   ② 펌웨어 main.py 가 topics.CONTROL_CONFIG 를 구독 (S15P11E205-199)
+  # 자세한 근거는 TankSettingPublisher javadoc 에 있다.
+  control-config:
+    enabled: ${MQTT_CONTROL_CONFIG_ENABLED:false}
 
 # --- FCM (푸시 알림) — 값은 .env / IntelliJ Run Configuration 이 주입 ---
 # 서비스 계정 키 JSON 은 절대 커밋하지 않는다. 여기엔 '경로'만 넣는다.
