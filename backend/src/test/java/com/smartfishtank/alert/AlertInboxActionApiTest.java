@@ -463,10 +463,15 @@ class AlertInboxActionApiTest extends AlertQueryTestSupport {
         mockMvc.perform(delete("/api/v1/alerts/" + alertId).header("X-User-Id", ids[0]))
                 .andExpect(status().isOk());
 
+        // 🔴 제목 문자열을 여기서 단언하지 않는다. 이 테스트의 관심사는 "숨겨도 상세가 살아 있다"
+        //    이지 문구가 아니다. 제목은 S15P11E205-241 이 소유하고 AlertMessageFactoryTest 가
+        //    완전 일치로 고정한다. 여기서 한 번 더 박으면 문구를 고칠 때마다 무관한 테스트가
+        //    깨진다 — 실제로 -241 이 "수온이 높습니다" 를 "수온 상승 위험" 으로 바꾸면서 깨졌다.
+        //    본문이 채워져 있다는 것까지만 본다.
         mockMvc.perform(get("/api/v1/alerts/" + alertId).header("X-User-Id", ids[0]))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.hidden").value(true))
-                .andExpect(jsonPath("$.data.title").value("수온이 높습니다"))
+                .andExpect(jsonPath("$.data.title").isNotEmpty())
                 .andExpect(jsonPath("$.data.value").value("28.0"));
     }
 
