@@ -3,11 +3,13 @@ package com.smartfishtank.alert.repository;
 import com.smartfishtank.alert.domain.AlertDirection;
 import com.smartfishtank.alert.domain.AlertType;
 import com.smartfishtank.alert.domain.Stage;
+import com.smartfishtank.alert.service.AlertTypeResolver.AlertTypeFilter;
 import com.smartfishtank.notification.entity.SensorType;
 import com.smartfishtank.notification.entity.Severity;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import lombok.RequiredArgsConstructor;
@@ -109,13 +111,30 @@ public class AlertQueryRepository {
 
     private final JdbcTemplate jdbc;
 
+    /*
+     * 🔴 카테고리(type) 필터가 붙는 쿼리는 넷이다 — 목록 · 총개수 · 안읽은개수 · 전체읽기 · 전체삭제.
+     *
+     * 다섯 곳 전부 AlertTypeResolver.filterOf 가 만든 같은 절을 그대로 이어 붙인다.
+     * 절을 여기서 따로 짜면 안 된다. 정방향(resolve)과 두 벌이 되는 순간
+     * "목록에는 보이는데 삭제는 안 되는" 알림이 생기고, 그건 예외도 로그도 없이
+     * 사용자가 지워지지 않는 항목을 보고서야 드러난다.
+     *
+     * 절이 a.sensor_type · a.alert_type 을 쓰므로 아래 쿼리들은 alert 의 별칭이 반드시 a 다.
+     * 위치 파라미터라 filter.params() 를 절이 놓인 자리와 같은 순서로 끼워 넣어야 한다 —
+     * LIMIT/OFFSET 처럼 뒤에 오는 값보다 먼저다.
+     */
+
     /** 어항의 알림 한 페이지. 최신순이고 <b>내가 숨긴 것은 빠진다.</b> */
-    public List<AlertRow> findPage(long tankId, long userId, int page, int size) {
+    public List<AlertRow> findPage(long tankId, long userId, AlertTypeFilter filter, int page, int size) {
         String sql = "SELECT " + COLUMNS + " FROM alert a " + JOINS
-                + " WHERE a.tank_id = ? AND ah.alert_id IS NULL"
+                + " WHERE a.tank_id = ? AND ah.alert_id IS NULL" + filter.sqlClause()
                 + " ORDER BY a.triggered_at DESC, a.alert_id DESC"
                 + " LIMIT ? OFFSET ?";
-        return jdbc.query(sql, MAPPER, userId, userId, tankId, size, (long) page * size);
+        List<Object> args = new ArrayList<>(List.of(userId, userId, tankId));
+        args.addAll(filter.params());
+        args.add(size);
+        args.add((long) page * size);
+        return jdbc.query(sql, MAPPER, args.toArray());
     }
 
     /**
@@ -126,11 +145,17 @@ public class AlertQueryRepository {
      * 계속 부른다. 배지 사고({@link #countUnread})와 증상이 같다 — 조용하다.
      *
      * <p>읽음 조인은 여전히 필요 없다. 숨김만 알면 된다.
+     *
+     * <p>필터가 걸리면 <b>그 탭의</b> 총 개수다. 목록과 같은 절을 쓰지 않으면
+     * 수온 탭에 3건이 보이는데 {@code totalElements} 는 200 이 된다.
      */
-    public long countVisible(long tankId, long userId) {
+    public long countVisible(long tankId, long userId, AlertTypeFilter filter) {
+        List<Object> args = new ArrayList<>(List.of(tankId, userId));
+        args.addAll(filter.params());
         Long count = jdbc.queryForObject(
-                "SELECT COUNT(*) FROM alert a WHERE a.tank_id = ? AND " + NOT_HIDDEN,
-                Long.class, tankId, userId);
+                "SELECT COUNT(*) FROM alert a WHERE a.tank_id = ? AND " + NOT_HIDDEN
+                        + filter.sqlClause(),
+                Long.class, args.toArray());
         return count == null ? 0 : count;
     }
 
@@ -167,7 +192,7 @@ public class AlertQueryRepository {
      * 만들어 버리면 배지는 맞지만 <b>"안 읽고 지운" 알림이 읽은 것으로 집계된다.</b>
      * 두 사건은 끝까지 분리해 두고, 여기서 절 하나로 합쳐 센다.
      */
-    public long countUnread(long tankId, long userId) {
+    public long countUnread(long tankId, long userId, AlertTypeFilter filter) {
         String sql = """
                 SELECT COUNT(*)
                   FROM alert a
@@ -175,8 +200,10 @@ public class AlertQueryRepository {
                  WHERE a.tank_id = ?
                    AND NOT EXISTS (SELECT 1 FROM alert_read ar
                                     WHERE ar.alert_id = a.alert_id AND ar.user_id = ?)
-                   AND """ + NOT_HIDDEN;
-        Long count = jdbc.queryForObject(sql, Long.class, userId, tankId, userId, userId);
+                   AND """ + NOT_HIDDEN + filter.sqlClause();
+        List<Object> args = new ArrayList<>(List.of(userId, tankId, userId, userId));
+        args.addAll(filter.params());
+        Long count = jdbc.queryForObject(sql, Long.class, args.toArray());
         return count == null ? 0 : count;
     }
 
@@ -222,17 +249,22 @@ public class AlertQueryRepository {
      * <p>숨긴 알림은 건너뛴다. 사용자에게 보이지도 않는 것을 읽음으로 만들면
      * 응답 {@code count} 가 화면에서 사라진 배지 숫자보다 커져 FE 가 갱신을 잘못한다.
      *
+     * <p>필터가 걸리면 <b>그 탭만</b> 읽음 처리한다. 사용자 결정이다 —
+     * 화면에서 수온 탭을 보고 있는데 pH 알림까지 읽음이 되면 그건 누른 적 없는 동작이다.
+     *
      * @param readAt 모든 행이 <b>같은 시각</b>을 갖는다. 한 번의 사용자 동작이므로 그게 맞다
      * @return 새로 읽음 처리된 건수. 이미 다 읽었으면 0 이다
      */
-    public int markAllRead(long tankId, long userId, LocalDateTime readAt) {
+    public int markAllRead(long tankId, long userId, AlertTypeFilter filter, LocalDateTime readAt) {
         String sql = """
                 INSERT IGNORE INTO alert_read (user_id, alert_id, read_at)
                 SELECT ?, a.alert_id, ?
                   FROM alert a
                  WHERE a.tank_id = ?
-                   AND """ + NOT_HIDDEN;
-        return jdbc.update(sql, userId, readAt, tankId, userId);
+                   AND """ + NOT_HIDDEN + filter.sqlClause();
+        List<Object> args = new ArrayList<>(List.of(userId, readAt, tankId, userId));
+        args.addAll(filter.params());
+        return jdbc.update(sql, args.toArray());
     }
 
     /**
@@ -252,15 +284,28 @@ public class AlertQueryRepository {
      * <p>이미 숨긴 것은 PK 가 삼킨다. 여기에 {@code NOT EXISTS} 를 덧붙이면 INSERT 대상
      * 테이블을 같은 문장에서 다시 읽게 되는데, 얻는 것 없이 계획만 복잡해진다.
      *
+     * <h2>🔴 필터가 걸리면 그 탭만 지운다</h2>
+     *
+     * 사용자 결정이다. 탭 필터가 지금은 100% 클라이언트 필터라 서버에 {@code type} 이 간 적이
+     * 없고, 무한스크롤이 없어 화면에는 최신 20건만 떠 있다. 사용자가 3건을 보고 전체 삭제를
+     * 눌렀는데 서버가 어항 전체 200건을 지우면 <b>예외도 로그도 없이 데이터가 사라진다.</b>
+     * 되돌릴 수 없는 동작에서 가장 나쁜 조합이다.
+     *
+     * <p>⚠️ 다만 탭 <b>안에서는</b> 화면 밖 것도 지운다(20건 너머까지).
+     * 그건 "수온 알림 전체 삭제" 라는 말과 일치한다 — 어긋나는 축은 타입이지 개수가 아니다.
+     *
      * @return 새로 숨긴 건수
      */
-    public int hideAll(long tankId, long userId, LocalDateTime hiddenAt) {
-        return jdbc.update("""
+    public int hideAll(long tankId, long userId, AlertTypeFilter filter, LocalDateTime hiddenAt) {
+        String sql = """
                 INSERT IGNORE INTO alert_hidden (user_id, alert_id, hidden_at)
                 SELECT ?, a.alert_id, ?
                   FROM alert a
                  WHERE a.tank_id = ?
-                """, userId, hiddenAt, tankId);
+                """ + filter.sqlClause();
+        List<Object> args = new ArrayList<>(List.of(userId, hiddenAt, tankId));
+        args.addAll(filter.params());
+        return jdbc.update(sql, args.toArray());
     }
 
     // 어항 존재·구성원 확인은 TankAccessRepository 가 한다.

@@ -1,11 +1,13 @@
 package com.smartfishtank.alert.service;
 
+import com.smartfishtank.alert.dto.AlertActionResponse;
 import com.smartfishtank.alert.dto.AlertDetailResponse;
 import com.smartfishtank.alert.dto.AlertItem;
 import com.smartfishtank.alert.dto.AlertListResponse;
 import com.smartfishtank.alert.dto.UnreadCountResponse;
 import com.smartfishtank.alert.repository.AlertQueryRepository;
 import com.smartfishtank.alert.repository.AlertRow;
+import com.smartfishtank.alert.service.AlertTypeResolver.AlertTypeFilter;
 import com.smartfishtank.common.exception.BusinessException;
 import com.smartfishtank.common.exception.ErrorCode;
 import com.smartfishtank.notification.entity.SensorType;
@@ -20,7 +22,20 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * 알림 조회·읽음 처리.
+ * 알림 조회·읽음·알림함 관리(전체 확인 · 개별 삭제 · 전체 삭제).
+ *
+ * <h2>🔴 삭제는 물리 삭제가 아니라 사용자별 숨김이다</h2>
+ *
+ * {@code alert} 행은 남는다. 알림은 어항 단위인데 삭제는 사용자 단위이고
+ * ({@code alert_read} 와 같은 축), Redis {@code JudgeState.alertId} 와 {@code ai_report.alert_id} 가
+ * 그 행을 참조하기 때문이다. 근거 전체는 {@code V20260803_244__alert_hidden.sql} 에 있다.
+ *
+ * <h2>🔴 카테고리(type) 는 컬럼이 아니다</h2>
+ *
+ * 목록·개수·전체읽기·전체삭제가 모두 {@code type} 필터를 받는데, {@code alert} 테이블에는
+ * {@code type} 컬럼이 없다. {@link AlertTypeResolver#resolve} 가 조회할 때 만드는 파생값이라
+ * 필터는 그 매핑을 거꾸로 푼 것({@link AlertTypeResolver#filterOf})을 써야 한다.
+ * <b>네 곳이 같은 함수를 쓴다</b> — 두 벌이 되면 목록에는 보이는데 삭제는 안 되는 알림이 생긴다.
  *
  * <h2>표시 규칙이 모이는 곳</h2>
  *
@@ -60,21 +75,27 @@ public class AlertQueryService {
     private final AlertQueryRepository repository;
     private final TankAccessGuard tankAccessGuard;
 
-    /** 어항의 알림 목록. 최신순이며 {@code page} 는 0-based 다. */
+    /**
+     * 어항의 알림 목록. 최신순이며 {@code page} 는 0-based 다.
+     *
+     * @param type FE 필터 탭. 생략하면 전체다. 모르는 값은 400 — {@link AlertTypeResolver#filterOf}
+     */
     @Transactional(readOnly = true)
-    public AlertListResponse getAlerts(long tankId, long userId, Integer page, Integer size) {
+    public AlertListResponse getAlerts(long tankId, long userId, String type, Integer page, Integer size) {
         verifyMember(tankId, userId);
+        AlertTypeFilter filter = AlertTypeResolver.filterOf(type);
 
         int pageNumber = page == null || page < 0 ? 0 : page;
         int pageSize = size == null || size < 1 ? DEFAULT_SIZE : Math.min(size, MAX_SIZE);
 
-        List<AlertItem> items = repository.findPage(tankId, userId, pageNumber, pageSize).stream()
+        List<AlertItem> items = repository.findPage(tankId, userId, filter, pageNumber, pageSize).stream()
                 .map(this::toItem)
                 .toList();
 
-        // 🔴 총 개수도 숨김을 반영해야 한다. 목록만 걸러내고 여기를 그대로 두면
+        // 🔴 총 개수도 숨김과 필터를 똑같이 반영해야 한다. 목록만 걸러내고 여기를 그대로 두면
         // content 는 비었는데 totalPages·hasNext 가 살아남아 FE 가 빈 페이지를 계속 부른다.
-        return AlertListResponse.of(items, pageNumber, pageSize, repository.countVisible(tankId, userId));
+        return AlertListResponse.of(items, pageNumber, pageSize,
+                repository.countVisible(tankId, userId, filter));
     }
 
     /**
@@ -139,21 +160,91 @@ public class AlertQueryService {
         AlertRow row = findAlert(alertId, userId);
         verifyMember(row.tankId(), userId);
 
-        // 읽은 시각은 서버가 찍는다. 기기 시계를 믿지 않는다(Pico 는 +9시간 미래다).
-        // alert.triggered_at 과 같은 정밀도(밀리초)로 자른다 — DB 가 DATETIME(3) 이라
-        // 자르지 않으면 나노초가 저장 시점에 반올림돼 값이 미묘하게 달라진다.
-        repository.markRead(alertId, userId,
-                LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS));
+        repository.markRead(alertId, userId, now());
     }
 
-    /** 홈 화면 배지용 안 읽은 개수. */
+    /**
+     * 홈 화면 배지용 안 읽은 개수.
+     *
+     * <p>🔴 <b>숨긴 알림은 세지 않는다.</b> 목록만 고치고 여기를 빠뜨리는 것이 이 기능에서
+     * 가장 흔한 사고다 — 목록은 비어 있는데 배지에 숫자가 남아 사용자는 "지웠는데 안 지워졌다"
+     * 고 느낀다. 예외도 로그도 나지 않는다.
+     *
+     * @param type 걸면 그 탭의 개수다. 지금 화면 배지는 어항 전체 단일 숫자라 FE 는 보통 생략한다
+     */
     @Transactional(readOnly = true)
-    public UnreadCountResponse getUnreadCount(long tankId, long userId) {
+    public UnreadCountResponse getUnreadCount(long tankId, long userId, String type) {
         verifyMember(tankId, userId);
-        return new UnreadCountResponse(repository.countUnread(tankId, userId));
+        return new UnreadCountResponse(
+                repository.countUnread(tankId, userId, AlertTypeResolver.filterOf(type)));
+    }
+
+    // ---------------------------------------------------------------- 알림함 관리
+
+    /**
+     * 어항의 알림을 전부 읽음으로 표시한다. <b>지금 고른 탭만</b>이 대상이다.
+     *
+     * <p>루프가 없다. {@code INSERT ... SELECT} 한 문장이라 수천 건이어도 왕복 한 번이다.
+     *
+     * @return 실제로 새로 읽음 처리된 건수. 이미 다 읽었으면 {@code 0} 이고 그래도 200 이다
+     */
+    @Transactional
+    public AlertActionResponse markAllAsRead(long tankId, long userId, String type) {
+        verifyMember(tankId, userId);
+        AlertTypeFilter filter = AlertTypeResolver.filterOf(type);
+
+        return new AlertActionResponse(repository.markAllRead(tankId, userId, filter, now()));
+    }
+
+    /**
+     * 알림 하나를 알림함에서 지운다 — <b>나에게만</b>이다.
+     *
+     * <p>행을 지우지 않는다. 근거는 {@code V20260803_244__alert_hidden.sql} 에 셋 다 적혀 있다
+     * (요약: 알림은 어항 단위인데 삭제는 사용자 단위 · Redis {@code JudgeState.alertId} 참조 ·
+     * {@code ai_report.alert_id} FK).
+     *
+     * <p>권한 검사 순서는 {@link #getAlert} 와 <b>같다.</b> 알림을 먼저 찾고(없으면 404),
+     * 그 알림이 달린 어항으로 구성원 검사를 한다(없는 어항 404 · 남의 어항 403).
+     * 순서가 다르면 같은 상황에 다른 코드가 나가 FE 가 분기해야 한다.
+     *
+     * @return 새로 지웠으면 {@code 1}, 이미 지운 것이면 {@code 0}. 둘 다 200 이다(멱등)
+     */
+    @Transactional
+    public AlertActionResponse hideAlert(long alertId, long userId) {
+        AlertRow row = findAlert(alertId, userId);
+        verifyMember(row.tankId(), userId);
+
+        return new AlertActionResponse(repository.hide(alertId, userId, now()));
+    }
+
+    /**
+     * 어항의 알림을 전부 지운다 — <b>나에게만</b>, 그리고 <b>지금 고른 탭만</b>.
+     *
+     * <p>탭 범위인 이유는 {@code AlertQueryRepository.hideAll} 에 적었다. 요약하면
+     * 화면에는 최신 20건만 떠 있고 탭 필터가 클라이언트 필터라, 사용자가 3건을 보고 눌렀는데
+     * 서버가 어항 전체를 지우면 되돌릴 수 없는 데이터가 조용히 사라진다.
+     *
+     * @return 실제로 새로 지운 건수
+     */
+    @Transactional
+    public AlertActionResponse hideAllAlerts(long tankId, long userId, String type) {
+        verifyMember(tankId, userId);
+        AlertTypeFilter filter = AlertTypeResolver.filterOf(type);
+
+        return new AlertActionResponse(repository.hideAll(tankId, userId, filter, now()));
     }
 
     // ---------------------------------------------------------------- 내부
+
+    /**
+     * 처리 시각. 서버가 찍는다 — 기기 시계를 믿지 않는다(Pico 는 +9시간 미래다).
+     *
+     * <p>{@code alert.triggered_at} 과 같은 정밀도(밀리초)로 자른다. DB 가 {@code DATETIME(3)} 이라
+     * 자르지 않으면 나노초가 저장 시점에 반올림돼 값이 미묘하게 달라진다.
+     */
+    private LocalDateTime now() {
+        return LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
+    }
 
     private AlertRow findAlert(long alertId, long userId) {
         return repository.findById(alertId, userId)
