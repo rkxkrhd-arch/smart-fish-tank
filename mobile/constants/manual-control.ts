@@ -10,7 +10,6 @@ import { Ionicons } from "@expo/vector-icons";
  *      {"autoControl": {"temperature": true, "ph": true,
  *                       "ammonia": true, "waterLevel": true}}
  *
- *    히터와 냉각팬은 둘 다 temperature 하나에 묶여 있어 따로 끌 수 없다.
  *    장치별 토글로 만들면 화면이 지킬 수 없는 약속을 하게 된다.
  */
 export type AutoControl = {
@@ -26,7 +25,7 @@ export const AUTO_CONTROLS: AutoControl[] = [
     id: "temperature",
     icon: "thermometer-outline",
     label: "수온 자동제어",
-    devices: "히터 · 냉각팬",
+    devices: "냉각팬",
   },
   {
     id: "ph",
@@ -48,11 +47,17 @@ export const AUTO_CONTROLS: AutoControl[] = [
   },
 ];
 
-export const INITIAL_AUTO_STATE: Record<string, boolean> = {
-  temperature: true,
-  ph: true,
-  ammonia: true,
-  waterLevel: true,
+/**
+ * 서버 응답이 오기 전까지 쓰는 값.
+ *
+ * 전부 꺼짐으로 둔다 — 서버도 설정한 적 없는 어항을 전부 false 로 준다.
+ * 켜짐으로 두면 아직 못 받아온 상태가 "켜져 있음"으로 보여 거짓말이 된다.
+ */
+export const INITIAL_AUTO_STATE: Record<AutoControl["id"], boolean> = {
+  temperature: false,
+  ph: false,
+  ammonia: false,
+  waterLevel: false,
 };
 
 export const INITIAL_SALINITY = "1.023";
