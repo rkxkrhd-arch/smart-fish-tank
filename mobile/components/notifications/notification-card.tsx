@@ -39,12 +39,10 @@ export function NotificationCard({
       </View>
 
       <View style={styles.body}>
-        <Text style={[styles.title, { color: titleColor }]} numberOfLines={2}>
-          {item.title}
-        </Text>
-        <Text style={styles.desc} numberOfLines={2}>
-          {item.body}
-        </Text>
+        {/* 줄 수를 자르지 않는다. 알림 본문에 수치·정상 범위가 같이 들어 있어
+            뒤가 잘리면 정작 필요한 값을 못 본다. */}
+        <Text style={[styles.title, { color: titleColor }]}>{item.title}</Text>
+        <Text style={styles.desc}>{item.body}</Text>
         <Text style={styles.time}>{formatTime(item.triggeredAt)}</Text>
       </View>
 
