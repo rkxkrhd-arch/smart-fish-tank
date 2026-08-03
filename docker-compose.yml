@@ -55,6 +55,20 @@ services:
       mysql: { condition: service_healthy }
       redis: { condition: service_healthy }
     env_file: .env
+    volumes:
+      # FCM 서비스 계정 키. 🚫 저장소에 커밋하지 않는다 — 서버의 secrets/ 에만 둔다.
+      #
+      # 왜 여기(저장소)에 적어야 하나 — 배포 스크립트(/usr/local/bin/sft-deploy.sh)가
+      # rsync 로 docker-compose.yml·infra·backend 를 매번 덮어쓴다. EC2 파일만 고치면
+      # 다음 배포에 사라져 FCM 이 조용히 꺼진다. .env 는 --exclude 라 살아남지만
+      # 이 파일은 아니다.
+      #
+      # 🔴 권한 — 컨테이너 앱은 uid 999(app) 로 돈다. 호스트에서 uid 1000·600 으로 두면
+      #    FileNotFoundException (Permission denied) 이 난다(2026-08-03 실측).
+      #    마운트는 uid 를 그대로 넘기므로 서버에서 chown 999:999 · chmod 400 을 해야 한다.
+      #
+      # ⚠️ 키 파일이 없으면 도커가 같은 경로에 빈 디렉터리를 만든다. 키를 먼저 올릴 것.
+      - ./secrets/firebase-sa.json:/app/config/firebase-sa.json:ro
     ports: ["127.0.0.1:${APP_PORT:-8081}:8080"]     # 호스트8081→컨테이너8080 (8080은 Jenkins 점유). nginx만 접근
     extra_hosts:
       - "host.docker.internal:host-gateway"         # 호스트 mosquitto(1883) 접근
