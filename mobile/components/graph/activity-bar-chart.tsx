@@ -71,7 +71,6 @@ export function ActivityBarChart({
       xAxisLabelTextStyle={{ color: colors.text, fontSize: 10 }}
       yAxisColor={colors.text}
       xAxisColor={colors.text}
-      isAnimated
       scrollToEnd
       showScrollIndicator
       nestedScrollEnabled
