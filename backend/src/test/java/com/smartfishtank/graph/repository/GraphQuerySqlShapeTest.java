@@ -76,10 +76,12 @@ class GraphQuerySqlShapeTest {
             graphRepository.aggregateRaw(어항, 수온, FROM, TO, 프루닝하한);
             graphRepository.maxLevelFromRaw(어항, 암모니아, FROM, TO, 프루닝하한);
             graphRepository.countAmmoniaRisingEdges(어항, 암모니아, FROM, TO, 프루닝하한);
+            graphRepository.listRawHourBuckets(어항, 수온, FROM, TO, 프루닝하한);
+            graphRepository.listRawHourLevels(어항, 암모니아, FROM, TO, 프루닝하한);
             rollupRepository.upsertHourlyBuckets(FROM, TO, 프루닝하한);
 
             assertThat(실행된SQL())
-                    .hasSize(4)
+                    .hasSize(6)
                     .allSatisfy(sql -> assertThat(한줄로(sql))
                             .as("파티션 프루닝용 measured_at 하한이 빠졌다")
                             .contains("measured_at >= ?"));
@@ -91,6 +93,8 @@ class GraphQuerySqlShapeTest {
             graphRepository.aggregateRaw(어항, 수온, FROM, TO, 프루닝하한);
             graphRepository.maxLevelFromRaw(어항, 암모니아, FROM, TO, 프루닝하한);
             graphRepository.countAmmoniaRisingEdges(어항, 암모니아, FROM, TO, 프루닝하한);
+            graphRepository.listRawHourBuckets(어항, 수온, FROM, TO, 프루닝하한);
+            graphRepository.listRawHourLevels(어항, 암모니아, FROM, TO, 프루닝하한);
             rollupRepository.upsertHourlyBuckets(FROM, TO, 프루닝하한);
             graphRepository.findLastReceivedAt(어항, 수온);
             graphRepository.existsOlderThan(어항, 수온, FROM);
@@ -125,6 +129,8 @@ class GraphQuerySqlShapeTest {
         void usesBucketStartOnly() {
             graphRepository.aggregateRollup(어항, 수온, FROM, TO);
             graphRepository.maxLevelFromRollup(어항, 암모니아, FROM, TO);
+            graphRepository.listRollupHourBuckets(어항, 수온, FROM, TO);
+            graphRepository.listRollupHourLevels(어항, 암모니아, FROM, TO);
 
             assertThat(실행된SQL()).allSatisfy(sql -> {
                 String 한줄 = 한줄로(sql);
@@ -137,23 +143,93 @@ class GraphQuerySqlShapeTest {
         @DisplayName("평균은 avg_value 가 아니라 avg_value × sample_count 로 복원한다 — 가중평균이어야 한다")
         void restoresWeightedSum() {
             graphRepository.aggregateRollup(어항, 수온, FROM, TO);
+            graphRepository.listRollupHourBuckets(어항, 수온, FROM, TO);
 
-            String 한줄 = 한줄로(실행된SQL().get(0));
-            assertThat(한줄)
+            assertThat(실행된SQL()).allSatisfy(sql -> assertThat(한줄로(sql))
                     .as("AVG(avg_value) 를 쓰면 표본이 적은 버킷이 같은 무게를 갖는다")
-                    .contains("SUM(r.avg_value * r.sample_count)")
-                    .doesNotContain("AVG(r.avg_value)");
+                    .contains("r.avg_value * r.sample_count")
+                    .doesNotContain("AVG(r.avg_value)"));
         }
 
         @Test
         @DisplayName("암모니아 등급은 MAX 로만 읽는다 — 롤업에 저장된 등급 평균은 의미가 없다")
         void ammoniaReadsMaxOnly() {
             graphRepository.maxLevelFromRollup(어항, 암모니아, FROM, TO);
+            graphRepository.listRollupHourLevels(어항, 암모니아, FROM, TO);
 
-            String 한줄 = 한줄로(실행된SQL().get(0));
             // 같은 upsert 로 집계되므로 암모니아에도 avg_value(예: 0.6667)가 실제로 들어 있다.
             // SAFE 와 ALARM 의 평균이 ALERT 라는 것은 물리적 의미가 없으므로 읽지 않는다.
-            assertThat(한줄).contains("MAX(r.max_value)").doesNotContain("avg_value");
+            assertThat(한줄로(실행된SQL().get(0))).contains("MAX(r.max_value)");
+            assertThat(실행된SQL()).allSatisfy(sql -> assertThat(한줄로(sql))
+                    .as("등급에 평균이 섞이면 물리적 의미가 없는 값이 화면에 뜬다")
+                    .doesNotContain("avg_value"));
+        }
+    }
+
+    /**
+     * 본문 그래프용 목록 쿼리. 요약과 규칙이 같되 <b>정렬과 그룹핑</b>이 하나 더 걸린다.
+     *
+     * <p>일 단위 버킷은 여기서 만들지 않는다 — SQL 은 언제나 1시간 격자까지만 자르고,
+     * 하루로 접는 것은 {@code GraphInterval.truncate} 를 쓰는 자바 쪽 몫이다.
+     * 일 경계가 <b>KST 자정</b>이라 SQL 로 자르면 {@code +9시간} 보정이 쿼리마다 복제되고,
+     * 그 규칙이 두 곳에 생기는 순간 한쪽만 고쳐져 축이 어긋난다.
+     */
+    @Nested
+    @DisplayName("본문 그래프 목록 쿼리")
+    class 목록조회 {
+
+        @Test
+        @DisplayName("버킷은 received_at 으로 자른다 — 롤업 적재와 같은 식이어야 축이 어긋나지 않는다")
+        void bucketsOnReceivedAtLikeRollup() {
+            graphRepository.listRawHourBuckets(어항, 수온, FROM, TO, 프루닝하한);
+            graphRepository.listRawHourLevels(어항, 암모니아, FROM, TO, 프루닝하한);
+
+            assertThat(실행된SQL()).allSatisfy(sql -> assertThat(한줄로(sql))
+                    .contains("DATE_FORMAT(sr.received_at, '%Y-%m-%d %H:00:00')"));
+        }
+
+        @Test
+        @DisplayName("🔴 SQL 에서 일 단위로 자르지 않는다 — KST 보정이 두 곳에 생기면 반드시 갈라진다")
+        void neverTruncatesToDayInSql() {
+            graphRepository.listRawHourBuckets(어항, 수온, FROM, TO, 프루닝하한);
+            graphRepository.listRawHourLevels(어항, 암모니아, FROM, TO, 프루닝하한);
+            graphRepository.listRollupHourBuckets(어항, 수온, FROM, TO);
+            graphRepository.listRollupHourLevels(어항, 암모니아, FROM, TO);
+
+            assertThat(실행된SQL()).allSatisfy(sql -> {
+                String 대문자 = 한줄로(sql).toUpperCase();
+                assertThat(대문자)
+                        .as("일 경계는 GraphInterval.truncate 한 곳에서만 정한다")
+                        .doesNotContain("INTERVAL 9 HOUR")
+                        .doesNotContain("%Y-%M-%D'")
+                        .doesNotContain("CONVERT_TZ");
+            });
+        }
+
+        @Test
+        @DisplayName("정렬을 SQL 이 보장한다 — 순서가 흔들리면 x축이 뒤집힌다")
+        void ordersByBucketStart() {
+            graphRepository.listRawHourBuckets(어항, 수온, FROM, TO, 프루닝하한);
+            graphRepository.listRawHourLevels(어항, 암모니아, FROM, TO, 프루닝하한);
+            graphRepository.listRollupHourBuckets(어항, 수온, FROM, TO);
+            graphRepository.listRollupHourLevels(어항, 암모니아, FROM, TO);
+
+            assertThat(실행된SQL()).allSatisfy(sql -> assertThat(한줄로(sql).toUpperCase())
+                    .contains("ORDER BY BUCKET_START"));
+        }
+
+        @Test
+        @DisplayName("빈 버킷을 만들어내지 않는다 — 격자를 SQL 에서 생성하면 구멍이 0 으로 찍힌다")
+        void neverGeneratesEmptyBuckets() {
+            graphRepository.listRawHourBuckets(어항, 수온, FROM, TO, 프루닝하한);
+            graphRepository.listRollupHourBuckets(어항, 수온, FROM, TO);
+
+            assertThat(실행된SQL()).allSatisfy(sql -> {
+                String 대문자 = 한줄로(sql).toUpperCase();
+                // 재귀 CTE 나 숫자 테이블로 시간 격자를 만들면 데이터 없는 칸이 0 으로 채워진다.
+                // 구멍은 구멍으로 두고 클라이언트가 선을 끊어 그린다.
+                assertThat(대문자).doesNotContain("RECURSIVE").doesNotContain("LEFT JOIN");
+            });
         }
     }
 
