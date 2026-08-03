@@ -1,7 +1,10 @@
 package com.smartfishtank.alert.service;
 
 import com.smartfishtank.alert.domain.AlertType;
+import com.smartfishtank.common.exception.BusinessException;
+import com.smartfishtank.common.exception.ErrorCode;
 import com.smartfishtank.notification.entity.SensorType;
+import java.util.List;
 
 /**
  * 우리 축({@code alert_type} · {@code sensor_type}) → <b>FE 의 {@code type}</b>.
@@ -64,5 +67,116 @@ public final class AlertTypeResolver {
             case DEVICE -> "DEVICE_OFFLINE";
             case WATER_QUALITY, LEAK, FEEDING -> alertType.name();
         };
+    }
+
+    // ================================================================ 역방향
+
+    /*
+     * 🔴 아래가 위 resolve 의 역함수다. 같은 파일에 있는 것이 핵심이다.
+     *
+     * 두 방향이 갈라지면 "목록에는 보이는데 삭제는 안 되는" 알림이 생긴다.
+     * 예외도 로그도 나지 않는다 — 사용자가 수온 탭에서 전체 삭제를 눌렀는데
+     * 항목이 그대로 남아 있는 것으로만 드러난다.
+     * 위 switch 를 고치는 사람이 아래를 못 보고 지나갈 수 없도록 붙여 두었다.
+     *
+     * 한쪽만 고쳤는지는 AlertInboxActionApiTest 의 왕복 테스트가 잡는다 —
+     * "목록의 type 이 T 인 행은 type=T 필터에 반드시 걸린다".
+     */
+
+    /**
+     * {@code ?type=…} 을 {@code alert} 테이블 조건으로 푼 것.
+     *
+     * <h2>왜 SQL 조각을 여기서 만드는가</h2>
+     *
+     * 계층으로만 보면 SQL 은 저장소의 몫이다. 그런데 이 매핑을 "조건 설명" 과 "SQL 렌더링" 으로
+     * 나누면 <b>고칠 자리가 둘</b>이 되고, 이 티켓이 막으려는 사고가 정확히 그것이다.
+     * 절과 파라미터를 <b>한 메서드가 함께</b> 만들면 둘이 어긋날 수가 없다.
+     *
+     * <p>🔴 절이 {@code a.sensor_type}·{@code a.alert_type} 을 쓴다. 이 필터를 붙이는 쿼리는
+     * {@code alert} 의 별칭이 반드시 {@code a} 여야 한다({@code AlertQueryRepository} 넷 모두 그렇다).
+     *
+     * @param sqlClause {@code " AND …"} 로 시작하거나 <b>빈 문자열</b>(=전체)이다.
+     *                  {@code WHERE} 절 끝에 그대로 이어 붙인다
+     * @param params    {@code sqlClause} 의 물음표에 <b>순서대로</b> 대응한다
+     */
+    public record AlertTypeFilter(String sqlClause, List<Object> params) {
+
+        /** {@code type} 을 생략했을 때. "전체" 탭이다. */
+        public static final AlertTypeFilter ALL = new AlertTypeFilter("", List.of());
+    }
+
+    /**
+     * {@code ?type=TEMPERATURE} 같은 쿼리 파라미터를 필터로 해석한다.
+     *
+     * <p>어휘는 <b>응답 {@code type} 필드와 같은 값</b>이다. FE 가 목록에서 받은 값을 그대로
+     * 되돌려 보내는 것이 이 파라미터의 정의라, 어휘가 하나라도 어긋나면 왕복이 깨진다.
+     * 원천은 {@code mobile/constants/alert-stage.ts} 의 {@code ALERT_FILTER_TYPES}(탭 7개)이고,
+     * 여기서는 그 탭에 없지만 "전체" 에는 나오는 값들도 함께 받는다 —
+     * 서버가 내보낸 값을 서버가 못 받으면 그 자체로 모순이다.
+     *
+     * <h2>🔴 생략은 전체, 모르는 값은 400 이다</h2>
+     *
+     * 이 비대칭이 핵심이다. 모르는 값을 조용히 "전체" 로 떨어뜨리면
+     * <b>오타 하나로 "수온만 지우기" 가 "전부 지우기" 가 된다.</b> 되돌릴 수 없는 동작이다.
+     * {@code GraphInterval.from} 이 같은 이유로 {@link BusinessException} 을 던지고
+     * 메시지에 가능한 값을 담는다({@code IllegalArgumentException} 은 핸들러가 안 잡아 500 이 된다).
+     *
+     * @param raw {@code null}·공백이면 {@link AlertTypeFilter#ALL}
+     * @throws BusinessException 모르는 값이면 400(C001)
+     */
+    public static AlertTypeFilter filterOf(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return AlertTypeFilter.ALL;
+        }
+
+        String type = raw.trim().toUpperCase();
+        return switch (type) {
+            // resolve 가 sensorType.name() 을 그대로 내보내는 값들.
+            case "TEMPERATURE", "PH", "AMMONIA", "SALINITY" -> sensor(type);
+
+            // 🔴 1:2 다. resolve 가 FRESHWATER_LEVEL(보충통)을 WATER_LEVEL 로 접기 때문에
+            //    역방향은 두 값을 다 잡아야 한다. 한 값만 잡으면 보충수 알림이
+            //    수위 탭 목록에는 보이는데(응답 type 이 WATER_LEVEL 이니까)
+            //    그 탭의 전체 삭제에서는 빠진다. 화면을 눈으로 봐서는 안 잡히는 종류다.
+            case "WATER_LEVEL" -> new AlertTypeFilter(
+                    " AND a.sensor_type IN (?, ?)",
+                    List.of(SensorType.WATER_LEVEL.name(), SensorType.FRESHWATER_LEVEL.name()));
+
+            // 🔴 sensor_type IS NULL 이 반드시 붙는다. resolve 는 sensorType 이 없을 때만
+            //    alertType 을 보기 때문이다. 이게 빠지면 WATER_QUALITY 필터에
+            //    수온·pH·암모니아 알림이 전부 딸려 들어온다 — 지금 쌓이는 알림 전부다.
+            case "SENSOR_FAULT" -> alertType(AlertType.SENSOR);
+            case "DEVICE_OFFLINE" -> alertType(AlertType.DEVICE);
+            case "WATER_QUALITY" -> alertType(AlertType.WATER_QUALITY);
+            case "LEAK" -> alertType(AlertType.LEAK);
+            case "FEEDING" -> alertType(AlertType.FEEDING);
+
+            // ⚠️ FE 탭에는 "AI 행동" 이 있지만 서버는 이 값을 영원히 만들지 않는다.
+            // BEHAVIOR 는 alert_type ENUM 에서 제거됐다(V20260730_1 · S15P11E205-107).
+            // 트리거 소스였던 vision_result.abnormal_behavior 컬럼이 사라졌기 때문이고,
+            // AlertType 자바독이 "되살리지 마라" 고 못박고 있다.
+            //
+            // 그래서 400 이 아니라 "언제나 빈 결과" 다. 400 을 주면 사용자가 그 탭을
+            // 누르는 순간 앱이 오류 화면을 띄우는데, 실제 상태는 오류가 아니라
+            // "그 종류의 알림이 없다" 이다. 나머지 탭도 대부분 비어 있는 것이 정상이다.
+            case "BEHAVIOR" -> new AlertTypeFilter(" AND 1 = 0", List.of());
+
+            // FRESHWATER_LEVEL 은 일부러 받지 않는다. resolve 가 내보내지 않는 값이라
+            // FE 가 되돌려 보낼 일이 없다. 받아주면 응답에 없는 어휘가 요청에만 생겨
+            // "왕복" 이라는 계약이 흐려진다. WATER_LEVEL 로 보내면 함께 잡힌다.
+            default -> throw new BusinessException(ErrorCode.INVALID_INPUT_VALUE,
+                    "지원하지 않는 알림 type: " + raw + " (가능: TEMPERATURE, PH, AMMONIA, SALINITY, "
+                            + "WATER_LEVEL, FEEDING, BEHAVIOR, SENSOR_FAULT, DEVICE_OFFLINE, "
+                            + "WATER_QUALITY, LEAK · 생략하면 전체)");
+        };
+    }
+
+    private static AlertTypeFilter sensor(String sensorTypeName) {
+        return new AlertTypeFilter(" AND a.sensor_type = ?", List.of(sensorTypeName));
+    }
+
+    private static AlertTypeFilter alertType(AlertType alertType) {
+        return new AlertTypeFilter(
+                " AND a.sensor_type IS NULL AND a.alert_type = ?", List.of(alertType.name()));
     }
 }
