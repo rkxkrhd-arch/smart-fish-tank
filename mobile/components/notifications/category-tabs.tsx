@@ -16,6 +16,9 @@ export function NotificationCategoryTabs<T extends string>({
     <ScrollView
       horizontal
       showsHorizontalScrollIndicator={false}
+      // 🔴 세로 flex 컨테이너 안에 놓이면 ScrollView 가 남는 높이를 전부 가져간다.
+      //    그러면 탭 알약이 화면 끝까지 늘어난다. 내용 높이만 쓰도록 못박는다.
+      style={styles.scroll}
       contentContainerStyle={styles.row}
     >
       {tabs.map((tab) => {
@@ -38,8 +41,15 @@ export function NotificationCategoryTabs<T extends string>({
 }
 
 const styles = StyleSheet.create({
+  scroll: {
+    flexGrow: 0,
+  },
+
   row: {
     flexDirection: "row",
+    // 가로 배치라 교차축이 세로다. 기본값 stretch 로 두면 알약이
+    // 줄 높이에 맞춰 늘어난다.
+    alignItems: "center",
     gap: 8,
     paddingBottom: 12,
   },

@@ -17,9 +17,9 @@ import {
 } from "@/constants/telemetry-status";
 import { useTelemetry } from "@/hooks/use-telemetry";
 import { registerPushIfAllowed } from "@/lib/push-registration";
-import { hideSplash } from "@/lib/splash";
+import { markAppEntered } from "@/lib/app-entry";
 
-// 장치 자동 제어 상태.
+// 자동 제어.
 // ⚠️ 하드코딩이다. 액추에이터 상태 토픽이 브로커 ACL에 없어 아직 실제 값을 받을 수 없다.
 const devices: Device[] = [
   {
@@ -60,8 +60,9 @@ export default function Index() {
   const telemetry = useTelemetry();
 
   // 이 화면이 그려진 뒤에 스플래시를 내린다. 그래야 중간에 빈 화면이 안 보인다.
+  // 알림 탭으로 켜진 경우 이 시점 이후에 알림 화면이 올라간다(lib/app-entry.ts).
   useEffect(() => {
-    hideSplash();
+    markAppEntered("home");
   }, []);
 
   // 알림 권한 요청과 FCM 토큰 등록. 실패해도 홈 화면에는 영향이 없다.
@@ -138,8 +139,8 @@ export default function Index() {
         ))}
       </View>
 
-      {/* ---------- 장치 자동 제어 상태 ---------- */}
-      <Text style={styles.sectionTitle}>장치 자동 제어 상태</Text>
+      {/* ---------- 자동 제어 ---------- */}
+      <Text style={styles.sectionTitle}>자동 제어</Text>
       <View style={styles.deviceRow}>
         {devices.map((d) => (
           <DeviceButton key={d.id} item={d} />

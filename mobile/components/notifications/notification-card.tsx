@@ -12,9 +12,12 @@ const DETAIL_TYPE = "BEHAVIOR";
 export function NotificationCard({
   item,
   onPress,
+  onDelete,
 }: {
   item: Alert;
   onPress: () => void;
+  /** 없으면 삭제 버튼을 그리지 않는다. */
+  onDelete?: () => void;
 }) {
   const navigable = item.type === DETAIL_TYPE;
   const style = stageStyle(item.stage);
@@ -47,6 +50,19 @@ export function NotificationCard({
 
       {navigable && (
         <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
+      )}
+
+      {onDelete && (
+        <TouchableOpacity
+          style={styles.deleteBtn}
+          activeOpacity={0.7}
+          // 아이콘이 작아서 터치 영역을 넓혀준다. 카드 전체를 누르는 것과 붙어 있어
+          // 좁으면 "지우려다 상세로 들어가는" 오작동이 난다.
+          hitSlop={10}
+          onPress={onDelete}
+        >
+          <Ionicons name="trash-outline" size={16} color={colors.textMuted} />
+        </TouchableOpacity>
       )}
     </TouchableOpacity>
   );
@@ -91,6 +107,13 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 12,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  deleteBtn: {
+    width: 28,
+    height: 28,
     alignItems: "center",
     justifyContent: "center",
   },

@@ -16,7 +16,7 @@ import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
 import { getSpeciesList, Species } from "@/lib/api/species";
 import { createUser } from "@/lib/api/user";
-import { hideSplash } from "@/lib/splash";
+import { markAppEntered } from "@/lib/app-entry";
 import { saveSession } from "@/lib/storage";
 import {
   DEFAULT_CAPACITY,
@@ -46,7 +46,7 @@ export default function OnboardingScreen() {
 
   // 이 화면이 그려진 뒤에 스플래시를 내린다. 그래야 중간에 빈 화면이 안 보인다.
   useEffect(() => {
-    hideSplash();
+    markAppEntered("onboarding");
   }, []);
 
   useEffect(() => {

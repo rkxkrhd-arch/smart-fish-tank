@@ -3,6 +3,8 @@ import { useRouter } from "expo-router";
 import { useEffect, useRef } from "react";
 import { Platform } from "react-native";
 
+import { useAppEntry } from "./app-entry";
+
 /**
  * 앱이 켜져 있을 때도 알림 배너를 띄운다.
  *
@@ -47,12 +49,22 @@ export async function setupNotificationChannel() {
 export function useNotificationRouting() {
   const router = useRouter();
   const response = Notifications.useLastNotificationResponse();
+  const entry = useAppEntry();
 
   // 같은 알림으로 두 번 이동하지 않게 처리한 것을 기억해둔다.
   const handled = useRef<string | null>(null);
 
   useEffect(() => {
     if (!response) return;
+
+    // 홈이 그려지기 전에 보내면 안 된다. 스플래시가 안 내려가고,
+    // 뒤늦게 도착하는 app/index.tsx 의 홈 redirect 가 이 화면을 덮어쓴다.
+    // 이 판정을 handled 표시보다 먼저 해야 한다 — 먼저 표시해버리면
+    // 홈이 그려진 뒤 다시 들어와도 "이미 처리함"으로 걸러져 영영 안 열린다.
+    if (entry === null) return;
+
+    // 등록 전(온보딩)에는 볼 알림도, 조회에 쓸 어항 번호도 없다.
+    if (entry === "onboarding") return;
 
     const id = response.notification.request.identifier;
     if (handled.current === id) return;
@@ -73,5 +85,5 @@ export function useNotificationRouting() {
     }
 
     router.push("/notifications");
-  }, [response, router]);
+  }, [response, entry, router]);
 }

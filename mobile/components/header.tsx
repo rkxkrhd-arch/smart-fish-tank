@@ -22,7 +22,10 @@ export function Header() {
         <Ionicons name="notifications-outline" size={19} color={colors.iconDark} />
         {badgeCount > 0 && (
           <View style={styles.bellBadge}>
-            <Text style={styles.bellBadgeText}>{badgeCount}</Text>
+            {/* 세 자리부터는 배지를 벗어난다. 정확한 숫자보다 "많다"가 중요한 자리다. */}
+            <Text style={styles.bellBadgeText}>
+              {badgeCount > 99 ? "99+" : badgeCount}
+            </Text>
           </View>
         )}
       </TouchableOpacity>
@@ -54,13 +57,16 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
+  // width 고정이 아니라 minWidth + 좌우 여백이다. 한 자리는 지금과 같은 원이고
+  // 두 자리·"99+" 는 가로로 늘어난 알약이 된다 — 고정 폭이면 글자가 잘린다.
   bellBadge: {
     position: "absolute",
     top: -4,
     right: -4,
-    width: 16,
+    minWidth: 16,
     height: 16,
     borderRadius: 8,
+    paddingHorizontal: 4,
     backgroundColor: colors.live,
     alignItems: "center",
     justifyContent: "center",
