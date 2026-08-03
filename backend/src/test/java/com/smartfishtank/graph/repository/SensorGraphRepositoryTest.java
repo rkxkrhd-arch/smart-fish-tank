@@ -1,6 +1,8 @@
 package com.smartfishtank.graph.repository;
 
 import com.smartfishtank.graph.domain.Aggregate;
+import com.smartfishtank.graph.domain.BucketAggregate;
+import com.smartfishtank.graph.domain.BucketLevel;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -16,6 +18,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -266,6 +269,131 @@ class SensorGraphRepositoryTest {
         @DisplayName("원본이 비면 재집계할 대상이 없다")
         void oldestIsNullWhenSourceEmpty() {
             assertThat(rollupRepository.findOldestReceivedAt()).isNull();
+        }
+    }
+
+    /**
+     * 본문 그래프({@code /graph/history})가 쓰는 목록 조회. 요약과 달리 <b>칸이 여럿</b>이라
+     * 구간 집계로는 만들 수 없고, 칸마다 쿼리를 날리면 N+1 이라 한 번에 받아 온다.
+     *
+     * <p>여기서 지키는 것은 <b>빈 버킷이 행으로 나오지 않는다</b>는 규칙이다.
+     * 구멍을 0 으로 채우면 화면이 "수온이 0도로 떨어졌다" 로 읽는다.
+     */
+    @Nested
+    @DisplayName("버킷 목록 — 본문 그래프용")
+    class 버킷목록 {
+
+        @Test
+        @DisplayName("원본 목록이 시간별로 갈라지고 빈 시간은 행 자체가 없다 — 0 으로 채우지 않는다")
+        void rawBucketsSplitByHourAndSkipGaps() {
+            LocalDateTime 기준 = LocalDateTime.parse("2026-08-02T10:00");
+            원본에넣는다(수온, "20.0", 기준.plusMinutes(10));
+            원본에넣는다(수온, "24.0", 기준.plusMinutes(50));
+            // 11시는 통째로 비운다
+            원본에넣는다(수온, "30.0", 기준.plusHours(2).plusMinutes(5));
+
+            List<BucketAggregate> 결과 = graphRepository.listRawHourBuckets(어항, 수온,
+                    기준, 기준.plusHours(3), 기준.minusDays(1));
+
+            assertThat(결과)
+                    .as("빈 11시가 행으로 나오면 그래프에 0 이 찍힌다")
+                    .hasSize(2);
+            assertThat(결과.get(0).bucketStart()).isEqualTo(기준);
+            assertThat(결과.get(0).aggregate().count()).isEqualTo(2);
+            assertThat(결과.get(0).aggregate().average()).isEqualByComparingTo("22.0000");
+            assertThat(결과.get(1).bucketStart()).isEqualTo(기준.plusHours(2));
+        }
+
+        @Test
+        @DisplayName("원본 목록은 bucket_start 오름차순이다 — 순서가 흔들리면 x축이 뒤집힌다")
+        void rawBucketsAreOrderedAscending() {
+            LocalDateTime 기준 = LocalDateTime.parse("2026-08-02T12:00");
+            원본에넣는다(수온, "21.0", 기준.plusHours(2));
+            원본에넣는다(수온, "22.0", 기준);
+            원본에넣는다(수온, "23.0", 기준.plusHours(1));
+
+            List<BucketAggregate> 결과 = graphRepository.listRawHourBuckets(어항, 수온,
+                    기준, 기준.plusHours(3), 기준.minusDays(1));
+
+            assertThat(결과).extracting(BucketAggregate::bucketStart)
+                    .containsExactly(기준, 기준.plusHours(1), 기준.plusHours(2));
+        }
+
+        @Test
+        @DisplayName("원본 목록도 measured_at 이 +9시간 미래인 행을 거르지 않는다")
+        void rawBucketsKeepFutureMeasuredAt() {
+            LocalDateTime 기준 = LocalDateTime.parse("2026-08-02T13:00");
+            원본에넣는다(수온, "25.0", 기준.plusMinutes(1));
+
+            assertThat(graphRepository.listRawHourBuckets(어항, 수온,
+                    기준, 기준.plusHours(1), 기준.minusDays(1)))
+                    .as("measured_at 상한이 붙으면 여기서 빈 목록이 된다")
+                    .hasSize(1);
+        }
+
+        @Test
+        @DisplayName("롤업 목록은 가중합을 복원한다 — avg_value 를 그대로 쓰면 표본 수가 무시된다")
+        void rollupBucketsRestoreWeightedSum() {
+            LocalDateTime 버킷 = LocalDateTime.parse("2026-08-02T14:00");
+            원본에넣는다(수온, "20.0", 버킷.plusMinutes(10));
+            원본에넣는다(수온, "22.0", 버킷.plusMinutes(20));
+            원본에넣는다(수온, "24.0", 버킷.plusMinutes(30));
+            rollupRepository.upsertHourlyBuckets(버킷, 버킷.plusHours(1), 버킷.minusDays(1));
+
+            List<BucketAggregate> 결과 = graphRepository.listRollupHourBuckets(어항, 수온,
+                    버킷, 버킷.plusHours(1));
+
+            assertThat(결과).hasSize(1);
+            assertThat(결과.get(0).bucketStart()).isEqualTo(버킷);
+            assertThat(결과.get(0).aggregate().count()).isEqualTo(3);
+            assertThat(결과.get(0).aggregate().average()).isEqualByComparingTo("22.0000");
+            assertThat(결과.get(0).aggregate().min()).isEqualByComparingTo("20.0000");
+            assertThat(결과.get(0).aggregate().max()).isEqualByComparingTo("24.0000");
+        }
+
+        @Test
+        @DisplayName("등급 목록은 버킷마다 최댓값이다 — 평균이 아니다")
+        void levelBucketsTakeMaxNotAverage() {
+            LocalDateTime 기준 = LocalDateTime.parse("2026-08-02T15:00");
+            원본에넣는다(암모니아, "0", 기준.plusMinutes(10));
+            원본에넣는다(암모니아, "2", 기준.plusMinutes(20));   // ALARM
+            원본에넣는다(암모니아, "0", 기준.plusMinutes(30));
+
+            List<BucketLevel> 결과 = graphRepository.listRawHourLevels(어항, 암모니아,
+                    기준, 기준.plusHours(1), 기준.minusDays(1));
+
+            assertThat(결과).hasSize(1);
+            assertThat(결과.get(0).maxValue())
+                    .as("SAFE·ALARM·SAFE 의 평균(0.67)은 물리적 의미가 없다")
+                    .isEqualByComparingTo("2");
+            assertThat(결과.get(0).count()).isEqualTo(3);
+        }
+
+        @Test
+        @DisplayName("롤업 등급 목록의 표본 수는 sample_count 합이다 — 행 수를 세면 시간 개수가 나온다")
+        void rollupLevelBucketsSumSampleCount() {
+            LocalDateTime 버킷 = LocalDateTime.parse("2026-08-02T16:00");
+            원본에넣는다(암모니아, "0", 버킷.plusMinutes(10));
+            원본에넣는다(암모니아, "3", 버킷.plusMinutes(20));   // TOXIC
+            rollupRepository.upsertHourlyBuckets(버킷, 버킷.plusHours(1), 버킷.minusDays(1));
+
+            List<BucketLevel> 결과 = graphRepository.listRollupHourLevels(어항, 암모니아,
+                    버킷, 버킷.plusHours(1));
+
+            assertThat(결과).hasSize(1);
+            assertThat(결과.get(0).maxValue()).isEqualByComparingTo("3");
+            assertThat(결과.get(0).count()).isEqualTo(2);
+        }
+
+        @Test
+        @DisplayName("빈 구간은 빈 목록이다 — null 이 아니다")
+        void emptyRangeGivesEmptyList() {
+            assertThat(graphRepository.listRawHourBuckets(어항, 수온,
+                    빈구간_시작, 빈구간_끝, 빈구간_시작.minusDays(1))).isEmpty();
+            assertThat(graphRepository.listRollupHourBuckets(어항, 수온, 빈구간_시작, 빈구간_끝)).isEmpty();
+            assertThat(graphRepository.listRawHourLevels(어항, 암모니아,
+                    빈구간_시작, 빈구간_끝, 빈구간_시작.minusDays(1))).isEmpty();
+            assertThat(graphRepository.listRollupHourLevels(어항, 암모니아, 빈구간_시작, 빈구간_끝)).isEmpty();
         }
     }
 

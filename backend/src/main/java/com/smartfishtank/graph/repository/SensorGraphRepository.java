@@ -1,6 +1,8 @@
 package com.smartfishtank.graph.repository;
 
 import com.smartfishtank.graph.domain.Aggregate;
+import com.smartfishtank.graph.domain.BucketAggregate;
+import com.smartfishtank.graph.domain.BucketLevel;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
@@ -8,6 +10,7 @@ import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.List;
 
 /**
  * 그래프 조회용 집계. <b>모든 시간 조건은 {@code received_at}(원본) / {@code bucket_start}(롤업)</b> 이다.
@@ -32,6 +35,17 @@ public class SensorGraphRepository {
             rs.getLong("samples"),
             rs.getBigDecimal("lowest"),
             rs.getBigDecimal("highest"));
+
+    /** 같은 네 칸에 버킷 시각이 붙은 형태. 목록 조회 전용이다. */
+    private static final RowMapper<BucketAggregate> BUCKET_MAPPER = (rs, rowNum) -> new BucketAggregate(
+            rs.getTimestamp("bucket_start").toLocalDateTime(),
+            AGGREGATE_MAPPER.mapRow(rs, rowNum));
+
+    /** 등급형 버킷 한 줄. 대표값이 최댓값 하나뿐이라 {@link Aggregate} 를 쓰지 않는다. */
+    private static final RowMapper<BucketLevel> BUCKET_LEVEL_MAPPER = (rs, rowNum) -> new BucketLevel(
+            rs.getTimestamp("bucket_start").toLocalDateTime(),
+            rs.getBigDecimal("worst"),
+            rs.getLong("samples"));
 
     /**
      * 원본 {@code sensor_reading} 에서 구간 집계. <b>진행 중인 버킷과 창의 잘린 양 끝</b>에 쓴다.
@@ -184,6 +198,130 @@ public class SensorGraphRepository {
                            AND sr.measured_at >= ?
                         WINDOW w AS (ORDER BY sr.received_at)) t
                 """, Integer.class, tankId, sensorType, from, toExclusive, prunedFrom);
+    }
+
+    // =====================================================================
+    // 본문 그래프용 목록 조회
+    //
+    // 요약은 구간 하나를 접으면 끝이지만 본문은 칸이 여럿이다. 칸마다 위의 구간 집계를
+    // 부르면 10칸에 10번이라 N+1 이므로, 여기서 1시간 격자로 묶어 한 번에 받아 온다.
+    //
+    // 🔴 SQL 은 언제나 1시간까지만 자른다. 일 단위는 자바에서 접는다.
+    //    일 경계가 KST 자정이라 SQL 로 자르려면 +9시간 보정이 쿼리마다 붙는데,
+    //    그 규칙은 GraphInterval.truncate 에 이미 있다. 두 곳에 두면 한쪽만 고쳐져 축이 어긋난다.
+    //    Aggregate 가 평균이 아니라 합을 들고 다녀 결합법칙을 만족하므로,
+    //    1시간 조각 24개를 접어도 가중평균이 정확히 나온다.
+    //
+    // 🔴 빈 버킷은 행으로 나오지 않는다. GROUP BY 는 데이터가 있는 버킷만 만들고,
+    //    격자를 따로 생성해 구멍을 0 으로 채우면 "수온이 0도로 떨어졌다" 로 보인다.
+    // =====================================================================
+
+    /**
+     * 원본에서 <b>1시간 단위 목록</b>. 롤업이 아직 못 따라온 최근 구간에 쓴다.
+     *
+     * <p>버킷 절삭식이 {@link SensorRollupRepository#upsertHourlyBuckets} 와 같아야 한다 —
+     * 한쪽이 {@code received_at}, 다른 쪽이 {@code measured_at} 이면 같은 시각의 데이터가
+     * 소스에 따라 다른 칸에 들어가 이음매에서 그래프가 튄다.
+     *
+     * <p>{@code DATE_FORMAT} 결과는 문자열이라 {@code CAST(... AS DATETIME)} 로 되돌린다.
+     * 드라이버의 암묵 변환에 기대면 {@code getTimestamp} 가 조용히 실패할 수 있다.
+     *
+     * <p>프루닝 규칙은 {@link #aggregateRaw} 와 같다 — 하한 필수, <b>상한 금지</b>.
+     */
+    public List<BucketAggregate> listRawHourBuckets(Long tankId, String sensorType,
+                                                    LocalDateTime from, LocalDateTime toExclusive,
+                                                    LocalDateTime prunedFrom) {
+        return jdbcTemplate.query("""
+                SELECT CAST(DATE_FORMAT(sr.received_at, '%Y-%m-%d %H:00:00') AS DATETIME) AS bucket_start,
+                       SUM(sr.`value`)   AS total,
+                       COUNT(sr.`value`) AS samples,
+                       MIN(sr.`value`)   AS lowest,
+                       MAX(sr.`value`)   AS highest
+                  FROM sensor_reading sr
+                 WHERE sr.tank_id     = ?
+                   AND sr.sensor_type = ?
+                   AND sr.received_at >= ?
+                   AND sr.received_at <  ?
+                   AND sr.measured_at >= ?
+                 GROUP BY bucket_start
+                 ORDER BY bucket_start
+                """, BUCKET_MAPPER, tankId, sensorType, from, toExclusive, prunedFrom);
+    }
+
+    /**
+     * 롤업에서 <b>1시간 단위 목록</b>. 이미 닫히고 배치가 반영한 구간에 쓴다.
+     *
+     * <p>롤업은 애초에 1시간 격자라 {@code GROUP BY} 가 필요 없다 —
+     * PK 가 {@code (tank_id, sensor_type, bucket_start)} 라 버킷당 정확히 한 행이다.
+     * 그래서 {@code avg_value × sample_count} 로 <b>합을 복원</b>해 그대로 싣는다.
+     * {@code avg_value} 를 평균으로 그냥 쓰면 표본 수가 다른 버킷을 하루로 접을 때
+     * 가중치가 사라진다(실측 가중 24.40 vs 단순 26.50).
+     */
+    public List<BucketAggregate> listRollupHourBuckets(Long tankId, String sensorType,
+                                                       LocalDateTime fromBucket,
+                                                       LocalDateTime toBucketExclusive) {
+        return jdbcTemplate.query("""
+                SELECT r.bucket_start                  AS bucket_start,
+                       r.avg_value * r.sample_count    AS total,
+                       r.sample_count                  AS samples,
+                       r.min_value                     AS lowest,
+                       r.max_value                     AS highest
+                  FROM sensor_reading_1h r
+                 WHERE r.tank_id      = ?
+                   AND r.sensor_type  = ?
+                   AND r.bucket_start >= ?
+                   AND r.bucket_start <  ?
+                 ORDER BY bucket_start
+                """, BUCKET_MAPPER, tankId, sensorType, fromBucket, toBucketExclusive);
+    }
+
+    /**
+     * 원본에서 <b>1시간 단위 최고 등급 목록</b>. 암모니아 전용이다.
+     *
+     * <p>버킷 대표값이 평균이 아니라 최댓값인 이유는 {@link #maxLevelFromRollup} 와 같다.
+     * 최댓값은 결합법칙을 만족하므로 하루로 접을 때도 최댓값끼리 다시 최댓값을 취하면 된다.
+     */
+    public List<BucketLevel> listRawHourLevels(Long tankId, String sensorType,
+                                               LocalDateTime from, LocalDateTime toExclusive,
+                                               LocalDateTime prunedFrom) {
+        return jdbcTemplate.query("""
+                SELECT CAST(DATE_FORMAT(sr.received_at, '%Y-%m-%d %H:00:00') AS DATETIME) AS bucket_start,
+                       MAX(sr.`value`)   AS worst,
+                       COUNT(sr.`value`) AS samples
+                  FROM sensor_reading sr
+                 WHERE sr.tank_id     = ?
+                   AND sr.sensor_type = ?
+                   AND sr.received_at >= ?
+                   AND sr.received_at <  ?
+                   AND sr.measured_at >= ?
+                 GROUP BY bucket_start
+                 ORDER BY bucket_start
+                """, BUCKET_LEVEL_MAPPER, tankId, sensorType, from, toExclusive, prunedFrom);
+    }
+
+    /**
+     * 롤업에서 <b>1시간 단위 최고 등급 목록</b>. 암모니아 전용이다.
+     *
+     * <p>🟠 {@code avg_value} 를 읽지 않는다. 롤업이 지표를 가리지 않고 집계하므로 암모니아에도
+     * 등급의 평균(예: SAFE·SAFE·ALARM → 0.6667)이 <b>실제로 저장돼 있지만</b> 물리적 의미가 없다.
+     *
+     * <p>표본 수는 {@code sample_count} 를 그대로 쓴다. 행 수를 세면 <b>시간 개수</b>가 나와
+     * 원본 경로와 자릿수가 어긋난다(5초 주기면 1시간에 720 이 정상이다).
+     */
+    public List<BucketLevel> listRollupHourLevels(Long tankId, String sensorType,
+                                                  LocalDateTime fromBucket,
+                                                  LocalDateTime toBucketExclusive) {
+        return jdbcTemplate.query("""
+                SELECT r.bucket_start  AS bucket_start,
+                       r.max_value     AS worst,
+                       r.sample_count  AS samples
+                  FROM sensor_reading_1h r
+                 WHERE r.tank_id      = ?
+                   AND r.sensor_type  = ?
+                   AND r.bucket_start >= ?
+                   AND r.bucket_start <  ?
+                 ORDER BY bucket_start
+                """, BUCKET_LEVEL_MAPPER, tankId, sensorType, fromBucket, toBucketExclusive);
     }
 
     /**
