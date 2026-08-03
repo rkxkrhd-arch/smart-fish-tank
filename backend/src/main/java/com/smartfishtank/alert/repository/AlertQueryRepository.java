@@ -200,7 +200,7 @@ public class AlertQueryRepository {
                  WHERE a.tank_id = ?
                    AND NOT EXISTS (SELECT 1 FROM alert_read ar
                                     WHERE ar.alert_id = a.alert_id AND ar.user_id = ?)
-                   AND """ + NOT_HIDDEN + filter.sqlClause();
+                   AND \s""" + NOT_HIDDEN + filter.sqlClause();
         List<Object> args = new ArrayList<>(List.of(userId, tankId, userId, userId));
         args.addAll(filter.params());
         Long count = jdbc.queryForObject(sql, Long.class, args.toArray());
@@ -261,7 +261,7 @@ public class AlertQueryRepository {
                 SELECT ?, a.alert_id, ?
                   FROM alert a
                  WHERE a.tank_id = ?
-                   AND """ + NOT_HIDDEN + filter.sqlClause();
+                   AND \s""" + NOT_HIDDEN + filter.sqlClause();
         List<Object> args = new ArrayList<>(List.of(userId, readAt, tankId, userId));
         args.addAll(filter.params());
         return jdbc.update(sql, args.toArray());
