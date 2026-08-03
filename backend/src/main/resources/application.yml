@@ -10,7 +10,23 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:dev}
 
   datasource:
-    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:smartfishtank}?serverTimezone=Asia/Seoul&characterEncoding=UTF-8&rewriteBatchedStatements=true
+    # 🔴 connectionTimeZone 은 UTC 여야 한다. 서버 시간대를 드라이버에 알려주는 값이라
+    #    실제와 다르면 드라이버가 조용히 시각을 옮긴다(S15P11E205-243).
+    #
+    #    2026-08-03 까지 여기가 serverTimezone=Asia/Seoul 이었다. 그런데 MySQL 은
+    #    infra/mysql/my.cnf 의 default-time-zone='+00:00' 로 UTC 이고 JVM 도 UTC 다.
+    #    드라이버만 "서버는 서울" 이라고 믿는 상태였다.
+    #
+    #      쓸 때   앱이 만든 06:27 UTC → 드라이버가 서울로 바꿔 15:27 로 저장
+    #      읽을 때  15:27 → 드라이버가 UTC 로 되돌려 06:27
+    #
+    #    왕복이 대칭이라 대부분의 조회는 맞아 보였다. 들킨 곳은 alert 응답 하나뿐인데,
+    #    거기서는 컬럼을 UTC 로 <b>전제하고</b> +09:00 오프셋을 붙이기 때문에
+    #    15:27 이 다시 +9 되어 다음날 00:27 로 나갔다 — 사용자에게 9시간 미래로 보였다.
+    #
+    #    ⚠️ 이름을 바꾼 것도 의도된 것이다. serverTimezone 은 Connector/J 8 에서
+    #       connectionTimeZone 의 레거시 별칭이라 둘을 같이 쓰면 어느 쪽이 이길지 헷갈린다.
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:smartfishtank}?connectionTimeZone=UTC&characterEncoding=UTF-8&rewriteBatchedStatements=true
     username: ${DB_USERNAME:smartfishtank}
     password: ${DB_PASSWORD:smartfishtank}
     driver-class-name: com.mysql.cj.jdbc.Driver

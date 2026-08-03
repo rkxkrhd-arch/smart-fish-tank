@@ -32,7 +32,7 @@ public enum SensorType {
     WATER_LEVEL("수위", "수위가", "%", 0),
 
     /** 염도 (psu) */
-    SALINITY("염도", "염도가", "psu", 1),
+    SALINITY("염분", "염분이", "psu", 1),
 
     /** 보충수 통의 잔량 (%). 어항이 아니라 <b>보충통</b>이라 WATER_LEVEL 과 물리적으로 별개다. */
     FRESHWATER_LEVEL("보충수 잔량", "보충수가", "%", 0);
