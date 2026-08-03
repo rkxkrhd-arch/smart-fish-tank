@@ -1,275 +1,366 @@
 package com.smartfishtank.notification.service;
 
 import com.smartfishtank.notification.dto.AlertMessage;
-import com.smartfishtank.notification.entity.AmmoniaGrade;
+import com.smartfishtank.notification.entity.AlertStage;
 import com.smartfishtank.notification.entity.Direction;
 import com.smartfishtank.notification.entity.SensorType;
-import com.smartfishtank.notification.entity.Severity;
-import java.math.BigDecimal;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.params.ParameterizedTest;
-import org.junit.jupiter.params.provider.EnumSource;
+
+import java.math.BigDecimal;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.assertj.core.api.Assertions.assertThatNullPointerException;
 
 /**
- * AlertMessageFactory 검증.
+ * 알림 문구. <b>여기서 고정하는 것은 사용자가 읽는 문장 그 자체다</b>(S15P11E205-241).
  *
- * <p>순수 함수라 <b>mock 이 하나도 없다.</b> DB · MQTT · Redis · 판정 로직에 의존하지 않아
- * 입력이 같으면 출력이 항상 같고, 그래서 문장을 전부 고정할 수 있다.
- * 이상치 판정(Epic -19)이 없는 지금 병렬로 만들 수 있었던 이유가 이것이다.
+ * <p>FE 가 이 문장을 그대로 화면에 뿌린다. 그래서 단언을 {@code contains} 가 아니라
+ * <b>완전 일치</b>로 쓴다 — 조사 하나, 마침표 하나가 바뀌어도 잡히게 하려는 것이다.
+ * 느슨하게 두면 "대충 비슷한데 어딘가 어색한 문장" 이 조용히 배포된다.
+ *
+ * <p>순수 함수라 컨테이너도 스프링 컨텍스트도 필요 없다. 몇 밀리초면 끝난다.
  */
 class AlertMessageFactoryTest {
 
-    private static BigDecimal n(String v) {
-        return new BigDecimal(v);
-    }
+    private static final BigDecimal TEMP_MIN = new BigDecimal("24.0");
+    private static final BigDecimal TEMP_MAX = new BigDecimal("26.0");
+    private static final BigDecimal PH_MIN = new BigDecimal("7.9");
+    private static final BigDecimal PH_MAX = new BigDecimal("8.3");
 
-    // ---------- 범위형 센서 ----------
+    @Nested
+    @DisplayName("정상에서 처음 벗어났을 때")
+    class Entered {
 
-    @Test
-    void 수온이_높으면_값과_기준과_행동을_함께_담는다() {
-        AlertMessage m = AlertMessageFactory.range(
-                SensorType.TEMPERATURE, n("29.3"), n("24.0"), n("27.0"), Direction.ABOVE);
+        @Test
+        @DisplayName("수온이 올라가면 냉각팬을 안내한다")
+        void temperatureUp() {
+            AlertMessage m = AlertMessageFactory.entered(
+                    SensorType.TEMPERATURE, AlertStage.DANGER, Direction.ABOVE,
+                    new BigDecimal("28.5"), TEMP_MIN, TEMP_MAX);
 
-        assertThat(m.title()).isEqualTo("수온이 높습니다");
-        // 값만 주면 "29.3℃가 왜 문제야?"를 알 수 없다. 기준이 있어야 판단 근거가 된다.
-        assertThat(m.body()).isEqualTo("29.3℃ · 권장 24.0~27.0℃ · 쿨러와 환기를 확인해 주세요");
-    }
-
-    @Test
-    void 수온이_낮으면_히터를_가리킨다() {
-        AlertMessage m = AlertMessageFactory.range(
-                SensorType.TEMPERATURE, n("18.4"), n("24.0"), n("27.0"), Direction.BELOW);
-
-        assertThat(m.title()).isEqualTo("수온이 낮습니다");
-        // 방향에 따라 사용자가 할 행동이 정반대다. 같은 힌트를 쓰면 알림이 쓸모없어진다.
-        assertThat(m.body()).endsWith("히터를 확인해 주세요");
-    }
-
-    @Test
-    void 단위가_없는_센서는_이름을_앞에_붙인다() {
-        AlertMessage m = AlertMessageFactory.range(
-                SensorType.PH, n("8.4"), n("6.5"), n("7.5"), Direction.ABOVE);
-
-        assertThat(m.title()).isEqualTo("pH가 높습니다");
-        // 단위 기호가 없으면 숫자만 남아 뜻이 사라진다 — "8.4 · 권장 6.5~7.5" 는 읽을 수 없다.
-        assertThat(m.body()).isEqualTo("pH 8.4 · 권장 6.5~7.5 · 환수를 고려해 주세요");
-    }
-
-    @Test
-    void 소수점은_센서별로_고정된다() {
-        // DECIMAL(10,4) 를 그대로 쓰면 "29.3000℃" 가 되고,
-        // stripTrailingZeros 로 지우면 임계가 "24~27" 로 나와 실측값과 자리수가 어긋난다.
-        AlertMessage 수온 = AlertMessageFactory.range(
-                SensorType.TEMPERATURE, n("29.3000"), n("24"), n("27"), Direction.ABOVE);
-        assertThat(수온.body()).startsWith("29.3℃ · 권장 24.0~27.0℃");
-
-        // 수위는 소수점이 의미 없다.
-        AlertMessage 수위 = AlertMessageFactory.range(
-                SensorType.WATER_LEVEL, n("42.4"), n("60"), n("100"), Direction.BELOW);
-        assertThat(수위.body()).startsWith("42% · 권장 60~100%");
-    }
-
-    @Test
-    void 반올림은_HALF_UP_이다() {
-        AlertMessage m = AlertMessageFactory.range(
-                SensorType.TEMPERATURE, n("29.35"), n("24.0"), n("27.0"), Direction.ABOVE);
-
-        assertThat(m.body()).startsWith("29.4℃");
-    }
-
-    @Test
-    void 임계가_한쪽만_있어도_문장이_된다() {
-        AlertMessage 하한만 = AlertMessageFactory.range(
-                SensorType.FRESHWATER_LEVEL, n("8"), n("20"), null, Direction.BELOW);
-        assertThat(하한만.body()).isEqualTo("8% · 권장 20% 이상 · 보충통을 채워 주세요");
-
-        AlertMessage 상한만 = AlertMessageFactory.range(
-                SensorType.WATER_LEVEL, n("104"), null, n("100"), Direction.ABOVE);
-        assertThat(상한만.body()).isEqualTo("104% · 권장 100% 이하 · 배수를 확인해 주세요");
-    }
-
-    @Test
-    void 임계가_아예_없으면_기준_문구를_빼고_보낸다() {
-        AlertMessage m = AlertMessageFactory.range(
-                SensorType.SALINITY, n("38.2"), null, null, Direction.ABOVE);
-
-        // "권장 null" 같은 문장이 사용자에게 나가면 안 된다.
-        assertThat(m.body()).isEqualTo("38.2psu · 담수를 보충해 주세요");
-    }
-
-    @Test
-    void 보충수가_부족하면_전용_문장을_쓴다() {
-        AlertMessage m = AlertMessageFactory.range(
-                SensorType.FRESHWATER_LEVEL, n("8"), n("20"), null, Direction.BELOW);
-
-        // "보충수가 낮습니다" 는 어색하다. 보충통은 어항이 아니라 소모품이다.
-        assertThat(m.title()).isEqualTo("보충수가 부족합니다");
-    }
-
-    @Test
-    void 권할_행동이_없으면_힌트를_넣지_않는다() {
-        AlertMessage m = AlertMessageFactory.range(
-                SensorType.FRESHWATER_LEVEL, n("100"), null, n("95"), Direction.ABOVE);
-
-        // 보충통이 넘치는 상황에 우리가 권할 행동이 없다. 빈 문구를 억지로 만들지 않는다.
-        assertThat(m.body()).isEqualTo("100% · 권장 95% 이하");
-        assertThat(m.body()).doesNotEndWith("·");
-    }
-
-    // ---------- 암모니아 (등급형) ----------
-
-    @Test
-    void 암모니아는_등급과_기준농도를_담는다() {
-        AlertMessage m = AlertMessageFactory.ammonia(AmmoniaGrade.ALARM, n("0.2"));
-
-        assertThat(m.title()).isEqualTo("암모니아 경고");
-        assertThat(m.body()).isEqualTo("약 0.2ppm · 즉시 환수가 필요합니다");
-    }
-
-    @Test
-    void 기준농도를_모르면_등급만_말한다() {
-        // ppm 기준은 시약 제품·로트마다 달라 우리가 상수로 굳히면 거짓이 된다.
-        AlertMessage m = AlertMessageFactory.ammonia(AmmoniaGrade.ALERT, null);
-
-        assertThat(m.title()).isEqualTo("암모니아 주의");
-        assertThat(m.body()).isEqualTo("주의 단계 · 환수를 준비해 주세요");
-    }
-
-    @Test
-    void 주의_단계는_준비_이상_단계는_즉시다() {
-        assertThat(AlertMessageFactory.ammonia(AmmoniaGrade.ALERT, null).body())
-                .endsWith("환수를 준비해 주세요");
-        assertThat(AlertMessageFactory.ammonia(AmmoniaGrade.ALARM, null).body())
-                .endsWith("즉시 환수가 필요합니다");
-        assertThat(AlertMessageFactory.ammonia(AmmoniaGrade.TOXIC, null).body())
-                .endsWith("즉시 환수가 필요합니다");
-    }
-
-    @Test
-    void SAFE_는_회복_문장이_된다() {
-        // 암모니아에서 "정상"은 별도 상태가 아니라 등급 하나다.
-        AlertMessage m = AlertMessageFactory.ammonia(AmmoniaGrade.SAFE, null);
-
-        assertThat(m.title()).isEqualTo("암모니아가 정상으로 돌아왔습니다");
-        assertThat(m.body()).isEqualTo("안전 단계입니다");
-    }
-
-    @Test
-    void ppm_은_유효숫자를_살린다() {
-        // 센서별 고정 자리수를 쓰면 0.02 가 "0.0" 이 되어 의미가 사라진다.
-        assertThat(AlertMessageFactory.ammonia(AmmoniaGrade.ALARM, n("0.20")).body())
-                .startsWith("약 0.2ppm");
-        assertThat(AlertMessageFactory.ammonia(AmmoniaGrade.TOXIC, n("0.02")).body())
-                .startsWith("약 0.02ppm");
-    }
-
-    @Test
-    void ppm_이_정수로_떨어져도_지수표기가_되지_않는다() {
-        // stripTrailingZeros() 는 20 을 scale -1 로 만든다. 그대로 두면 "2E+1ppm" 이 나간다.
-        assertThat(AlertMessageFactory.ammonia(AmmoniaGrade.TOXIC, n("20")).body())
-                .startsWith("약 20ppm");
-    }
-
-    @Test
-    void 등급이_심각도로_옮겨진다() {
-        // 등급 축과 심각도 축을 잇는 유일한 지점이다.
-        assertThat(AmmoniaGrade.SAFE.severity()).isEqualTo(Severity.INFO);
-        assertThat(AmmoniaGrade.ALERT.severity()).isEqualTo(Severity.WARNING);
-        assertThat(AmmoniaGrade.ALARM.severity()).isEqualTo(Severity.CRITICAL);
-        assertThat(AmmoniaGrade.TOXIC.severity()).isEqualTo(Severity.CRITICAL);
-    }
-
-    @Test
-    void 등급의_숫자는_선언순서에_의존하지_않는다() {
-        // ordinal() 을 쓰면 중간에 단계를 끼워 넣는 순간 이미 나간 알림들의 숫자 의미가 바뀐다.
-        assertThat(AmmoniaGrade.SAFE.level()).isZero();
-        assertThat(AmmoniaGrade.TOXIC.level()).isEqualTo(3);
-        assertThat(AmmoniaGrade.SAFE.isAbnormal()).isFalse();
-        assertThat(AmmoniaGrade.ALERT.isAbnormal()).isTrue();
-    }
-
-    // ---------- 회복 · 고장 ----------
-
-    @Test
-    void 회복은_현재값만_말하고_조치_주체를_말하지_않는다() {
-        AlertMessage m = AlertMessageFactory.recovered(SensorType.TEMPERATURE, n("26.1"));
-
-        assertThat(m.title()).isEqualTo("수온이 정상으로 돌아왔습니다");
-        assertThat(m.body()).isEqualTo("현재 26.1℃");
-        // "쿨링팬을 가동해 낮췄습니다" 는 확인할 수 없다 — state 토픽이 EC2 ACL 에 없다.
-        assertThat(m.body()).doesNotContain("팬").doesNotContain("가동");
-    }
-
-    @Test
-    void 고장은_어항이_아니라_기기를_가리킨다() {
-        AlertMessage m = AlertMessageFactory.fault(SensorType.PH);
-
-        // 범위를 벗어난 것과 값을 믿을 수 없는 것은 사용자가 할 행동이 다르다.
-        assertThat(m.title()).isEqualTo("pH 센서를 확인해 주세요");
-        assertThat(m.body()).contains("기기 연결");
-    }
-
-    // ---------- 센서가 늘어도 깨지지 않는다 ----------
-
-    @ParameterizedTest
-    @EnumSource(SensorType.class)
-    void 모든_센서가_양방향으로_문장을_만든다(SensorType sensorType) {
-        for (Direction direction : Direction.values()) {
-            AlertMessage m = AlertMessageFactory.range(
-                    sensorType, n("1"), n("2"), n("3"), direction);
-
-            assertThat(m.title()).as("%s %s title", sensorType, direction).isNotBlank();
-            assertThat(m.body()).as("%s %s body", sensorType, direction).isNotBlank();
+            assertThat(m.title()).isEqualTo("수온 상승 위험");
+            assertThat(m.body()).isEqualTo(
+                    "수온이 위험 단계입니다. 28.5℃까지 올랐어요. 정상 범위는 24.0~26.0℃입니다."
+                            + " 냉각팬 작동 상태를 확인해 주세요.");
         }
-        assertThat(AlertMessageFactory.recovered(sensorType, n("1")).title()).isNotBlank();
-        assertThat(AlertMessageFactory.fault(sensorType).title()).isNotBlank();
+
+        @Test
+        @DisplayName("수온이 내려가면 히터를 안내한다 — 방향을 뒤집으면 조치가 반대가 된다")
+        void temperatureDown() {
+            AlertMessage m = AlertMessageFactory.entered(
+                    SensorType.TEMPERATURE, AlertStage.CAUTION, Direction.BELOW,
+                    new BigDecimal("23.5"), TEMP_MIN, TEMP_MAX);
+
+            assertThat(m.title()).isEqualTo("수온 하락 주의");
+            assertThat(m.body()).isEqualTo(
+                    "수온이 주의 단계입니다. 23.5℃까지 내려갔어요. 정상 범위는 24.0~26.0℃입니다."
+                            + " 히터 작동 상태를 확인해 주세요.");
+        }
+
+        @Test
+        @DisplayName("pH 는 단위 기호가 없어 숫자만 붙는다. 조치는 위·아래가 같다")
+        void ph() {
+            AlertMessage up = AlertMessageFactory.entered(
+                    SensorType.PH, AlertStage.DANGER, Direction.ABOVE,
+                    new BigDecimal("8.9"), PH_MIN, PH_MAX);
+            AlertMessage down = AlertMessageFactory.entered(
+                    SensorType.PH, AlertStage.DANGER, Direction.BELOW,
+                    new BigDecimal("7.2"), PH_MIN, PH_MAX);
+
+            assertThat(up.title()).isEqualTo("pH 상승 위험");
+            assertThat(up.body()).isEqualTo(
+                    "pH가 위험 단계입니다. 8.9까지 올랐어요. 정상 범위는 7.9~8.3입니다."
+                            + " 환수가 필요한지 확인해 주세요.");
+            assertThat(down.body()).endsWith("환수가 필요한지 확인해 주세요.");
+        }
+
+        @Test
+        @DisplayName("염분은 숫자를 쓰지 않는다 — 단위가 세 갈래로 갈려 있어 오해를 부른다")
+        void salinityHasNoNumber() {
+            AlertMessage m = AlertMessageFactory.entered(
+                    SensorType.SALINITY, AlertStage.CAUTION, Direction.ABOVE,
+                    new BigDecimal("34.0"), new BigDecimal("26.6"), new BigDecimal("33.2"));
+
+            assertThat(m.title()).isEqualTo("염분 상승 주의");
+            assertThat(m.body()).isEqualTo(
+                    "염분이 주의 단계입니다. 증발로 농도가 높아졌을 수 있어요."
+                            + " 물 보충이 필요한지 확인해 주세요.");
+            assertThat(m.body()).doesNotContain("34.0").doesNotContain("26.6");
+        }
+
+        @Test
+        @DisplayName("염분이 낮으면 과보충을 의심한다")
+        void salinityDown() {
+            AlertMessage m = AlertMessageFactory.entered(
+                    SensorType.SALINITY, AlertStage.DANGER, Direction.BELOW, null, null, null);
+
+            assertThat(m.title()).isEqualTo("염분 하락 위험");
+            assertThat(m.body()).isEqualTo(
+                    "염분이 위험 단계입니다. 물이 과하게 보충됐을 수 있어요. 염도를 확인해 주세요.");
+        }
+
+        @Test
+        @DisplayName("암모니아는 방향이 없다 — 오르내림이 아니라 단계다")
+        void ammoniaHasNoDirection() {
+            AlertMessage m = AlertMessageFactory.entered(
+                    SensorType.AMMONIA, AlertStage.CAUTION, null, null, null, null);
+
+            assertThat(m.title()).isEqualTo("암모니아 주의");
+            assertThat(m.title()).doesNotContain("상승").doesNotContain("하락");
+            assertThat(m.body()).isEqualTo(
+                    "암모니아 수치가 주의 단계입니다. 여과 상태와 남은 사료를 확인해 주세요.");
+        }
+
+        @Test
+        @DisplayName("정상 범위를 모르면 그 절만 빠지고 나머지는 그대로다")
+        void withoutRange() {
+            AlertMessage m = AlertMessageFactory.entered(
+                    SensorType.TEMPERATURE, AlertStage.DANGER, Direction.ABOVE,
+                    new BigDecimal("28.5"), null, null);
+
+            assertThat(m.body()).isEqualTo(
+                    "수온이 위험 단계입니다. 28.5℃까지 올랐어요. 냉각팬 작동 상태를 확인해 주세요.");
+            assertThat(m.body()).doesNotContain("정상 범위");
+        }
     }
 
-    @ParameterizedTest
-    @EnumSource(SensorType.class)
-    void 코드값이_사용자_문장에_새지_않는다(SensorType sensorType) {
-        String text = AlertMessageFactory.range(
-                sensorType, n("1"), n("2"), n("3"), Direction.ABOVE).title()
-                + AlertMessageFactory.range(
-                sensorType, n("1"), n("2"), n("3"), Direction.ABOVE).body()
-                + AlertMessageFactory.recovered(sensorType, n("1")).body()
-                + AlertMessageFactory.fault(sensorType).body();
+    @Nested
+    @DisplayName("이상 안에서 단계만 바뀌었을 때")
+    class Changed {
 
-        // 알림은 개발자가 아니라 사용자가 읽는다. SENSOR_ABNORMAL·ABOVE 같은 값이 보이면 안 된다.
-        assertThat(text)
-                .doesNotContain(sensorType.name())
-                .doesNotContain("ABOVE")
-                .doesNotContain("BELOW")
-                .doesNotContain("SENSOR_")
-                .doesNotContain("null");
+        @Test
+        @DisplayName("이전 단계와 현재 단계를 함께 말한다")
+        void temperature() {
+            AlertMessage m = AlertMessageFactory.changed(
+                    SensorType.TEMPERATURE, AlertStage.CAUTION, AlertStage.DANGER,
+                    new BigDecimal("28.5"));
+
+            assertThat(m.title()).isEqualTo("수온 위험");
+            assertThat(m.body()).isEqualTo(
+                    "수온이 위험 단계입니다. 28.5℃로 주의에서 위험으로 바뀌었어요.");
+        }
+
+        @Test
+        @DisplayName("제목에 방향을 다시 말하지 않는다 — 사건은 단계 변화지 오르내림이 아니다")
+        void titleHasNoDirection() {
+            AlertMessage m = AlertMessageFactory.changed(
+                    SensorType.TEMPERATURE, AlertStage.DANGER, AlertStage.CAUTION,
+                    new BigDecimal("26.5"));
+
+            assertThat(m.title()).isEqualTo("수온 주의");
+            assertThat(m.title()).doesNotContain("상승").doesNotContain("하락");
+        }
+
+        @Test
+        @DisplayName("암모니아만 환수를 재촉한다 — 악화 속도가 빠르다")
+        void ammoniaUrgesWaterChange() {
+            AlertMessage m = AlertMessageFactory.changed(
+                    SensorType.AMMONIA, AlertStage.CAUTION, AlertStage.WARNING, null);
+
+            assertThat(m.title()).isEqualTo("암모니아 경고");
+            assertThat(m.body()).isEqualTo(
+                    "암모니아 수치가 경고 단계입니다. 주의에서 경고로 바뀌었어요. 환수를 서둘러 주세요.");
+        }
+
+        @Test
+        @DisplayName("수온·pH 는 조치를 다시 말하지 않는다 — 진입에서 이미 한 번 말했다")
+        void noRepeatedHint() {
+            AlertMessage m = AlertMessageFactory.changed(
+                    SensorType.TEMPERATURE, AlertStage.CAUTION, AlertStage.DANGER,
+                    new BigDecimal("28.5"));
+
+            assertThat(m.body()).doesNotContain("냉각팬").doesNotContain("히터");
+        }
     }
 
-    @ParameterizedTest
-    @EnumSource(AmmoniaGrade.class)
-    void 모든_암모니아_등급이_문장을_만든다(AmmoniaGrade grade) {
-        AlertMessage m = AlertMessageFactory.ammonia(grade, n("0.5"));
+    @Nested
+    @DisplayName("정상으로 돌아왔을 때")
+    class Recovered {
 
-        assertThat(m.title()).isNotBlank();
-        assertThat(m.body()).isNotBlank();
-        assertThat(m.title() + m.body()).doesNotContain(grade.name()).doesNotContain("null");
+        @Test
+        @DisplayName("방향도 조치도 없다 — 할 일이 끝났다는 뜻이다")
+        void temperature() {
+            AlertMessage m = AlertMessageFactory.recovered(
+                    SensorType.TEMPERATURE, new BigDecimal("25.2"));
+
+            assertThat(m.title()).isEqualTo("수온 정상 회복");
+            assertThat(m.body()).isEqualTo("수온이 정상 단계입니다. 25.2℃로 정상 범위에 들어왔어요.");
+            assertThat(m.body()).doesNotContain("확인해 주세요");
+        }
+
+        @Test
+        @DisplayName("암모니아는 값이 없어 선언 한 문장으로 끝난다")
+        void ammonia() {
+            AlertMessage m = AlertMessageFactory.recovered(SensorType.AMMONIA, null);
+
+            assertThat(m.title()).isEqualTo("암모니아 정상 회복");
+            assertThat(m.body()).isEqualTo("암모니아 수치가 정상 단계입니다.");
+        }
     }
 
-    // ---------- 계약 위반 ----------
+    @Nested
+    @DisplayName("같은 단계가 이어질 때")
+    class Sustained {
 
-    @Test
-    void 필수값이_null_이면_바로_터진다() {
-        // 판정 쪽 버그를 조용히 "null℃" 로 사용자에게 보내는 것보다 여기서 멈추는 게 낫다.
-        // AlertNotifier 가 RuntimeException 을 삼키므로 경보 저장이 되돌려지지도 않는다.
-        assertThatNullPointerException().isThrownBy(() -> AlertMessageFactory.range(
-                null, n("1"), n("2"), n("3"), Direction.ABOVE));
-        assertThatNullPointerException().isThrownBy(() -> AlertMessageFactory.range(
-                SensorType.PH, null, n("2"), n("3"), Direction.ABOVE));
-        assertThatNullPointerException().isThrownBy(() -> AlertMessageFactory.range(
-                SensorType.PH, n("1"), n("2"), n("3"), null));
-        assertThatNullPointerException().isThrownBy(() -> AlertMessageFactory.ammonia(null, n("1")));
-        assertThatNullPointerException().isThrownBy(() -> AlertMessageFactory.recovered(SensorType.PH, null));
+        @Test
+        @DisplayName("몇 분째인지와 현재값을 말하고 직접 확인을 권한다")
+        void temperature() {
+            AlertMessage m = AlertMessageFactory.sustained(
+                    SensorType.TEMPERATURE, AlertStage.DANGER, new BigDecimal("28.5"), 30);
+
+            assertThat(m.title()).isEqualTo("수온 위험 30분 지속");
+            assertThat(m.body()).isEqualTo(
+                    "수온이 위험 단계입니다. 30분 동안 이어지고 있어요. 현재 28.5℃입니다."
+                            + " 직접 확인이 필요해요.");
+        }
+
+        @Test
+        @DisplayName("값을 쓰지 않는 센서는 현재값 절이 빠진다")
+        void ammonia() {
+            AlertMessage m = AlertMessageFactory.sustained(
+                    SensorType.AMMONIA, AlertStage.DANGER, null, 45);
+
+            assertThat(m.title()).isEqualTo("암모니아 위험 45분 지속");
+            assertThat(m.body()).isEqualTo(
+                    "암모니아 수치가 위험 단계입니다. 45분 동안 이어지고 있어요. 직접 확인이 필요해요.");
+        }
+    }
+
+    @Nested
+    @DisplayName("센서 판정이 아닌 사건")
+    class Events {
+
+        @Test
+        @DisplayName("저수위 자동 보충 시작·완료")
+        void refill() {
+            assertThat(AlertMessageFactory.refillStarted().title()).isEqualTo("저수위 감지");
+            assertThat(AlertMessageFactory.refillStarted().body()).isEqualTo(
+                    "수위가 기준선 아래로 내려가 자동 보충을 시작했어요.");
+
+            assertThat(AlertMessageFactory.refillFinished().title()).isEqualTo("보충 완료");
+            assertThat(AlertMessageFactory.refillFinished().body()).isEqualTo(
+                    "수위가 정상 범위로 돌아왔어요. 자동 보충을 종료합니다.");
+        }
+
+        @Test
+        @DisplayName("급여 완료")
+        void fed() {
+            AlertMessage m = AlertMessageFactory.fed("09:00");
+            assertThat(m.title()).isEqualTo("급여 완료");
+            assertThat(m.body()).isEqualTo("09:00 급여가 완료됐어요.");
+        }
+
+        @Test
+        @DisplayName("이상 행동 — 요약이 없으면 그 절만 빠진다")
+        void behavior() {
+            AlertMessage with = AlertMessageFactory.behavior("흰동가리", "먹이 반응이 느려요.");
+            assertThat(with.title()).isEqualTo("이상 행동 감지");
+            assertThat(with.body()).isEqualTo(
+                    "흰동가리의 움직임이 평소와 달라요. 먹이 반응이 느려요. 눌러서 자세히 확인해 보세요.");
+
+            AlertMessage without = AlertMessageFactory.behavior("흰동가리", "  ");
+            assertThat(without.body()).isEqualTo(
+                    "흰동가리의 움직임이 평소와 달라요. 눌러서 자세히 확인해 보세요.");
+        }
+
+        @Test
+        @DisplayName("센서 고장은 단계가 없다 — 판정이 아니라 기기 문제다")
+        void fault() {
+            AlertMessage m = AlertMessageFactory.fault(SensorType.TEMPERATURE);
+            assertThat(m.title()).isEqualTo("수온 센서를 확인해 주세요");
+            assertThat(m.body()).doesNotContain("단계");
+        }
+    }
+
+    @Nested
+    @DisplayName("모든 판정 문구가 지키는 규칙")
+    class Invariants {
+
+        /**
+         * 본문 첫 문장이 언제나 단계 선언이어야 한다.
+         *
+         * <p>푸시 배너는 제목이 잘리기 쉽고 알림함 목록에서는 본문 앞부분만 보인다.
+         * 어느 쪽만 읽어도 심각도를 알 수 있어야 한다는 것이 이 규칙의 이유다.
+         */
+        @Test
+        @DisplayName("본문은 언제나 단계 선언으로 시작한다")
+        void bodyAlwaysStartsWithStage() {
+            BigDecimal v = new BigDecimal("28.5");
+
+            assertThat(AlertMessageFactory.entered(SensorType.TEMPERATURE, AlertStage.DANGER,
+                    Direction.ABOVE, v, TEMP_MIN, TEMP_MAX).body())
+                    .startsWith("수온이 위험 단계입니다.");
+
+            assertThat(AlertMessageFactory.changed(SensorType.TEMPERATURE, AlertStage.CAUTION,
+                    AlertStage.DANGER, v).body())
+                    .startsWith("수온이 위험 단계입니다.");
+
+            assertThat(AlertMessageFactory.recovered(SensorType.TEMPERATURE,
+                    new BigDecimal("25.2")).body())
+                    .startsWith("수온이 정상 단계입니다.");
+
+            assertThat(AlertMessageFactory.sustained(SensorType.TEMPERATURE, AlertStage.DANGER,
+                    v, 30).body())
+                    .startsWith("수온이 위험 단계입니다.");
+        }
+
+        @Test
+        @DisplayName("제목에 단계 이름이 반드시 들어간다")
+        void titleAlwaysCarriesStage() {
+            assertThat(AlertMessageFactory.enteredTitle(
+                    SensorType.TEMPERATURE, AlertStage.DANGER, Direction.ABOVE)).contains("위험");
+            assertThat(AlertMessageFactory.changedTitle(
+                    SensorType.AMMONIA, AlertStage.WARNING)).contains("경고");
+            assertThat(AlertMessageFactory.sustainedTitle(
+                    SensorType.PH, AlertStage.CAUTION, 15)).contains("주의");
+            assertThat(AlertMessageFactory.recoveredTitle(SensorType.PH)).contains("정상");
+        }
+
+        /**
+         * 받침에 따라 "으로" 와 "로" 가 갈린다. 고정 문자열로 두면 "경고으로" 가 나간다.
+         * 단계 이름 넷을 모두 지나가는 유일한 자리라 여기서 고정한다.
+         */
+        @Test
+        @DisplayName("단계 이름 뒤 조사가 받침에 맞는다 — 경고로 · 위험으로")
+        void postpositionMatchesFinalConsonant() {
+            assertThat(AlertMessageFactory.changed(
+                    SensorType.AMMONIA, AlertStage.CAUTION, AlertStage.WARNING, null).body())
+                    .contains("경고로 바뀌었어요").doesNotContain("경고으로");
+
+            assertThat(AlertMessageFactory.changed(
+                    SensorType.AMMONIA, AlertStage.WARNING, AlertStage.DANGER, null).body())
+                    .contains("위험으로 바뀌었어요");
+
+            assertThat(AlertMessageFactory.changed(
+                    SensorType.AMMONIA, AlertStage.WARNING, AlertStage.CAUTION, null).body())
+                    .contains("주의로 바뀌었어요").doesNotContain("주의으로");
+        }
+
+        @Test
+        @DisplayName("코드값이 문장에 새어 나오지 않는다 — 사용자는 개발자가 아니다")
+        void noEnumNamesLeak() {
+            AlertMessage m = AlertMessageFactory.entered(
+                    SensorType.TEMPERATURE, AlertStage.DANGER, Direction.ABOVE,
+                    new BigDecimal("28.5"), TEMP_MIN, TEMP_MAX);
+
+            assertThat(m.title() + m.body())
+                    .doesNotContain("DANGER").doesNotContain("CAUTION")
+                    .doesNotContain("ABOVE").doesNotContain("TEMPERATURE");
+        }
+
+        /**
+         * 자리수를 센서별로 고정하는 이유는 실측값과 정상 범위의 자리수를 맞추기 위해서다.
+         * {@code stripTrailingZeros()} 를 쓰면 "28.5℃ … 정상 범위는 24~26℃" 처럼 어긋난다.
+         */
+        @Test
+        @DisplayName("측정값과 정상 범위의 소수 자리수가 같다")
+        void scalesMatch() {
+            AlertMessage m = AlertMessageFactory.entered(
+                    SensorType.TEMPERATURE, AlertStage.DANGER, Direction.ABOVE,
+                    new BigDecimal("28.5000"), new BigDecimal("24"), new BigDecimal("26"));
+
+            assertThat(m.body()).contains("28.5℃").contains("24.0~26.0℃");
+        }
     }
 }

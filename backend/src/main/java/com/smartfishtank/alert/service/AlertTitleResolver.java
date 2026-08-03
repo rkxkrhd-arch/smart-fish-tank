@@ -51,6 +51,29 @@ public final class AlertTitleResolver {
                                  SensorType sensorType,
                                  Stage stage,
                                  AlertDirection direction) {
+        return resolve(alertType, sensorType, stage, direction, null);
+    }
+
+    /**
+     * 직전 단계까지 아는 버전. <b>제목이 갈리는 지점이 여기다</b>(S15P11E205-241).
+     *
+     * <pre>
+     *   prevStage = NORMAL 또는 null   처음 벗어난 것    "수온 상승 위험"
+     *   prevStage = 다른 이상 단계       단계만 바뀐 것    "수온 위험"
+     * </pre>
+     *
+     * <p>🔴 이 인자가 없으면 둘을 구별할 수 없다. 저장된 {@code stage}·{@code direction} 만으로는
+     * 주의에서 위험으로 올라간 알림과 정상에서 위험으로 튄 알림이 <b>완전히 같아 보인다.</b>
+     * 그래서 {@code alert.prev_stage} 컬럼을 새로 두었다.
+     *
+     * <p>{@code null} 이면 처음 벗어난 것으로 다룬다 — 컬럼이 생기기 전의 옛 행이 그렇다.
+     * 방향까지 담은 쪽이 정보가 많아 덜 잃는다.
+     */
+    public static String resolve(AlertType alertType,
+                                 SensorType sensorType,
+                                 Stage stage,
+                                 AlertDirection direction,
+                                 Stage prevStage) {
 
         if (sensorType == null) {
             // 센서가 없는 알림. 종류 이름으로 문장을 만든다.
@@ -67,16 +90,20 @@ public final class AlertTitleResolver {
             return AlertMessageFactory.recoveredTitle(sensorType);
         }
 
-        if (sensorType == SensorType.AMMONIA) {
-            // 4단계가 stage 에 그대로 살아 있어 되돌릴 수 있다. Stage#toAmmoniaGrade 참고.
-            return AlertMessageFactory.ammoniaTitle(stage.toAmmoniaGrade());
-        }
-
         if (alertType == AlertType.SENSOR) {
             return AlertMessageFactory.faultTitle(sensorType);
         }
 
-        return AlertMessageFactory.rangeTitle(sensorType, fallbackDirection(direction));
+        // 이상 안에서 단계만 바뀐 경우. 직전이 정상이 아니었다는 뜻이다.
+        if (prevStage != null && prevStage != Stage.NORMAL) {
+            return AlertMessageFactory.changedTitle(sensorType, stage.toAlertStage());
+        }
+
+        // 처음 벗어난 경우. 등급형(암모니아)은 방향이 없어 팩토리가 알아서 뺀다.
+        return AlertMessageFactory.enteredTitle(
+                sensorType,
+                stage.toAlertStage(),
+                sensorType == SensorType.AMMONIA ? null : fallbackDirection(direction));
     }
 
     /**

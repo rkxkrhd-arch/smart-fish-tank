@@ -1,5 +1,6 @@
 package com.smartfishtank.alert.domain;
 
+import com.smartfishtank.notification.entity.AlertStage;
 import com.smartfishtank.notification.entity.AmmoniaGrade;
 
 /**
@@ -75,6 +76,25 @@ public enum Stage {
             case CAUTION -> AmmoniaGrade.ALERT;
             case WARNING -> AmmoniaGrade.ALARM;
             case DANGER -> AmmoniaGrade.TOXIC;
+        };
+    }
+
+    /**
+     * 문구용 단계 이름으로 옮긴다. 4 → 4 라 손실이 없다.
+     *
+     * <h2>왜 같은 뜻의 enum 이 둘인가</h2>
+     *
+     * 방향 때문이다. {@code alert} 패키지는 이미 {@code notification} 을 import 하고 있어서,
+     * 문구를 만드는 {@code AlertMessageFactory} 가 이 {@code Stage} 를 인자로 받으면
+     * <b>패키지 순환</b>이 된다. 그래서 단계라는 어휘만 {@code notification} 쪽에 두고
+     * 판정 결과가 이 메서드로 건너간다. 변환은 항상 이 방향 한 쪽뿐이다.
+     */
+    public AlertStage toAlertStage() {
+        return switch (this) {
+            case NORMAL -> AlertStage.NORMAL;
+            case CAUTION -> AlertStage.CAUTION;
+            case WARNING -> AlertStage.WARNING;
+            case DANGER -> AlertStage.DANGER;
         };
     }
 }

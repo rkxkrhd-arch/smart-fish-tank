@@ -4,7 +4,9 @@ import com.smartfishtank.alert.domain.Alert;
 import com.smartfishtank.alert.domain.AlertDirection;
 import com.smartfishtank.alert.domain.JudgeState;
 import com.smartfishtank.alert.domain.Judgement;
+import com.smartfishtank.alert.domain.Stage;
 import com.smartfishtank.alert.domain.ThresholdBand;
+import com.smartfishtank.alert.domain.WaterGrade;
 import com.smartfishtank.alert.repository.AlertRepository;
 import com.smartfishtank.notification.dto.AlertMessage;
 import com.smartfishtank.notification.dto.AlertNotification;
@@ -17,6 +19,7 @@ import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.entity.SensorType;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -144,12 +147,18 @@ public class AlertPipeline {
             stateReadable = false;
         }
 
-        AlertMessage message = message(judgement);
+        // 🔴 직전 단계가 문구를 가른다(S15P11E205-241).
+        //    정상에서 튄 것과 주의에서 올라온 것은 같은 위험이라도 다른 문장이어야 한다.
+        //    Redis 에 상태가 없으면(최초·TTL 만료·장애) 처음 벗어난 것으로 다룬다 —
+        //    방향까지 담은 쪽이 정보가 많아 덜 잃는다.
+        Stage prevStage = previousStage(previous, sensorType);
 
         if (!isTransition(previous, judgement)) {
-            continuedAlert(tankId, previous, judgement, message);
+            continuedAlert(tankId, previous, judgement);
             return;
         }
+
+        AlertMessage message = message(judgement, prevStage);
 
         // 🔴 밀리초로 자른다. alert.triggered_at 이 DATETIME(3) 이라 DB 는 밀리초까지만 담는데,
         //    자르지 않으면 payload 에는 나노초가 그대로 나가 두 값이 어긋난다.
@@ -227,8 +236,7 @@ public class AlertPipeline {
      * {@code void} 라 알 수 없다. 발송 여부와 무관하게 갱신하면 5초마다 UPDATE 가 나가고
      * 값도 거짓이 된다. 지금은 {@code triggered_at} 사본으로 두고 {@code -189} 에서 다시 본다.
      */
-    private void continuedAlert(long tankId, Optional<JudgeState> previous,
-                                Judgement judgement, AlertMessage message) {
+    private void continuedAlert(long tankId, Optional<JudgeState> previous, Judgement judgement) {
         if (!judgement.abnormal()) {
             return;
         }
@@ -247,12 +255,45 @@ public class AlertPipeline {
         judgeStateStore.touch(tankId);
 
         Long alertId = previous.map(JudgeState::alertId).orElse(null);
+
         // 행이 없으니 행의 시각도 없다. 지금이 이 알림이 나가는 시각이다.
         // 전이 알림과 같은 정밀도(밀리초)로 맞춘다 — FE 가 두 종류를 같은 형식으로 받아야 한다.
-        notifier.notifyTankMembers(
-                notification(tankId, alertId, Instant.now().truncatedTo(ChronoUnit.MILLIS),
-                        judgement, message),
-                false);
+        Instant now = Instant.now().truncatedTo(ChronoUnit.MILLIS);
+
+        // "30분 동안 이어지고 있어요" 의 30 이다. 기준점은 마지막 전이 시각이고,
+        // JudgeState.at 이 그 스냅샷이다(지속 알림은 touch 만 하고 at 을 갱신하지 않는다).
+        AlertMessage message = AlertMessageFactory.sustained(
+                SensorTypeBridge.toNotification(judgement.sensorType()),
+                judgement.stage().toAlertStage(),
+                judgement.measuredValue(),
+                sustainedMinutes(previous, now));
+
+        notifier.notifyTankMembers(notification(tankId, alertId, now, judgement, message), false);
+    }
+
+    /**
+     * 마지막 전이부터 지금까지 몇 분이 지났는가.
+     *
+     * <p>0 을 돌려주지 않는다 — "0분 동안 이어지고 있어요" 는 말이 되지 않는다.
+     * 억제 창이 최소 몇 분은 막아 주므로 실제로 0 이 나오는 일은 드물지만,
+     * 상태를 못 읽었거나 시계가 흔들리면 나올 수 있어 바닥을 1 로 둔다.
+     *
+     * <p>파싱이 실패하면 1 로 떨어뜨린다. 여기서 예외를 던지면 <b>알림 자체가 사라진다</b> —
+     * 문구의 숫자 하나 때문에 경보를 잃는 것은 균형이 맞지 않는다.
+     */
+    private long sustainedMinutes(Optional<JudgeState> previous, Instant now) {
+        return previous.map(JudgeState::at)
+                .filter(at -> at != null && !at.isBlank())
+                .map(at -> {
+                    try {
+                        long minutes = Duration.between(Instant.parse(at), now).toMinutes();
+                        return Math.max(1L, minutes);
+                    } catch (RuntimeException e) {
+                        log.warn("[alert] 지속 시간을 계산할 수 없다 — 1분으로 둔다: {}", at);
+                        return 1L;
+                    }
+                })
+                .orElse(1L);
     }
 
     /**
@@ -272,29 +313,69 @@ public class AlertPipeline {
 
     // ================================================================ 문구·payload
 
-    private AlertMessage message(Judgement judgement) {
+    /**
+     * 전이 종류에 맞는 문구를 고른다(S15P11E205-241).
+     *
+     * <pre>
+     *   이상 → 정상            recovered   수온 정상 회복
+     *   정상 → 이상            entered     수온 상승 위험   ← 방향과 조치 안내가 여기에만
+     *   이상 → 다른 이상        changed     수온 위험
+     * </pre>
+     *
+     * <p>{@code prevStage} 가 {@code null} 이면 처음 벗어난 것으로 다룬다. Redis 에 상태가
+     * 없다는 뜻인데(최초·TTL 만료·장애), 그때는 방향과 조치까지 담은 쪽이 정보가 많아 덜 잃는다.
+     */
+    private AlertMessage message(Judgement judgement, Stage prevStage) {
         com.smartfishtank.notification.entity.SensorType sensorType =
                 SensorTypeBridge.toNotification(judgement.sensorType());
-
-        if (judgement.sensorType() == SensorType.AMMONIA) {
-            AmmoniaGrade grade = AmmoniaGrade.valueOf(judgement.grade());
-            // SAFE 를 넘기면 회복 문장이 나온다 — 암모니아는 "정상" 이 별도 상태가 아니라 등급 하나다.
-            return AlertMessageFactory.ammonia(grade, ppmRef(grade));
-        }
 
         if (!judgement.abnormal()) {
             return AlertMessageFactory.recovered(sensorType, judgement.measuredValue());
         }
 
+        if (prevStage != null && prevStage != Stage.NORMAL) {
+            return AlertMessageFactory.changed(
+                    sensorType, prevStage.toAlertStage(),
+                    judgement.stage().toAlertStage(), judgement.measuredValue());
+        }
+
+        // 문구에 싣는 "정상 범위" 는 여유폭이 아니라 도감 범위다 — 사용자가 맞춰야 할 목표값이다.
+        // 등급형(암모니아)은 band 가 null 이라 범위 절이 통째로 빠진다.
         ThresholdBand band = judgement.band();
-        // 문구에 싣는 "권장" 은 여유폭이 아니라 도감 범위다 — 사용자가 맞춰야 할 목표값이다.
-        return AlertMessageFactory.range(sensorType, judgement.measuredValue(),
-                band.normalMin(), band.normalMax(), judgement.direction());
+        return AlertMessageFactory.entered(
+                sensorType,
+                judgement.stage().toAlertStage(),
+                judgement.direction(),
+                judgement.measuredValue(),
+                band == null ? null : band.normalMin(),
+                band == null ? null : band.normalMax());
     }
 
-    /** 등급별 기준 농도. 측정값이 아니라 문구용이다({@code "약 0.2ppm"}). */
-    private BigDecimal ppmRef(AmmoniaGrade grade) {
-        return new BigDecimal(AmmoniaLevel.valueOf(grade.name()).thresholdPpm());
+    /**
+     * Redis 에 남은 직전 등급을 표시 단계로 되돌린다.
+     *
+     * <p>{@code JudgeState.sev} 에는 판정 등급의 이름이 들어 있다 — 범위형이면
+     * {@code WaterGrade}, 암모니아면 {@code AmmoniaLevel} 이다. 둘은 값 집합이 달라
+     * 센서로 갈라야 한다.
+     *
+     * <p>모르는 값이면 {@code null} 을 돌려 "처음 벗어난 것" 으로 다룬다. 여기서 던지면
+     * 문구 하나 때문에 경보가 통째로 사라진다.
+     */
+    private Stage previousStage(Optional<JudgeState> previous, SensorType sensorType) {
+        return previous.map(JudgeState::sev)
+                .filter(sev -> sev != null && !sev.isBlank())
+                .map(sev -> {
+                    try {
+                        return sensorType == SensorType.AMMONIA
+                                ? Stage.of(AmmoniaGrade.valueOf(AmmoniaLevel.valueOf(sev).name()))
+                                : Stage.of(WaterGrade.valueOf(sev));
+                    } catch (IllegalArgumentException e) {
+                        log.warn("[alert] 알 수 없는 직전 등급 — 최초 발생으로 다룬다 (sensor={} sev={})",
+                                sensorType, sev);
+                        return null;
+                    }
+                })
+                .orElse(null);
     }
 
     /**
