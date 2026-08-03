@@ -15,10 +15,13 @@ export function AutoControlBlock({
   control,
   on,
   onChange,
+  disabled = false,
 }: {
   control: AutoControl;
   on: boolean;
   onChange: (value: boolean) => void;
+  /** 저장이 날아가 있는 동안 잠근다. 연타로 서버 상태가 엇갈리는 걸 막는다. */
+  disabled?: boolean;
 }) {
   return (
     <View style={styles.row}>
@@ -34,6 +37,7 @@ export function AutoControlBlock({
       <Switch
         value={on}
         onValueChange={onChange}
+        disabled={disabled}
         trackColor={{ false: colors.offTint, true: colors.iconDark }}
         thumbColor={colors.white}
       />

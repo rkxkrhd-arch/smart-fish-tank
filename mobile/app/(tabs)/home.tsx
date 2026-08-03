@@ -140,7 +140,10 @@ export default function Index() {
       </View>
 
       {/* ---------- 자동 제어 ---------- */}
-      <Text style={styles.sectionTitle}>자동 제어</Text>
+      <View style={styles.sectionRow}>
+        <Text style={styles.sectionTitle}>자동 제어</Text>
+        <Text style={styles.sectionHint}>더보기 › 수동 제어에서 켜고 끌 수 있어요</Text>
+      </View>
       <View style={styles.deviceRow}>
         {devices.map((d) => (
           <DeviceButton key={d.id} item={d} />
@@ -165,11 +168,23 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
 
+  sectionRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    marginBottom: 10,
+  },
+
   sectionTitle: {
     fontSize: 13,
     fontFamily: "Pretendard-SemiBold",
     color: colors.text,
-    marginBottom: 10,
+  },
+
+  sectionHint: {
+    fontSize: 11,
+    fontFamily: "Pretendard-Medium",
+    color: colors.textMuted,
   },
 
   deviceRow: {
