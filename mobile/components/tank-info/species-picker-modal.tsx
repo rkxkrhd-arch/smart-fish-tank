@@ -14,7 +14,8 @@ export function SpeciesPickerModal({
 }: {
   visible: boolean;
   selected: string;
-  onSelect: (species: string) => void;
+  /** 이름만이 아니라 종 자체를 넘긴다 — 등록에 speciesId 가 필요하다. */
+  onSelect: (species: Species) => void;
   onClose: () => void;
 }) {
   // 어종 목록은 서버 도감을 쓴다. speciesId가 환경마다 달라 앱에 박을 수 없다.
@@ -53,7 +54,7 @@ export function SpeciesPickerModal({
                   key={item.speciesId}
                   style={styles.row}
                   onPress={() => {
-                    onSelect(item.commonName);
+                    onSelect(item);
                     onClose();
                   }}
                 >

@@ -42,7 +42,7 @@ type RequestOptions = {
 };
 
 async function request<T>(
-  method: "GET" | "POST" | "PUT",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
   options?: RequestOptions,
@@ -132,4 +132,13 @@ export function apiPost<T>(path: string, body?: unknown, options?: RequestOption
 
 export function apiPut<T>(path: string, body?: unknown, options?: RequestOptions) {
   return request<T>("PUT", path, body, options);
+}
+
+/** 부분 수정. 보낸 항목만 바뀐다 — 생략한 필드는 서버가 건드리지 않는다. */
+export function apiPatch<T>(path: string, body?: unknown, options?: RequestOptions) {
+  return request<T>("PATCH", path, body, options);
+}
+
+export function apiDelete<T>(path: string, options?: RequestOptions) {
+  return request<T>("DELETE", path, undefined, options);
 }
