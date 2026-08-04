@@ -1,16 +1,28 @@
 package com.smartfishtank.ai.prompt;
 
-import com.smartfishtank.ai.prompt.ReportContext.SpeciesFacts;
+import com.smartfishtank.ai.prompt.GraphContext.AlertFlow;
+import com.smartfishtank.ai.prompt.GraphContext.AlertNote;
+import com.smartfishtank.ai.prompt.GraphContext.SpeciesNote;
 import org.springframework.stereotype.Component;
 
 /**
  * {@link GraphContext} → 그래프 카드용 지시문. <b>순수 함수다.</b>
  *
- * <h2>알림 리포트와 다른 것 — 여기엔 사건이 없다</h2>
+ * <h2>알림 리포트와 다른 것 — 여기엔 대개 사건이 없다</h2>
  *
  * {@link ReportPromptBuilder} 는 "방금 이 알림이 왜 떴는가" 를 설명한다. 이쪽은 설명할
- * 사건이 없고 <b>구간의 모양</b>만 있다. 그래서 같은 지시문을 재사용하지 않는다 —
+ * 사건이 <b>있을 때도 없을 때도</b> 있고, 대부분은 없다. 그래서 같은 지시문을 재사용하지 않는다 —
  * 원인·전망을 물으면 모델은 아무 일도 없는 구간에서 <b>없는 이상을 만들어낸다.</b>
+ *
+ * <h2>🔴 원인은 조건부로만 묻는다 (2026-08-04 관제탑 결정)</h2>
+ *
+ * <pre>
+ * alerts 비었음   상태 · 추이 · 사육팁          지시문에 "원인" 을 <b>아예 넣지 않는다</b>
+ * alerts 있음     상태 · 이유 · 추이 · 사육팁    [알림] 절이 근거가 된다
+ * </pre>
+ *
+ * 근거를 주지 않고 원인을 물으면 나오는 것은 <b>그럴듯한 거짓</b>이고, 그것은 파싱도 통과하고
+ * 화면에도 잘 그려져서 아무도 눈치채지 못한다. 상세한 판단 근거는 {@link AlertNote} javadoc 에 있다.
  *
  * <h2>출력이 한 필드다</h2>
  *
@@ -22,16 +34,28 @@ import org.springframework.stereotype.Component;
  *
  * 호출부가 {@code sampleCount == 0} 이면 모델을 부르지 않고 {@link NoDataMessages} 로 끝낸다.
  * 그래서 이 지시문은 <b>데이터가 있다</b>고 전제하고 쓰여 있다.
+ *
+ * <h2>🔴 문자열 조립 주의 — 텍스트 블록은 줄 끝 공백을 지운다</h2>
+ *
+ * 이 저장소에서 {@code """ ... AND """ + X} 가 {@code "ANDNOT"} 이 되어 500 이 난 전례가 있다
+ * ({@code -244} 핫픽스 {@code !69}). 그래서 여기서는 <b>텍스트 블록을 이어 붙이지 않고</b>
+ * 줄 단위로 완결된 조각만 {@code append} 한다. 조각마다 끝에 개행이 들어 있다.
  */
 @Component
 public class GraphPromptBuilder {
 
-    /** 지시문 버전. {@link ReportPromptBuilder#VERSION} 과 같은 목적이다. */
-    public static final String VERSION = "graph-p1";
+    /**
+     * 지시문 버전. {@link ReportPromptBuilder#VERSION} 과 같은 목적이다.
+     *
+     * <p>{@code p2} 로 올렸다 — 조건부 원인 절과 어종 절 축약으로 <b>같은 입력에 다른 문장</b>이
+     * 나오게 됐다. 버전을 그대로 두면 나중에 "왜 문체가 바뀌었나" 를 추적할 수 없다.
+     */
+    public static final String VERSION = "graph-p2";
 
     private static final String UNKNOWN = "확인 안 됨";
 
-    private static final String INSTRUCTION = """
+    /** 알림이 있어도 없어도 같은 앞부분. 마지막 항목이 "상태" 다. */
+    private static final String INSTRUCTION_HEAD = """
             너는 해수 어항을 돌보는 사람을 돕는 도우미다.
             아래 [입력] 은 어항 그래프 화면이 지금 보여주는 한 지표의 구간 통계다.
             이것을 읽고 JSON 객체 하나만 출력한다.
@@ -40,9 +64,21 @@ public class GraphPromptBuilder {
             {"summary": "..."}
 
             [summary 에 담는다]
-            - 이 구간에서 값이 어떻게 움직였는지
             - 지금 상태가 이 어항의 생물에게 괜찮은지
-            - 눈에 띄는 것이 있으면 무엇을 살펴보면 좋은지
+            """;
+
+    /**
+     * 🔴 <b>알림이 있을 때만</b> 끼운다. 이 한 줄이 근거 없는 추측과 근거 있는 설명을 가른다.
+     *
+     * <p>[알림] 절을 명시적으로 가리키는 이유 — "왜 그랬는지 설명해라" 로만 쓰면 모델이
+     * 계절·환수·먹이 같은 <b>입력에 없는 원인</b>을 끌어온다.
+     */
+    private static final String REASON_ITEM = "- [알림] 에 적힌 것을 근거로, 값이 왜 벗어났는지\n";
+
+    /** 알림이 있어도 없어도 같은 뒷부분. 추이 → 사육팁 순서다. */
+    private static final String INSTRUCTION_TAIL = """
+            - 이 구간에서 값이 어떻게 움직였는지
+            - 이 생물들을 돌보는 데 도움이 될 한 가지
 
             [규칙]
             - 한국어 존댓말. 3~4문장이고 전체가 200자를 넘기지 않는다.
@@ -50,11 +86,26 @@ public class GraphPromptBuilder {
             - 단위를 바꾸지 마라. 염분은 ppt 이고 수온은 섭씨다.
             - 값이 정상 범위 안이면 그렇다고 말해라. 없는 이상을 만들지 마라.
             - "확인 안 됨" 이라고 적힌 값은 없는 값이다. 정상이라고 단정하지 마라.
+            - 모든 시각은 한국 시각이다. 시간대를 바꿔 말하지 마라.
+            - 마지막 수신이 오래됐으면 지금 상태가 아니라 그때까지의 기록이라고 밝혀라.
             - 화면에 그대로 나가는 문장이다. 인사말·머리말·마크다운·코드블록을 붙이지 마라.
             """;
 
+    /** 알림이 없을 때만 붙는 못. 있을 때 붙이면 {@link #REASON_ITEM} 과 정면으로 모순된다. */
+    private static final String NO_REASON_RULE =
+            "- 이 구간에 알림이 없었다. 원인을 추측하지 말고, 값의 움직임만 설명해라.\n";
+
     public String build(GraphContext context) {
-        StringBuilder sb = new StringBuilder(INSTRUCTION);
+        boolean hasAlerts = context.hasAlerts();
+
+        StringBuilder sb = new StringBuilder(INSTRUCTION_HEAD);
+        if (hasAlerts) {
+            sb.append(REASON_ITEM);
+        }
+        sb.append(INSTRUCTION_TAIL);
+        if (!hasAlerts) {
+            sb.append(NO_REASON_RULE);
+        }
 
         sb.append("\n[입력]\n");
         sb.append("- 지표: ").append(context.metricLabel()).append('\n');
@@ -62,8 +113,11 @@ public class GraphPromptBuilder {
         sb.append("- 표본 수: ").append(context.sampleCount()).append("건\n");
 
         appendStats(sb, context);
+        appendNormalRange(sb, context);
+        appendLastReceivedAt(sb, context);
         appendTrend(sb, context);
         appendSpecies(sb, context);
+        appendAlerts(sb, context);
 
         return sb.toString();
     }
@@ -97,10 +151,43 @@ public class GraphPromptBuilder {
     }
 
     /**
+     * 도감 교집합 한 줄. <b>어종마다 반복하지 않는다</b>({@link SpeciesNote} javadoc 의 실측 근거).
+     *
+     * <p>이 줄이 없으면 모델이 "괜찮은지" 를 판단할 기준을 <b>자기 사전지식에서 지어낸다.</b>
+     * 흰동가리처럼 유명한 종은 우연히 맞지만, 덜 알려진 종에서는 조용히 틀린다.
+     *
+     * <p>암모니아·활동량은 도감에 범위가 없어 {@code null} 이고, 그래서 이 줄이 안 나간다 —
+     * 없는 기준을 "확인 안 됨" 으로 적으면 모델이 그것을 <b>이상 신호</b>로 읽는다.
+     */
+    private void appendNormalRange(StringBuilder sb, GraphContext context) {
+        if (context.normalMin() == null || context.normalMax() == null) {
+            return;
+        }
+        sb.append("- 이 어항 어종의 공통 적정 범위: ")
+                .append(PromptUnits.withUnit(context.normalMin() + " ~ " + context.normalMax(),
+                        context.unit()))
+                .append('\n');
+    }
+
+    /**
+     * 마지막 수신 시각.
+     *
+     * <p>🔴 <b>이게 없으면 죽은 센서를 현재 상태로 설명한다.</b> 2026-08-03 22:07 KST 부터
+     * 브로커가 내려가 새 값이 들어오지 않는데, 24시간 통계만 주면 모델은 그것을 <b>지금</b>
+     * 이라고 쓴다. 값이 정상 범위였다면 "현재 안정적입니다" 가 되는데, 실제로는 아무도 어항을
+     * 보고 있지 않은 상태다.
+     */
+    private void appendLastReceivedAt(StringBuilder sb, GraphContext context) {
+        sb.append("- 마지막 수신 시각: ")
+                .append(context.lastReceivedAt() == null ? UNKNOWN : context.lastReceivedAt())
+                .append('\n');
+    }
+
+    /**
      * 화면에 그려지는 버킷들.
      *
      * <p>이게 있어야 요약이 <b>사용자가 지금 보는 그림</b>과 맞는다. 24시간 통계만 주면
-     * 시간/일 토글을 바꿔도 같은 문장이 나오고, 그러면 캐시 키에 구간을 넣을 이유도 없어진다.
+     * 시간/일 토글을 바꿔도 같은 문장이 나온다.
      */
     private void appendTrend(StringBuilder sb, GraphContext context) {
         if (context.trend().isEmpty()) {
@@ -115,6 +202,7 @@ public class GraphPromptBuilder {
         }
     }
 
+    /** 종별로 실제 다른 것만 싣는다 — 이름·수량·성향·사육 메모. 범위는 위의 교집합 한 줄이 맡는다. */
     private void appendSpecies(StringBuilder sb, GraphContext context) {
         if (context.species().isEmpty()) {
             sb.append("- 사육 생물: 등록된 생물이 없습니다. 특정 어종을 가정하지 마세요.\n");
@@ -122,18 +210,95 @@ public class GraphPromptBuilder {
         }
 
         sb.append("- 사육 생물:\n");
-        for (SpeciesFacts species : context.species()) {
+        for (SpeciesNote species : context.species()) {
             sb.append("    · ").append(species.commonName());
             if (species.quantity() != null) {
                 sb.append(' ').append(species.quantity()).append("마리");
             }
-            sb.append(" — 적정 수온 ").append(range(species.tempMin(), species.tempMax(), "℃"));
-            sb.append(", 적정 pH ").append(range(species.phMin(), species.phMax(), ""));
-            sb.append(", 적정 염분 ")
-                    .append(range(species.salinityMinPpt(), species.salinityMaxPpt(),
-                            PromptUnits.SALINITY_UNIT));
+            if (species.aggression() != null) {
+                sb.append(" — 성향: ").append(species.aggression());
+            }
+            if (species.careNote() != null && !species.careNote().isBlank()) {
+                sb.append(" — 사육 메모: ").append(species.careNote());
+            }
             sb.append('\n');
         }
+    }
+
+    /**
+     * 등급 변화 흐름. <b>없으면 절 자체를 만들지 않는다.</b>
+     *
+     * <p>{@code "이 구간의 알림: 0건"} 처럼 적지 않는 이유가 두 가지다. 첫째로 지시문에서
+     * 원인을 묻지 않기로 했으니 근거 절이 있을 이유가 없다. 둘째로 <b>"0건" 이라는 글자가
+     * 문장에 새어 나온다</b> — 모델이 "알림 0건으로 안정적입니다" 라고 쓰는데, 알림이 없는 것은
+     * 센서가 조용한 것과 구분되지 않는다({@code abnormalCount} 를 {@code null} 로 두는 것과 같은 판단).
+     *
+     * <h2>줄 수가 고정이다</h2>
+     *
+     * 전이가 3건이든 50건이든 이 절은 최대 6줄이다. 근거는 {@link AlertFlow} javadoc —
+     * 전이를 다 실으면 토큰의 대부분이 목록이 되고, 최신 N건만 남기면 "언제 나빠지기
+     * 시작했나" 가 버려진다.
+     */
+    private void appendAlerts(StringBuilder sb, GraphContext context) {
+        if (!context.hasAlerts()) {
+            return;
+        }
+        AlertFlow flow = context.alerts();
+
+        sb.append("\n[알림] 최근 24시간 이 지표의 등급 변화\n");
+
+        // 3건 이하면 접을 것이 없다. 횟수·첫 전이 줄이 오히려 같은 내용을 두 번 말한다.
+        if (flow.total() > 3) {
+            sb.append("- 등급이 바뀐 횟수: ").append(flow.total()).append("회");
+            if (flow.truncated()) {
+                // 🔴 조용히 자르지 않는다. 이 표시가 없으면 모델이 상한값을 실제 횟수로 단정한다.
+                sb.append(" 이상(측정 상한에 걸려 더 있었을 수 있음)");
+            }
+            if (!flow.stageCounts().isEmpty()) {
+                sb.append(" — ").append(joinCounts(flow.stageCounts()));
+            }
+            sb.append('\n');
+
+            if (flow.first() != null) {
+                sb.append("- 처음 바뀐 시점: ");
+                appendNote(sb, flow.first(), context.unit());
+            }
+        }
+
+        sb.append(flow.total() > 3 ? "- 최근 변화:\n" : "");
+        for (AlertNote alert : flow.recent()) {
+            sb.append("    · ");
+            appendNote(sb, alert, context.unit());
+        }
+    }
+
+    /** {@code "08-03 20:55 — 위험 · 상한 초과 · 28.06 ℃"} + 개행. */
+    private void appendNote(StringBuilder sb, AlertNote alert, String unit) {
+        sb.append(alert.at()).append(" — ").append(alert.stage());
+        if (alert.direction() != null) {
+            sb.append(" · ").append(alert.direction());
+        }
+        if (alert.value() != null) {
+            sb.append(" · ").append(PromptUnits.withUnit(alert.value(), unit));
+        }
+        sb.append('\n');
+    }
+
+    /**
+     * {@code "위험 16회 · 주의 6회 · 정상 복귀 16회"}.
+     *
+     * <p>맵의 순서를 그대로 따른다 — 조립부가 위험도 순으로 넣어 두었고, 그 순서가 모델이
+     * 심각도를 읽는 순서다. 알파벳 순으로 재정렬하면 "정상" 이 맨 앞에 온다.
+     */
+    private String joinCounts(java.util.Map<String, Integer> stageCounts) {
+        StringBuilder sb = new StringBuilder();
+        stageCounts.forEach((stage, count) -> {
+            if (!sb.isEmpty()) {
+                sb.append(" · ");
+            }
+            sb.append(stage).append(' ').append(count).append('회');
+        });
+        return sb.toString();
     }
 
     // ---------------------------------------------------------------- 표기
@@ -141,12 +306,5 @@ public class GraphPromptBuilder {
     /** {@code HOUR} 는 한 칸이 1시간, {@code DAY} 는 하루다. 모델에게 영문 enum 을 보내지 않는다. */
     private String intervalLabel(String interval) {
         return "DAY".equals(interval) ? "하루 단위" : "1시간 단위";
-    }
-
-    private String range(String min, String max, String unit) {
-        if (min == null || max == null || min.isBlank() || max.isBlank()) {
-            return UNKNOWN;
-        }
-        return PromptUnits.withUnit(min + " ~ " + max, unit);
     }
 }

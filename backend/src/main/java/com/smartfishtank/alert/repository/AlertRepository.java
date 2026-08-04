@@ -1,6 +1,9 @@
 package com.smartfishtank.alert.repository;
 
 import com.smartfishtank.alert.domain.Alert;
+import com.smartfishtank.notification.entity.SensorType;
+import java.time.LocalDateTime;
+import java.util.List;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 /**
@@ -15,4 +18,55 @@ import org.springframework.data.jpa.repository.JpaRepository;
  * 전이마다 행이 하나씩 쌓이는 것이 의도된 동작이다.
  */
 public interface AlertRepository extends JpaRepository<Alert, Long> {
+
+    /**
+     * 그래프 AI 요약이 <b>원인을 물어도 되는지</b> 판단할 근거 (S15P11E205-251).
+     *
+     * <h2>왜 이 조회가 필요한가</h2>
+     *
+     * 알림이 없는 구간에 원인을 물으면 모델은 <b>없는 이상을 만들어낸다</b>
+     * ({@code GraphContext.AlertNote} javadoc). 그래서 지시문에 원인 항목을 넣을지 말지를
+     * 이 결과의 <b>빈 여부</b>로 정한다. 실제 근거로도 그대로 쓰인다.
+     *
+     * <h2>🔴 {@code sensorType} 은 {@code notification.entity} 쪽이다</h2>
+     *
+     * {@code alert.sensor_type} 이 6값({@code SALINITY} 포함)이라 {@code sensor.entity} 쪽(5값)을
+     * 쓰면 <b>컴파일은 통과하고 의미만 조용히 틀린다.</b> {@link Alert} 클래스 javadoc 참조.
+     *
+     * <h2>🔴 건수로 자르지 않는다 — 시간 창이 유일한 경계다</h2>
+     *
+     * 처음에는 최신 5건만 가져왔다. 그 상한이 위험한 이유는 <b>버려지는 쪽이 하필
+     * "언제 나빠지기 시작했나"</b> 라는 것이다. 흐름을 설명하려면 그게 가장 필요한 정보다.
+     *
+     * <p>⚠️ <b>실제 하루 전이 건수는 아직 모른다.</b> 2026-08-04 기준 {@code alert} 86행이
+     * 전부 팀의 알림 파이프라인 테스트분이고(관제탑 확인), 브로커가 2026-08-03 22:07 KST 부터
+     * 내려가 그 뒤로 새 값이 없다. 그래서 <b>이 테이블의 현재 내용을 볼륨 근거로 쓰지 않는다.</b>
+     *
+     * <p>대신 판정 모델이 말해주는 <b>상한 없음</b>이 설계 근거다. {@code alert} 한 행은
+     * 등급이 바뀐 사건 하나이고({@link Alert} javadoc), 판정은 5초마다 돈다. 값이 임계 경계
+     * 위에서 떨면 교차마다 행이 하나씩 쌓인다 — 흰동가리 수온 상한이 26.0 이고 여유폭이
+     * ±1.0 이라({@code AlertProperties}) 실제 수온이 26.0 근처를 오가는 상황은 특별하지 않다.
+     * 즉 <b>하루 3건일 수도, 50건일 수도 있고 어느 쪽인지 모른다.</b>
+     *
+     * <p>그래서 전이는 전부 가져오고 <b>프롬프트에 넣을 때 집계로 접는다</b>
+     * ({@code GraphContext.AlertFlow}). 이 구조는 <b>양쪽 극단에서 다 맞는다</b> —
+     * 3건이면 그 3건을 그대로 보여주고, 50건이면 "50회 중 위험 20회" 로 접는다.
+     * 접는 책임이 조회가 아니라 조립에 있어야 정확한 횟수를 말할 수 있다.
+     *
+     * <h2>{@code Top200} 은 안전망이다</h2>
+     *
+     * 정상 동작에서 닿을 값이 아니다. 이 상한이 있는 이유는 센서가 임계 위에서 초 단위로
+     * 요동칠 때 한 요청이 수천 행을 읽는 것을 막기 위해서다.
+     * <b>최신순으로 자르는 것이 의도다</b> — 잘려야 한다면 "지금 상태" 를 남기는 편이 낫다.
+     * 상한에 닿으면 호출부가 로그를 남기고 프롬프트에도 "이상" 으로 표시한다(조용히 자르지 않는다).
+     *
+     * <p>회복 알림({@code stage=NORMAL})도 걸러내지 않는다 — 그것이 있다는 것은 그 구간에
+     * 실제로 이상이 있었다가 <b>돌아왔다</b>는 뜻이고, 흐름에서 가장 중요한 정보다.
+     *
+     * @param from 포함 하한, {@code to} 포함 상한. 24시간 창이라 경계 한 건의 포함 여부는 의미가 없다.
+     *             🔴 둘 다 <b>서버 시각(UTC)</b> 이다 — 기기 시계는 +9시간 어긋나 있어
+     *             시간 판단에 쓰지 않는다
+     */
+    List<Alert> findTop200ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+            Long tankId, SensorType sensorType, LocalDateTime from, LocalDateTime to);
 }
