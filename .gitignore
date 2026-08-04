@@ -10,6 +10,9 @@ __pycache__/
 *.pyc
 .venv/
 venv/
+
+# 로컬 하드웨어 전달용 압축본(시크릿·보정값 포함 가능)
+/smartFishTank_HW.zip
 # OS/IDE
 .DS_Store
 .idea/

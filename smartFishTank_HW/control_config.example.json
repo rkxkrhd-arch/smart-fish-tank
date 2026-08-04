@@ -1,8 +1,8 @@
 {
   "autoControl": {
-    "temperature": false,
-    "ph": false,
-    "ammonia": false,
-    "waterLevel": false
+    "water": true,
+    "cooler": true,
+    "air": true,
+    "feeder": true
   }
 }

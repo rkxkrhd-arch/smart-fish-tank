@@ -14,5 +14,8 @@
       "ALARM": null,
       "TOXIC": null
     }
+  },
+  "feeder": {
+    "gramsPerSecond": 0.2
   }
 }
