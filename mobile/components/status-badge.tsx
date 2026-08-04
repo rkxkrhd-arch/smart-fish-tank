@@ -1,10 +1,20 @@
 import { StyleSheet, View } from "react-native";
 
 import { Text } from "@/components/text";
-import { AlertStage, ALERT_STAGE_STYLE } from "@/constants/alert-stage";
+import {
+  AlertStage,
+  ALERT_STAGE_STYLE,
+  UNKNOWN_STAGE_STYLE,
+} from "@/constants/alert-stage";
 
-export function StatusBadge({ stage }: { stage: AlertStage }) {
-  const cfg = ALERT_STAGE_STYLE[stage];
+/**
+ * 상태 뱃지.
+ *
+ * `stage` 가 `null` 이면 **값을 못 받은 것**이다. 그때 "정상" 으로 그리면 안 된다 —
+ * 센서가 죽어 있는데 화면이 괜찮다고 말하는 상태가 되고, 그건 위험한 방향의 거짓말이다.
+ */
+export function StatusBadge({ stage }: { stage: AlertStage | null }) {
+  const cfg = stage === null ? UNKNOWN_STAGE_STYLE : ALERT_STAGE_STYLE[stage];
 
   return (
     <View style={[styles.badge, { backgroundColor: cfg.tint }]}>

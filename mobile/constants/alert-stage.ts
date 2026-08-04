@@ -44,6 +44,21 @@ export const ALERT_STAGE_STYLE: Record<AlertStage, StageStyle> = {
   DANGER: { tint: "#ffe7e7", accent: "#b00c0c", label: "위험" },
 };
 
+/**
+ * 값이 없을 때 쓰는 표시.
+ *
+ * 🔴 **{@link ALERT_STAGE_STYLE} 에 넣지 않는다.** 이건 단계가 아니라 "모른다" 다.
+ *    표에 끼워 넣으면 서버가 보내는 stage 값과 섞여, 서버가 보낸 적 없는 단계를
+ *    보낸 것처럼 읽히게 된다.
+ *
+ * 색은 theme 의 offTint·offIcon 과 같다. 이 파일이 다른 단계도 리터럴로 두고 있어 맞춘다.
+ */
+export const UNKNOWN_STAGE_STYLE: StageStyle = {
+  tint: "#f2f2f4",
+  accent: "#9b9b9c",
+  label: "—",
+};
+
 /** 종류별 아이콘. 알림 목록·상세에서 쓴다. */
 export const ALERT_TYPE_ICON: Record<AlertType, keyof typeof Ionicons.glyphMap> = {
   TEMPERATURE: "thermometer-outline",
@@ -60,7 +75,7 @@ export const ALERT_TYPE_ICON: Record<AlertType, keyof typeof Ionicons.glyphMap> 
 /** 종류별 한글 이름. 알림 화면 상단 필터 탭에 쓴다. */
 export const ALERT_TYPE_LABEL: Record<AlertType, string> = {
   TEMPERATURE: "수온",
-  SALINITY: "염분",
+  SALINITY: "염도",
   PH: "pH",
   AMMONIA: "암모니아",
   WATER_LEVEL: "수위",
