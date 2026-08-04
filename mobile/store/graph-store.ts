@@ -20,17 +20,34 @@ import { getSensorTankId, getUserId } from "@/lib/storage";
  * 화면 컴포넌트가 아니라 모듈 레벨에 두는 이유 — 화면 안 useState 에 두면
  * 다른 탭으로 갔다 오는 순간 캐시가 날아간다.
  *
- * ⚠️ summary 는 interval 과 무관하게 항상 지난 24시간이다.
- *    그래서 캐시 키가 metric 하나뿐이다. history 와 aiSummary 는 metric+interval 로 나눈다.
+ * ⚠️ summary 와 aiSummary 는 캐시 키가 **metric 하나**다. history 만 metric+interval 로 나눈다.
+ *    summary 는 서버가 언제나 24시간으로 주기 때문이고, aiSummary 는 아래를 참고.
  *
  * 🔴 aiSummary 는 refreshGraph 에 넣지 않는다.
  *    refreshGraph 는 Promise.all 을 await 한 뒤 한 번에 setState 하므로, 여기에 AI 호출을
- *    끼우면 지표 3개 × 구간 2개 = 6건이 다 끝날 때까지 **그래프가 아예 안 그려진다.**
+ *    끼우면 지표 3개가 다 끝날 때까지 **그래프가 아예 안 그려진다.**
  *    서버가 엔드포인트를 분리해도 FE 에서 다시 묶이면 의미가 없다.
- *    그래서 AI 요약만 지연 로딩이다 — 탭을 볼 때 그 조합 하나만 받는다.
+ *    그래서 AI 요약만 지연 로딩이다 — 탭을 볼 때 그 지표 하나만 받는다.
  */
 
 type HistoryKey = `${GraphMetric}:${GraphInterval}`;
+
+/**
+ * AI 요약을 만들 때 서버에 보내는 구간. **고정값이다.**
+ *
+ * 🔴 서버는 interval 에 따라 다른 문장을 만든다(화면에 그려진 버킷을 보고 쓰기 때문).
+ *    그래도 FE 는 **지표당 하나만** 받아 시간/일 양쪽에 같은 문장을 쓴다(2026-08-04 결정).
+ *
+ *    이유 — 토글을 누를 때마다 모델 호출이 새로 나가면 2~5초짜리 요청이 왕복하고,
+ *    같은 지표를 보는데 문장이 계속 바뀌어 사용자가 값이 변한 줄로 읽는다.
+ *
+ *    HOUR 인 이유는 화면 기본 구간이 시간이라서다(graph.tsx 의 `useState<RangeId>("hour")`).
+ *    사용자가 가장 먼저 보는 화면과 문장이 일치한다.
+ *
+ * ⚠️ 대신 일 단위로 보는 동안에는 문장이 시간 단위 버킷을 근거로 한 것이다.
+ *    통계 바(24시간 고정)와 같은 성격의 어긋남이고, 그쪽이 이미 그렇게 동작한다.
+ */
+const AI_SUMMARY_INTERVAL: GraphInterval = "HOUR";
 
 /** 네트워크·서버 자체가 죽었을 때. 서버는 모델 실패도 200 + 문구로 주므로 여기까지 오는 일은 드물다. */
 const AI_UNREACHABLE =
@@ -39,17 +56,17 @@ const AI_UNREACHABLE =
 type State = {
   history: Partial<Record<HistoryKey, GraphHistory>>;
   summary: Partial<Record<GraphMetric, GraphSummary>>;
-  /** metric+interval 조합별 AI 요약 문장. 앱이 켜져 있는 동안 조합당 한 번만 받는다. */
-  aiSummary: Partial<Record<HistoryKey, string>>;
-  /** 지금 요청이 나가 있는 조합. 같은 조합을 두 번 부르지 않으려고 둔다. */
-  aiPending: Partial<Record<HistoryKey, true>>;
+  /** 지표별 AI 요약 문장. 앱이 켜져 있는 동안 지표당 한 번만 받는다. 구간은 공유한다. */
+  aiSummary: Partial<Record<GraphMetric, string>>;
+  /** 지금 요청이 나가 있는 지표. 같은 지표를 두 번 부르지 않으려고 둔다. */
+  aiPending: Partial<Record<GraphMetric, true>>;
   /**
-   * 받아보려 했는데 못 받은 조합.
+   * 받아보려 했는데 못 받은 지표.
    *
    * 🔴 이게 없으면 **아직 시작 안 한 것**과 **실패한 것**을 구별할 수 없다. 그러면 첫 렌더에서
    *    "불러올 수 없습니다" 가 잠깐 떴다가 "만들고 있어요" 로 바뀌는 깜빡임이 생긴다.
    */
-  aiFailed: Partial<Record<HistoryKey, true>>;
+  aiFailed: Partial<Record<GraphMetric, true>>;
   /** 마지막으로 서버에서 받아온 시각. 화면에 "마지막 갱신"으로 보여준다. */
   updatedAt: number | null;
   loading: boolean;
@@ -154,47 +171,43 @@ async function refreshGraph(): Promise<void> {
  *
  * 🔴 실패하면 문구를 캐시하지 않는다. 캐시하면 앱을 다시 켜기 전까지 재시도할 방법이 없다.
  */
-async function ensureAiSummary(
-  metric: GraphMetric,
-  interval: GraphInterval,
-): Promise<void> {
-  const key = `${metric}:${interval}` as HistoryKey;
-  if (state.aiSummary[key] || state.aiPending[key]) return;
+async function ensureAiSummary(metric: GraphMetric): Promise<void> {
+  if (state.aiSummary[metric] || state.aiPending[metric]) return;
 
-  markAiPending(key, true);
+  markAiPending(metric, true);
 
   const [userId, tankId] = await Promise.all([getUserId(), getSensorTankId()]);
   if (userId === null || tankId === null) {
     // 저장된 어항 번호가 없다. 온보딩을 안 거쳤다는 뜻이라 다시 불러도 같다.
-    markAiFailed(key, true);
-    markAiPending(key, false);
+    markAiFailed(metric, true);
+    markAiPending(metric, false);
     return;
   }
 
-  const result = await getGraphAiSummary(userId, tankId, metric, interval);
+  const result = await getGraphAiSummary(
+    userId,
+    tankId,
+    metric,
+    AI_SUMMARY_INTERVAL,
+  );
 
   // 성공했을 때만 캐시한다. 서버는 모델을 못 불러도 200 + 고정 문구를 주므로,
   // 여기서 null 인 것은 네트워크가 끊긴 경우다 — 그건 다시 시도할 값이 있다.
   if (result) {
-    setState({ aiSummary: { ...state.aiSummary, [key]: result.summary } });
+    setState({ aiSummary: { ...state.aiSummary, [metric]: result.summary } });
   }
-  markAiFailed(key, result === null);
-  markAiPending(key, false);
+  markAiFailed(metric, result === null);
+  markAiPending(metric, false);
 }
 
 /** 새로고침 버튼용. 캐시를 버리고 다시 받는다. */
-async function refreshAiSummary(
-  metric: GraphMetric,
-  interval: GraphInterval,
-): Promise<void> {
-  const key = `${metric}:${interval}` as HistoryKey;
-
+async function refreshAiSummary(metric: GraphMetric): Promise<void> {
   const next = { ...state.aiSummary };
-  delete next[key];
+  delete next[metric];
   setState({ aiSummary: next });
-  markAiFailed(key, false);
+  markAiFailed(metric, false);
 
-  await ensureAiSummary(metric, interval);
+  await ensureAiSummary(metric);
 }
 
 /**
@@ -203,22 +216,22 @@ async function refreshAiSummary(
  * 매번 최신 state 에서 복사하는 이유 — 두 조합이 동시에 나가 있을 때 오래된 사본을 쓰면
  * 나중에 끝난 쪽이 먼저 끝난 쪽의 pending 을 되살린다.
  */
-function markAiPending(key: HistoryKey, pending: boolean) {
+function markAiPending(metric: GraphMetric, pending: boolean) {
   const next = { ...state.aiPending };
   if (pending) {
-    next[key] = true;
+    next[metric] = true;
   } else {
-    delete next[key];
+    delete next[metric];
   }
   setState({ aiPending: next });
 }
 
-function markAiFailed(key: HistoryKey, failed: boolean) {
+function markAiFailed(metric: GraphMetric, failed: boolean) {
   const next = { ...state.aiFailed };
   if (failed) {
-    next[key] = true;
+    next[metric] = true;
   } else {
-    delete next[key];
+    delete next[metric];
   }
   setState({ aiFailed: next });
 }
@@ -243,11 +256,11 @@ export function useGraphStore() {
    * 🔴 아직 못 받았어도 **빈 문자열을 돌려주지 않는다.** 빈 카드는 실패가 성공처럼 보이는
    *    화면이다. 받는 중이면 그렇다고 말하고, 못 받았으면 다시 시도하라고 말한다.
    */
+  /** 지표 하나에 문장 하나. 시간/일 토글은 이 값을 바꾸지 않는다. */
   const aiSummaryOf = useCallback(
-    (metric: GraphMetric, interval: GraphInterval) => {
-      const key = `${metric}:${interval}` as HistoryKey;
-      if (snapshot.aiSummary[key]) return snapshot.aiSummary[key]!;
-      if (snapshot.aiFailed[key]) return AI_UNREACHABLE;
+    (metric: GraphMetric) => {
+      if (snapshot.aiSummary[metric]) return snapshot.aiSummary[metric]!;
+      if (snapshot.aiFailed[metric]) return AI_UNREACHABLE;
       // 요청 중이거나 아직 시작 전이다. 둘 다 곧 채워지므로 같은 문장을 쓴다.
       return "AI 요약을 만들고 있어요…";
     },
