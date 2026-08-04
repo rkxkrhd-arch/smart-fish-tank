@@ -4,7 +4,9 @@ import java.math.BigDecimal;
 import java.time.LocalTime;
 
 /**
- * 급여 설정. {@code tank_setting} 의 {@code feed_time}·{@code feed_amount_g}·{@code feed_active} 다.
+ * 급여 설정. {@code tank_setting} 의 {@code feed_time}·{@code feed_amount_g}·
+ * {@code auto_control_feed} 다({@code feed_active} 였던 것을 {@code V20260805_252} 가 개명했다 —
+ * 대시보드가 장치 네 칸을 하나의 자동제어 기준으로 읽기 때문이다).
  *
  * <h2>왜 {@code tank_setting} 인가 (S15P11E205-249)</h2>
  *
