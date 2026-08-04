@@ -27,8 +27,32 @@ public final class WaterLevelGeometry {
     /** 아래 접점(GP8 · {@code tankNormal})의 바닥 기준 높이. ⚠️ HW 실측 대기 중인 임시값. */
     public static final BigDecimal LOWER_CONTACT_CM = new BigDecimal("12.0");
 
-    /** 위 접점(GP9 · {@code tankAbnormal})의 바닥 기준 높이. ⚠️ HW 실측 대기 중인 임시값. */
-    public static final BigDecimal UPPER_CONTACT_CM = new BigDecimal("16.0");
+    /**
+     * 위 접점(GP9 · {@code tankAbnormal})의 바닥 기준 높이. ⚠️ HW 실측 대기 중인 임시값.
+     *
+     * <h2>🔴 16.0 → 16.5 (2026-08-04 · S15P11E205-248)</h2>
+     *
+     * <p><b>물리적 근거로 바꾼 것이 아니다.</b> 판정 도달 범위 때문이다 — 이 사실을 지우지 마라.
+     *
+     * <p>16.0 이면 세 수위 상태가 <b>두 단계</b>로 뭉개진다. 기준 염도 30.56 ppt(SG 1.023) 기준:
+     * <pre>
+     * UPPER 16.0 (r=1.333)          UPPER 16.5 (r=1.375)
+     *   OVERFILL  26.74  정상  ←      OVERFILL  26.39  주의(낮음) ✅
+     *   NORMAL    30.56  정상          NORMAL    30.56  정상       ✅
+     *   LOW       35.65  위험          LOW       36.29  위험(높음) ✅
+     * </pre>
+     * 과수위가 정상 하한(26.60)에서 <b>0.14 ppt</b> 밖에 안 떨어져 정상 수위와 같은 단계로 나왔다.
+     * 그러면 화면에서 두 상태를 구분할 수 없고, baseline 이 조금만 흔들려도 판정이 뒤집힌다.
+     *
+     * <p>결과를 정하는 것은 절대 높이가 아니라 <b>두 접점의 비 {@code r = UPPER/LOWER}</b> 하나다
+     * ({@link #BASELINE_LEVEL_CM} 이 중점이므로 배수가 {@code (1+r)/2} 와 {@code (1+1/r)/2} 로 정리된다).
+     * {@code r} 이 1.35~1.64 면 세 단계가 모두 점등된다. 1.333 은 그 아래로 0.017 모자랐다.
+     *
+     * <p><b>HW 실측이 오면 그 값으로 교체한다.</b> 그때 {@code r} 이 1.35 미만이면 이 상수를
+     * 다시 만지지 말고 여유폭({@code AlertProperties.margin.salinity}, 현재 2.0 ppt) 쪽을 조정할 것 —
+     * 그쪽은 원래 우리가 소유한 판정 파라미터고, 접점 높이는 하드웨어 사실이다.
+     */
+    public static final BigDecimal UPPER_CONTACT_CM = new BigDecimal("16.5");
 
     /**
      * {@code baseline_at} 시점의 수위. ⚠️ HW 실측 대기 중인 임시값.
@@ -40,8 +64,18 @@ public final class WaterLevelGeometry {
      *
      * <p>임시값을 두 접점의 중점으로 잡았다. 그래서 {@link TankLevelState#NORMAL} 상태의
      * 추정 염도가 정확히 baseline 과 같아진다 — 임시값이 결과를 왜곡하지 않는 가장 중립적인 선택이다.
+     *
+     * <p>🔴 <b>이 값은 {@link #LOWER_CONTACT_CM}·{@link #UPPER_CONTACT_CM} 의 중점이어야 한다.</b>
+     * 둘 중 하나를 고치면 여기도 함께 고쳐야 한다. 안 그러면 정상 수위에서 추정 염도가
+     * baseline 과 어긋나고, 그건 <b>"관측한 값을 관측한 그대로 돌려주지 않는"</b> 상태다.
+     * 14.0 → 14.25 (2026-08-04, {@code UPPER} 16.0 → 16.5 에 맞춤 · {@code S15P11E205-248}).
+     *
+     * <p>중점 계산을 상수 대신 식으로 두지 않은 이유 — 이 값의 의미는
+     * "baseline 시점의 실제 수위" 이고 중점은 <b>그것을 모를 때의 대체값</b>일 뿐이다.
+     * 식으로 두면 {@code tank_setting.baseline_water_level} 을 실제로 채우는 날
+     * "왜 중점이어야 하지" 라는 잘못된 제약이 남는다.
      */
-    public static final BigDecimal BASELINE_LEVEL_CM = new BigDecimal("14.0");
+    public static final BigDecimal BASELINE_LEVEL_CM = new BigDecimal("14.25");
 
     /** 나눗셈 결과 자리수. {@code sensor_reading.value} 가 {@code DECIMAL(10,4)} 라 맞춘다. */
     private static final int SCALE = 4;

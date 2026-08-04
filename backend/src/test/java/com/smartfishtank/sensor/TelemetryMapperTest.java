@@ -10,6 +10,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Map;
@@ -303,5 +304,158 @@ class TelemetryMapperTest {
         assertThat(p.sequence()).isNull();
         assertThat(p.ammonia()).isNull();
         assertThat(p.waterLevel()).isNull();
+    }
+
+    // =====================================================================
+    // 7. 염분 파생행 (S15P11E205-248)
+    //
+    //    하드웨어에 염도 센서가 없다 — topics.py TELEMETRY_FIELDS 에 salinity 가 없다.
+    //    이 행만 payload 에 대응 필드가 없고, 같은 payload 의 waterLevel 과
+    //    저장된 기준값에서 증발 보존으로 역산된다.
+    // =====================================================================
+
+    /** SG 1.023 을 ppt 로 환산한 값. 온보딩 기본값이 실제로 이 값으로 저장된다. */
+    private static final BigDecimal BASELINE_PPT = new BigDecimal("30.5600");
+
+    private List<SensorReading> mapWithBaseline(String json, BigDecimal baselinePpt) throws Exception {
+        return TelemetryMapper.toReadings(
+                om.readValue(json, TelemetryPayload.class), TANK_ID, RECEIVED_AT, baselinePpt);
+    }
+
+    /** 두 접점이 모두 잠긴 상태 = 과수위. 물이 많아 염도가 기준보다 낮다. */
+    private static final String 과수위 = """
+            {"sequence":1,"measuredAt":"2026-07-29T23:23:27+09:00","temperature":25.0,
+             "waterLevel":{"tankNormal":true,"tankAbnormal":true,"freshwaterAvailable":true}}""";
+
+    /** 아래만 잠긴 상태 = 정상. 대표 높이가 baseline 과 같아 염도가 기준 그대로다. */
+    private static final String 정상수위 = """
+            {"sequence":1,"measuredAt":"2026-07-29T23:23:27+09:00","temperature":25.0,
+             "waterLevel":{"tankNormal":true,"tankAbnormal":false,"freshwaterAvailable":true}}""";
+
+    /** 둘 다 노출 = 저수위. 증발이 진행돼 염도가 기준보다 높다. */
+    private static final String 저수위 = """
+            {"sequence":1,"measuredAt":"2026-07-29T23:23:27+09:00","temperature":25.0,
+             "waterLevel":{"tankNormal":false,"tankAbnormal":false,"freshwaterAvailable":true}}""";
+
+    /** 아래 노출인데 위 잠김 = 물리적으로 불가능. 센서 고장이다. */
+    private static final String 고장 = """
+            {"sequence":1,"measuredAt":"2026-07-29T23:23:27+09:00","temperature":25.0,
+             "waterLevel":{"tankNormal":false,"tankAbnormal":true,"freshwaterAvailable":true}}""";
+
+    @Test
+    @DisplayName("기준값이 있으면 SALINITY 행이 생긴다 — 단위는 ppt")
+    void 염분_행_생성() throws Exception {
+        Map<SensorType, SensorReading> rows = byType(mapWithBaseline(정상수위, BASELINE_PPT));
+
+        assertThat(rows).containsKey(SensorType.SALINITY);
+
+        SensorReading salinity = rows.get(SensorType.SALINITY);
+        assertThat(salinity.getUnit())
+                .as("ppt 여야 한다 — SG 면 marine_species(26.60~33.20) 와 비교가 성립하지 않는다")
+                .isEqualTo("ppt");
+        assertThat(salinity.getStatus())
+                .as("측정값이 아니라 파생값이라는 표시")
+                .isEqualTo("DERIVED");
+    }
+
+    @Test
+    @DisplayName("🔴 기준값이 null 이면 SALINITY 행을 만들지 않는다 — 0 으로 채우면 알림까지 나간다")
+    void 기준값_없으면_행_없음() throws Exception {
+        assertThat(byType(mapWithBaseline(정상수위, null)))
+                .doesNotContainKey(SensorType.SALINITY);
+    }
+
+    @Test
+    @DisplayName("기존 3-인자 오버로드는 SALINITY 를 만들지 않는다 — 프로덕션은 4-인자를 쓴다")
+    void 오버로드_호환() throws Exception {
+        assertThat(byType(map(정상수위)))
+                .doesNotContainKey(SensorType.SALINITY);
+    }
+
+    @Test
+    @DisplayName("정상 수위에서는 기준값이 그대로 나온다 — 대표 높이가 baseline 과 같다")
+    void 정상수위_기준값_유지() throws Exception {
+        // WaterLevelGeometry: NORMAL 대표높이 = (12.0+16.5)/2 = 14.25 = BASELINE_LEVEL_CM
+        // S1 = S0 × 14.25/14.25 = S0
+        //
+        // 🔴 이 줄이 접점 상수를 고칠 때의 안전망이다. LOWER·UPPER 중 하나만 바꾸고
+        //    BASELINE_LEVEL_CM 을 안 맞추면 여기가 깨진다 — 정상 수위인데 염도가
+        //    baseline 과 다르게 나오는 상태를 조용히 통과시키지 않는다.
+        assertThat(byType(mapWithBaseline(정상수위, BASELINE_PPT)).get(SensorType.SALINITY).getValue())
+                .isEqualByComparingTo("30.5600");
+    }
+
+    @Test
+    @DisplayName("저수위에서는 염도가 올라간다 — 물이 줄어도 소금은 남는다")
+    void 저수위_농축() throws Exception {
+        // S1 = 30.56 × 14.25/12.0 = 36.2900
+        BigDecimal ppt = byType(mapWithBaseline(저수위, BASELINE_PPT)).get(SensorType.SALINITY).getValue();
+
+        assertThat(ppt).isGreaterThan(BASELINE_PPT);
+        assertThat(ppt).isEqualByComparingTo("36.2900");
+    }
+
+    @Test
+    @DisplayName("과수위에서는 염도가 내려간다 — 물이 늘어 희석된다")
+    void 과수위_희석() throws Exception {
+        // S1 = 30.56 × 14.25/16.5 = 26.3927
+        BigDecimal ppt = byType(mapWithBaseline(과수위, BASELINE_PPT)).get(SensorType.SALINITY).getValue();
+
+        assertThat(ppt).isLessThan(BASELINE_PPT);
+        assertThat(ppt).isEqualByComparingTo("26.3927");
+    }
+
+    @Test
+    @DisplayName("🔴 세 수위 상태가 서로 다른 판정 단계로 갈라진다 — 뭉개지면 화면에서 구분되지 않는다")
+    void 세_상태가_세_단계로_갈라진다() throws Exception {
+        // 도감 26.60~33.20 ppt + 여유폭 2.0(AlertProperties.margin.salinity) 기준
+        //   위험(낮음) < 24.60 | 주의(낮음) 24.60~26.60 | 정상 26.60~33.20
+        //   주의(높음) 33.20~35.20 | 위험(높음) > 35.20
+        //
+        // 이 테스트가 UPPER_CONTACT_CM 16.0 → 16.5 조정의 근거를 고정한다.
+        // 16.0 이면 과수위가 26.74 로 나와 정상 구간에 들어가고, 정상 수위와 같은 단계가 된다.
+        BigDecimal 과 = byType(mapWithBaseline(과수위, BASELINE_PPT)).get(SensorType.SALINITY).getValue();
+        BigDecimal 정 = byType(mapWithBaseline(정상수위, BASELINE_PPT)).get(SensorType.SALINITY).getValue();
+        BigDecimal 저 = byType(mapWithBaseline(저수위, BASELINE_PPT)).get(SensorType.SALINITY).getValue();
+
+        assertThat(과).as("과수위 — 주의(낮음) 구간 [24.60, 26.60)")
+                .isGreaterThanOrEqualTo(new BigDecimal("24.60"))
+                .isLessThan(new BigDecimal("26.60"));
+        assertThat(정).as("정상 수위 — 정상 구간 [26.60, 33.20]")
+                .isGreaterThanOrEqualTo(new BigDecimal("26.60"))
+                .isLessThanOrEqualTo(new BigDecimal("33.20"));
+        assertThat(저).as("저수위 — 위험(높음) 구간 (35.20, ∞)")
+                .isGreaterThan(new BigDecimal("35.20"));
+    }
+
+    @Test
+    @DisplayName("🔴 센서 고장이면 SALINITY 행을 만들지 않는다 — 대표 높이를 고를 수 없다")
+    void 고장이면_행_없음() throws Exception {
+        Map<SensorType, SensorReading> rows = byType(mapWithBaseline(고장, BASELINE_PPT));
+
+        assertThat(rows).doesNotContainKey(SensorType.SALINITY);
+        // 다만 WATER_LEVEL 행은 남아야 한다 — 고장 자체가 관측 결과다.
+        assertThat(rows.get(SensorType.WATER_LEVEL).getStatus()).isEqualTo("SENSOR_FAULT");
+    }
+
+    @Test
+    @DisplayName("두 접점 중 하나라도 null 이면 SALINITY 행을 만들지 않는다")
+    void 접점_결측이면_행_없음() throws Exception {
+        String 접점하나 = """
+                {"sequence":1,"measuredAt":"2026-07-29T23:23:27+09:00","temperature":25.0,
+                 "waterLevel":{"tankNormal":true,"tankAbnormal":null,"freshwaterAvailable":true}}""";
+
+        assertThat(byType(mapWithBaseline(접점하나, BASELINE_PPT)))
+                .doesNotContainKey(SensorType.SALINITY);
+    }
+
+    @Test
+    @DisplayName("waterLevel 자체가 없으면 SALINITY 행을 만들지 않는다")
+    void 수위_없으면_행_없음() throws Exception {
+        String 수위없음 = """
+                {"sequence":1,"measuredAt":"2026-07-29T23:23:27+09:00","temperature":25.0}""";
+
+        assertThat(byType(mapWithBaseline(수위없음, BASELINE_PPT)))
+                .doesNotContainKey(SensorType.SALINITY);
     }
 }
