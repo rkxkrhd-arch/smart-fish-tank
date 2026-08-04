@@ -100,7 +100,21 @@ abstract class AlertQueryTestSupport {
     }
 
     /**
-     * 수질 알림 하나.
+     * 수질 알림 하나. <b>그 어항 구성원 전원에게 배달까지 한다</b>(S15P11E205-253).
+     *
+     * <h2>🔴 배달을 함께 하는 이유</h2>
+     *
+     * 조회가 {@code alert_delivery} 를 {@code INNER JOIN} 하므로, {@code alert} 행만 넣으면
+     * <b>목록·배지·전체읽기·전체삭제가 전부 0건</b>이 된다. 운영에서는
+     * {@code AlertRecorder} 가 저장과 배달을 한 메서드로 묶어 두 곳이 갈라지지 않게 하는데,
+     * 픽스처가 그것을 흉내내지 않으면 테스트가 <b>실제와 다른 세계</b>를 만든다.
+     *
+     * <p>여기서는 설정을 보지 않고 전원에게 배달한다({@code fanOutToAllMembers} 와 같은 모양).
+     * 설정이 걸리는 경로는 실제 {@code AlertDeliveryRepository} 로 검증한다
+     * ({@code AlertDeliveryApiTest}) — 픽스처가 그 SQL 을 흉내내면 검증할 대상이 사라진다.
+     *
+     * <p>배달 없는 상황(가입 전 알림 · 설정을 끈 종류)이 필요하면
+     * {@link #insertAlertWithoutDelivery} 를 쓴다.
      *
      * @param triggeredAt <b>UTC</b> 로 넣는다. 응답에서 {@code +09:00} 으로 변환되는지 보려면
      *                    저장값이 UTC 라는 전제가 지켜져야 한다
@@ -108,6 +122,25 @@ abstract class AlertQueryTestSupport {
     protected long insertAlert(long tankId, String sensorType, String severity, String stage,
                                String direction, String message, LocalDateTime triggeredAt,
                                BigDecimal measuredValue) {
+        long alertId = insertAlertWithoutDelivery(tankId, sensorType, severity, stage, direction,
+                message, triggeredAt, measuredValue);
+        deliverToAllMembers(alertId, tankId);
+        return alertId;
+    }
+
+    /**
+     * {@code alert} 행만 만든다. <b>아무에게도 배달되지 않는다.</b>
+     *
+     * <pre>
+     * 가입 전에 발생한 알림          알림 → 그 뒤에 구성원 추가
+     * 설정을 꺼 둔 종류              배달 대상에서 빠진 상태
+     * </pre>
+     *
+     * 두 경우 모두 목록·배지에서 빠지고 <b>상세는 열린다</b>(그 판단은 {@code findById} 참고).
+     */
+    protected long insertAlertWithoutDelivery(long tankId, String sensorType, String severity,
+                                              String stage, String direction, String message,
+                                              LocalDateTime triggeredAt, BigDecimal measuredValue) {
         jdbc.update("""
                 INSERT INTO alert (tank_id, alert_type, sensor_type, severity, stage, direction,
                                    status, message, triggered_at, last_alert_at, created_at,
@@ -116,6 +149,20 @@ abstract class AlertQueryTestSupport {
                 """, tankId, sensorType, severity, stage, direction, message,
                 triggeredAt, triggeredAt, triggeredAt, measuredValue);
         return lastId();
+    }
+
+    /** 그 어항 구성원 전원에게 배달한다. 설정을 보지 않는다. */
+    protected int deliverToAllMembers(long alertId, long tankId) {
+        return jdbc.update("""
+                INSERT INTO alert_delivery (user_id, alert_id)
+                SELECT tm.user_id, ? FROM tank_member tm WHERE tm.tank_id = ?
+                """, alertId, tankId);
+    }
+
+    /** 한 사람에게만 배달한다. "A 는 받고 B 는 못 받은" 상황을 만들 때 쓴다. */
+    protected void deliverTo(long alertId, long userId) {
+        jdbc.update("INSERT INTO alert_delivery (user_id, alert_id) VALUES (?, ?)",
+                userId, alertId);
     }
 
     /** 수온 위험 알림. 값과 시각만 다르게 여러 건 만들 때 쓴다. */
@@ -147,9 +194,24 @@ abstract class AlertQueryTestSupport {
         return LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
     }
 
+    /**
+     * 읽음 처리된 배달 행 수.
+     *
+     * <p>{@code -253} 에서 {@code alert_read} 행 수 → {@code read_at} 이 채워진 배달 행 수로
+     * 바뀌었다. 뜻은 그대로다 — <b>몇 사람이 이 알림을 읽었나.</b>
+     * 옛 테이블은 롤백 대비로 남아 있을 뿐 아무도 쓰지 않는다.
+     */
     protected long countReadRows(long alertId) {
         return jdbc.queryForObject(
-                "SELECT COUNT(*) FROM alert_read WHERE alert_id = ?", Long.class, alertId);
+                "SELECT COUNT(*) FROM alert_delivery WHERE alert_id = ? AND read_at IS NOT NULL",
+                Long.class, alertId);
+    }
+
+    /** 숨김 처리된 배달 행 수. {@link #countReadRows} 와 같은 이유로 축이 바뀌었다. */
+    protected long countHiddenRows(long alertId) {
+        return jdbc.queryForObject(
+                "SELECT COUNT(*) FROM alert_delivery WHERE alert_id = ? AND hidden_at IS NOT NULL",
+                Long.class, alertId);
     }
 
     private long lastId() {

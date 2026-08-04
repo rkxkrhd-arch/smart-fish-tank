@@ -5,7 +5,6 @@ import com.smartfishtank.alert.domain.AlertDirection;
 import com.smartfishtank.alert.domain.JudgeState;
 import com.smartfishtank.alert.domain.Stage;
 import com.smartfishtank.alert.domain.ThresholdBand;
-import com.smartfishtank.alert.repository.AlertRepository;
 import com.smartfishtank.notification.dto.AlertNotification;
 import com.smartfishtank.notification.entity.NotificationType;
 import com.smartfishtank.notification.entity.Severity;
@@ -14,6 +13,7 @@ import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.entity.SensorType;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -63,12 +63,23 @@ class AlertPipelineTest {
 
     private SpeciesThresholdResolver resolver;
     private JudgeStateStore stateStore;
-    private AlertRepository alertRepository;
+    private AlertRecorder alertRecorder;
     private AlertNotifier notifier;
     private AlertPipeline pipeline;
 
     /** mock 뒤에 붙는 실제 저장소. 연속 투입에서 상태가 이어져야 한다. */
     private Map<SensorType, JudgeState> state;
+
+    /**
+     * 나간 알림을 <b>부른 순서 그대로</b> 모은다.
+     *
+     * <p>-253 이후 발송 진입점이 둘이다 — 전이는 {@code notifyDelivered}(배달 행에서 대상을
+     * 뽑는다), 지속은 {@code notifyTankMembers}(alert 행이 없어 배달 행도 없다).
+     * ArgumentCaptor 는 메서드별이라 두 목록을 합치면 <b>순서를 잃는다</b>.
+     * "지속 알림이 직전 전이의 alertId 를 재사용한다" 같은 검증이 순서에 의존해서
+     * 여기서 직접 모은다.
+     */
+    private List<AlertNotification> sent;
 
     private int sequence;
     private long savedAlertId;
@@ -77,13 +88,19 @@ class AlertPipelineTest {
     void setUp() {
         resolver = mock(SpeciesThresholdResolver.class);
         stateStore = mock(JudgeStateStore.class);
-        alertRepository = mock(AlertRepository.class);
+        alertRecorder = mock(AlertRecorder.class);
         notifier = mock(AlertNotifier.class);
-        pipeline = new AlertPipeline(resolver, new SensorJudge(), stateStore, alertRepository, notifier);
+        pipeline = new AlertPipeline(resolver, new SensorJudge(), stateStore, alertRecorder, notifier);
 
         state = new HashMap<>();
+        sent = new ArrayList<>();
         sequence = 0;
         savedAlertId = 0;
+
+        doAnswer(call -> sent.add(call.getArgument(0)))
+                .when(notifier).notifyDelivered(any(), anyBoolean());
+        doAnswer(call -> sent.add(call.getArgument(0)))
+                .when(notifier).notifyTankMembers(any(), anyBoolean());
 
         when(resolver.resolve(TANK_ID)).thenReturn(Map.of(SensorType.TEMPERATURE, CLOWNFISH));
         when(stateStore.read(anyLong(), any()))
@@ -92,7 +109,7 @@ class AlertPipelineTest {
                 .when(stateStore).write(anyLong(), any(), any());
         // 저장된 행에 id 를 붙여 돌려준다. alertId 는 DB 가 채우는 값이라 setter 가 없고,
         // 그렇다고 null 로 두면 "지속 알림이 직전 행의 id 를 재사용한다" 를 검증할 수 없다.
-        when(alertRepository.save(any(Alert.class))).thenAnswer(call -> {
+        when(alertRecorder.record(any(Alert.class), any())).thenAnswer(call -> {
             Alert alert = call.getArgument(0);
             ReflectionTestUtils.setField(alert, "alertId", ++savedAlertId);
             return alert;
@@ -106,8 +123,9 @@ class AlertPipelineTest {
     void firstNormalIsIgnored() {
         temperature("25.0");
 
+        verify(notifier, never()).notifyDelivered(any(), anyBoolean());
         verify(notifier, never()).notifyTankMembers(any(), anyBoolean());
-        verify(alertRepository, never()).save(any());
+        verify(alertRecorder, never()).record(any(), any());
         assertThat(state).as("발송하지 않았으면 상태도 남기지 않는다").isEmpty();
     }
 
@@ -136,7 +154,9 @@ class AlertPipelineTest {
         // 주기를 정하는 것은 새 로직이 아니라 이미 있는 억제 창(수질 3분, 발표 시연용)이다.
         // 이 테스트는 그 분 값에 의존하지 않는다 — 억제기 자체를 mock 으로 두었기 때문이다.
         // 창이 안 지났으면 AlertNotifier 가 조용히 막고, 지나면 통과한다 — 그게 지속 알림이다.
-        verify(notifier, times(1)).notifyTankMembers(any(), eq(true));
+        // 🔴 전이와 지속은 발송 진입점이 다르다. 전이는 배달 행에서 대상을 뽑고(-253),
+        //    지속은 alert 행이 없어 기존 경로를 그대로 쓴다.
+        verify(notifier, times(1)).notifyDelivered(any(), eq(true));
         verify(notifier, times(2)).notifyTankMembers(any(), eq(false));
     }
 
@@ -147,7 +167,7 @@ class AlertPipelineTest {
         temperature("28.5");
         temperature("29.0");
 
-        verify(alertRepository, times(1)).save(any());
+        verify(alertRecorder, times(1)).record(any(), any());
     }
 
     @Test
@@ -158,7 +178,8 @@ class AlertPipelineTest {
         temperature("25.1");   // 같은 NORMAL — 아무것도 안 한다
         temperature("25.2");
 
-        verify(notifier, times(2)).notifyTankMembers(any(), anyBoolean());
+        verify(notifier, times(2)).notifyDelivered(any(), anyBoolean());
+        verify(notifier, never()).notifyTankMembers(any(), anyBoolean());
     }
 
     @Test
@@ -173,7 +194,7 @@ class AlertPipelineTest {
         assertThat(sent).extracting(AlertNotification::alertId)
                 .as("행은 하나인데 푸시는 셋. 셋 다 같은 상세를 가리켜야 한다")
                 .containsExactly(1L, 1L, 1L);
-        verify(alertRepository, times(1)).save(any());
+        verify(alertRecorder, times(1)).record(any(), any());
     }
 
     @Test
@@ -222,7 +243,7 @@ class AlertPipelineTest {
         temperature("26.5");   // WARNING
         temperature("28.0");   // CRITICAL
 
-        verify(notifier, times(2)).notifyTankMembers(any(), eq(true));
+        verify(notifier, times(2)).notifyDelivered(any(), eq(true));
     }
 
     @Test
@@ -231,7 +252,7 @@ class AlertPipelineTest {
         temperature("28.0");   // CRITICAL
         temperature("26.5");   // WARNING
 
-        verify(notifier, times(2)).notifyTankMembers(any(), eq(true));
+        verify(notifier, times(2)).notifyDelivered(any(), eq(true));
         assertThat(state.get(SensorType.TEMPERATURE).sev()).isEqualTo("WARNING");
     }
 
@@ -245,7 +266,7 @@ class AlertPipelineTest {
         assertThat(sent).hasSize(2);
         assertThat(sent.get(1).type()).isEqualTo(NotificationType.SENSOR_RECOVERED);
         assertThat(sent.get(1).severity()).isEqualTo(Severity.INFO);
-        verify(alertRepository, times(2)).save(any());
+        verify(alertRecorder, times(2)).record(any(), any());
     }
 
     @Test
@@ -260,7 +281,7 @@ class AlertPipelineTest {
         //    "완화만 쿨타임 + 발송했을 때만 갱신" 규칙에서 나온 값인데, E절이
         //    그 두 규칙을 명시적으로 폐기했다("되살리지 마라"). 폐기된 규칙 없이는
         //    매 전이가 발송이라 4건이 맞다. 두 절이 충돌하며 E절이 더 나중이다.
-        verify(notifier, times(4)).notifyTankMembers(any(), anyBoolean());
+        verify(notifier, times(4)).notifyDelivered(any(), anyBoolean());
     }
 
     // ---------- Redis 유실 ----------
@@ -273,7 +294,7 @@ class AlertPipelineTest {
         temperature("28.0");
 
         // 우회까지 하면 매 샘플이 "최초 발생" 으로 보여 5초마다 알림이 나간다.
-        verify(notifier).notifyTankMembers(any(), eq(false));
+        verify(notifier).notifyDelivered(any(), eq(false));
     }
 
     // ---------- alert 행 ----------
@@ -337,7 +358,7 @@ class AlertPipelineTest {
         ammonia("TOXIC");
 
         // 둘 다 Severity.CRITICAL 이다. 4단계를 그대로 들고 다녀서 구별된다.
-        verify(notifier, times(2)).notifyTankMembers(any(), eq(true));
+        verify(notifier, times(2)).notifyDelivered(any(), eq(true));
 
         List<AlertNotification> sent = 발송된_알림들();
         assertThat(sent.get(0).severity()).isEqualTo(sent.get(1).severity());
@@ -350,7 +371,7 @@ class AlertPipelineTest {
     @Test
     @DisplayName("한 센서가 터져도 나머지 센서는 판정한다")
     void oneSensorFailureDoesNotStopOthers() {
-        when(alertRepository.save(any())).thenThrow(new RuntimeException("DB 장애"));
+        when(alertRecorder.record(any(), any())).thenThrow(new RuntimeException("DB 장애"));
 
         assertThatCode(() -> pipeline.process(TANK_ID, List.of(
                 reading(SensorType.TEMPERATURE, "28.0", "C", "RAW"),
@@ -358,7 +379,7 @@ class AlertPipelineTest {
                 .doesNotThrowAnyException();
 
         // 저장이 둘 다 시도돼야 한다 — 첫 번째 실패가 두 번째를 삼키면 안 된다.
-        verify(alertRepository, times(2)).save(any());
+        verify(alertRecorder, times(2)).record(any(), any());
     }
 
     @Test
@@ -391,16 +412,14 @@ class AlertPipelineTest {
         return 발송된_알림들().get(0);
     }
 
+    /** 전이·지속을 가리지 않고 나간 순서대로. 두 진입점을 합쳐 본다. */
     private List<AlertNotification> 발송된_알림들() {
-        ArgumentCaptor<AlertNotification> captor = ArgumentCaptor.forClass(AlertNotification.class);
-        verify(notifier, org.mockito.Mockito.atLeastOnce())
-                .notifyTankMembers(captor.capture(), anyBoolean());
-        return captor.getAllValues();
+        return sent;
     }
 
     private Alert 저장된_경보() {
         ArgumentCaptor<Alert> captor = ArgumentCaptor.forClass(Alert.class);
-        verify(alertRepository, org.mockito.Mockito.atLeastOnce()).save(captor.capture());
+        verify(alertRecorder, org.mockito.Mockito.atLeastOnce()).record(captor.capture(), any());
         return captor.getValue();
     }
 }

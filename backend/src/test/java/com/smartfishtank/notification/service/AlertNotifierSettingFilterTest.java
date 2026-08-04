@@ -200,6 +200,61 @@ class AlertNotifierSettingFilterTest {
 
     // ---------- 픽스처 ----------
 
+    // =================================================================
+    // 배달 행에서 대상을 뽑는 경로 (S15P11E205-253 · 결정 ③)
+    // =================================================================
+
+    @Test
+    @DisplayName("🔴 배달된 알림은 설정 쿼리를 아예 보지 않는다 — 판단이 두 곳이면 어긋난다")
+    void deliveredUsesDeliveryQueryOnly() {
+        when(tokenRepository.findFcmTokensByAlertId(42L)).thenReturn(List.of("t1"));
+
+        notifier.notifyDelivered(배달된_수온이상(42L), false);
+
+        verify(tokenRepository).findFcmTokensByAlertId(42L);
+        // 배달할 때 이미 설정을 봤다. 여기서 또 보면 CASE 매핑이 두 벌이 되고,
+        // 그 사이가 벌어지는 순간 "푸시는 갔는데 목록에는 없는" 알림이 조용히 생긴다.
+        verify(tokenRepository, never()).findFcmTokensByTankIdAndPushType(any(), anyString());
+        verify(tokenRepository, never()).findFcmTokensByTankId(any());
+        verify(sender).sendAll(eq(List.of("t1")), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("배달받은 사람이 없으면 FCM 을 아예 부르지 않는다")
+    void noDeliveryMeansNoPush() {
+        when(tokenRepository.findFcmTokensByAlertId(42L)).thenReturn(List.of());
+
+        notifier.notifyDelivered(배달된_수온이상(42L), false);
+
+        verify(sender, never()).sendAll(anyList(), anyString(), anyString(), any());
+    }
+
+    @Test
+    @DisplayName("🔴 alertId 가 없으면 삼키지 않고 기존 경로로 보낸다 — fail-open")
+    void missingAlertIdFallsBackToTankMembers() {
+        설정을_건_쿼리가(List.of("t1"));
+
+        // 호출자 버그다. 여기서 삼키면 증상이 "아무 일도 안 일어남" 하나로 줄어
+        // 발송 로그만 보고는 원인을 찾을 수 없다.
+        notifier.notifyDelivered(수온이상(), false);
+
+        verify(tokenRepository, never()).findFcmTokensByAlertId(any());
+        verify(sender).sendAll(eq(List.of("t1")), anyString(), anyString(), any());
+    }
+
+    // ---------------------------------------------------------------- 도우미
+
+    private static AlertNotification 배달된_수온이상(long alertId) {
+        return AlertNotification.builder()
+                .tankId(TANK_ID)
+                .alertId(alertId)
+                .type(NotificationType.SENSOR_ABNORMAL)
+                .severity(Severity.WARNING)
+                .sensorType(SensorType.TEMPERATURE)
+                .title("제목").body("본문")
+                .build();
+    }
+
     private void 설정을_건_쿼리가(List<String> tokens) {
         when(tokenRepository.findFcmTokensByTankIdAndPushType(eq(TANK_ID), anyString()))
                 .thenReturn(tokens);

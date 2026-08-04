@@ -60,6 +60,12 @@ public interface PushTokenRepository extends JpaRepository<PushToken, Long> {
      * {@link com.smartfishtank.notification.entity.PushType} 이름을 파라미터로 받아
      * {@code CASE} 로 고른다. 허용 목록이 SQL 자체에 박혀서 주입 여지가 없다.
      *
+     * <h2>🔴 절은 {@link NotificationSettingSql} 한 벌이다</h2>
+     *
+     * {@code CASE} 를 여기 직접 적지 않는다. 알림함 배달({@code AlertDeliveryRepository.fanOut})이
+     * 같은 판단을 하는데 두 벌이 되면 한쪽만 고치는 순간 <b>"푸시는 갔는데 목록에는 없는"</b>
+     * 알림이 조용히 생긴다(S15P11E205-253).
+     *
      * <p><b>조인 한 번으로 끝낸다.</b> 토큰을 가져온 뒤 사용자마다 설정을 조회하면 N+1 인데,
      * 여기는 5초 주기로 판정이 도는 경로다. {@code push_token(idx_token_user)} ·
      * {@code tank_member(idx_member_user)} 가 이미 있고 {@code user_notification_setting} 은
@@ -76,17 +82,47 @@ public interface PushTokenRepository extends JpaRepository<PushToken, Long> {
               JOIN tank_member tm ON tm.user_id = pt.user_id
               LEFT JOIN user_notification_setting s ON s.user_id = pt.user_id
              WHERE tm.tank_id = :tankId
-               AND (s.user_id IS NULL
-                    OR CASE :pushType
-                         WHEN 'WATER_LEVEL' THEN s.low_water_refill
-                         WHEN 'TEMPERATURE' THEN s.temperature
-                         WHEN 'SALINITY'    THEN s.salinity
-                         WHEN 'PH'          THEN s.ph
-                         WHEN 'AMMONIA'     THEN s.ammonia
-                         WHEN 'FEEDING'     THEN s.feeding
-                         WHEN 'BEHAVIOR'    THEN s.behavior
-                       END = TRUE)
-            """, nativeQuery = true)
+               AND \s""" + NotificationSettingSql.ENABLED_FOR_PUSH_TYPE, nativeQuery = true)
     List<String> findFcmTokensByTankIdAndPushType(@Param("tankId") Long tankId,
                                                   @Param("pushType") String pushType);
+
+    /**
+     * <b>이 알림을 실제로 배달받은 사람</b>의 토큰. {@code -253} 이 추가했다.
+     *
+     * <h2>🔴 왜 설정을 여기서 다시 보지 않는가</h2>
+     *
+     * 배달 시점에 이미 봤기 때문이다({@code AlertDeliveryRepository.fanOut}).
+     * <b>배달된 사람 = 푸시 받는 사람</b>이라 정의상 어긋날 수 없다.
+     *
+     * <p>설정 판단이 두 곳(배달 + 발송)이 되면 {@code CASE} 매핑이 두 벌이 되고,
+     * 그 사이가 벌어지는 순간 <b>"푸시는 갔는데 목록에는 없는"</b> 알림이 생긴다.
+     * 그건 예외도 로그도 없이 사용자 신고로만 드러난다.
+     *
+     * <p>{@code tank_member} 조인도 필요 없다 — 배달 행이 있다는 것 자체가
+     * 그 시점에 구성원이었다는 뜻이다. <b>가입 전 알림이 새 구성원에게 가지 않는 것</b>도
+     * 이 쿼리에서 저절로 따라온다.
+     *
+     * <h2>이 경로를 쓸 수 없는 알림</h2>
+     *
+     * <pre>
+     * 지속 알림   alert 행이 없다(AlertPipeline.continuedAlert). 배달 행도 없다
+     * 급여 알림   alert 행을 만들지 않는다(FeederInboundService)
+     * </pre>
+     *
+     * 그 둘은 {@link #findFcmTokensByTankIdAndPushType} 를 계속 쓴다. 완전히 하나로는
+     * 모이지 않지만, 어긋날 수 있는 면적이 <b>행을 만들지 않는 알림</b>으로만 줄어든다.
+     *
+     * <p>인덱스는 {@code alert_delivery(idx_delivery_alert)} 를 탄다 — PK 가
+     * {@code (user_id, alert_id)} 라 {@code alert_id} 단독 조건은 프리픽스가 아니어서,
+     * 그 보조 인덱스가 없으면 풀스캔이 된다(V20260806_253 에 같은 근거를 적어 두었다).
+     *
+     * @param alertId 방금 만든 {@code alert} 행의 id. 배달이 <b>커밋된 뒤</b>에 부른다
+     */
+    @Query(value = """
+            SELECT pt.fcm_token
+              FROM alert_delivery d
+              JOIN push_token pt ON pt.user_id = d.user_id
+             WHERE d.alert_id = :alertId
+            """, nativeQuery = true)
+    List<String> findFcmTokensByAlertId(@Param("alertId") Long alertId);
 }

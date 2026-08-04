@@ -562,14 +562,11 @@ class AlertInboxActionApiTest extends AlertQueryTestSupport {
 
     // ---------------------------------------------------------------- 도우미
 
-    /**
-     * {@code AlertQueryTestSupport} 에 넣지 않고 여기 둔다. 그 파일은 다른 세션(-241)도
-     * 쓰는 공용 바탕이라 이 티켓에서만 필요한 것을 얹으면 충돌 면적만 넓어진다.
+    /*
+     * countHiddenRows 는 AlertQueryTestSupport 로 올라갔다(-253).
+     * 숨김 축이 alert_hidden 에서 alert_delivery.hidden_at 으로 옮겨가면서
+     * 배달 픽스처를 아는 그 파일에 두는 편이 맞게 됐고, 배달 테스트도 같은 것을 본다.
      */
-    private long countHiddenRows(long alertId) {
-        return jdbc.queryForObject(
-                "SELECT COUNT(*) FROM alert_hidden WHERE alert_id = ?", Long.class, alertId);
-    }
 
     /** 🔴 물리 삭제가 아님을 확인하는 데 쓴다. */
     private long countAlertRows(long alertId) {

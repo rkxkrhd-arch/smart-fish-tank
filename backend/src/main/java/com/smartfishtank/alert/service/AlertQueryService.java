@@ -27,7 +27,8 @@ import org.springframework.transaction.annotation.Transactional;
  * <h2>🔴 삭제는 물리 삭제가 아니라 사용자별 숨김이다</h2>
  *
  * {@code alert} 행은 남는다. 알림은 어항 단위인데 삭제는 사용자 단위이고
- * ({@code alert_read} 와 같은 축), Redis {@code JudgeState.alertId} 와 {@code ai_report.alert_id} 가
+ * (읽음과 같은 축이고 지금은 한 테이블이다 — {@code alert_delivery}),
+ * Redis {@code JudgeState.alertId} 와 {@code ai_report.alert_id} 가
  * 그 행을 참조하기 때문이다. 근거 전체는 {@code V20260803_244__alert_hidden.sql} 에 있다.
  *
  * <h2>🔴 카테고리(type) 는 컬럼이 아니다</h2>
@@ -45,7 +46,7 @@ import org.springframework.transaction.annotation.Transactional;
  *
  * <h2>🔴 {@code alert.status} 를 읽지 않는다</h2>
  *
- * 읽음은 {@code alert_read} 가 소유한다. {@code status} 는 전부 {@code OPEN} 으로만 INSERT 되고
+ * 읽음은 {@code alert_delivery.read_at} 이 소유한다. {@code status} 는 전부 {@code OPEN} 으로만 INSERT 되고
  * 아무도 바꾸지 않아, 그것으로 세면 <b>모든 알림이 안 읽음</b>으로 나온다.
  */
 @Service

@@ -30,7 +30,8 @@ import java.time.OffsetDateTime;
  *                   <p>암모니아는 <b>키가 없다.</b> 저장된 값이 서수(0~3)라 화면에 띄울 숫자가 아니다
  * @param unit       표시용 기호({@code "℃"}). pH·암모니아는 <b>빈 문자열</b>이고 {@code null} 이 아니다 —
  *                   단위가 없는 값이라서 그렇고, 키는 남는다
- * @param read       {@code alert_read} 에 내 행이 있나. {@code alert.status} 와 무관하다
+ * @param read       내 배달 행({@code alert_delivery})의 {@code read_at} 이 채워졌나.
+ *                   {@code alert.status} 와 무관하다
  * @param triggeredAt 서버가 판정한 시각. <b>한국 시각 오프셋({@code +09:00})이 붙는다.</b>
  *                   DB 는 UTC 로 저장하고 응답에서 변환한다.
  *                   ⚠️ 다른 조회 API(센서 등)는 오프셋 없이 UTC 를 내보낸다 — 표기가 다르다

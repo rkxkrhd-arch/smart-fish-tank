@@ -108,6 +108,9 @@ class AlertPipelineLoopTest {
         when(fcmSender.sendAll(anyList(), anyString(), anyString(), any()))
                 .thenReturn(new SendResult(1, 0, List.of()));
 
+        // 🔴 배달을 먼저 지운다. alert_delivery.alert_id 가 alert 를 FK 로 잡고 있어
+        //    순서를 바꾸면 무결성 위반으로 setUp 이 통째로 죽는다(V20260806_253).
+        jdbc.update("DELETE FROM alert_delivery");
         jdbc.update("DELETE FROM alert");
 
         // 판정 상태(tank:1:judge)뿐 아니라 억제 창(fcm:dedup:*)도 지워야 한다.
@@ -164,7 +167,16 @@ class AlertPipelineLoopTest {
         Object state = redis.opsForHash().get("tank:1:judge", "TEMPERATURE");
         assertThat((String) state).contains("\"sev\":\"CRITICAL\"");
 
-        // ── 🔴 끝점 — 알림 대상 조회에 우리 토큰이 잡혀 발송기까지 갔다
+        // ── 🔴 배달 행이 같은 트랜잭션에서 함께 생겼다 (-253)
+        //    이게 없으면 alert 만 남고 아무의 알림함에도 안 들어간다 —
+        //    예외도 로그도 없이 "알림이 안 온다" 하나로만 드러나는 종류의 실패다.
+        assertThat(jdbc.queryForObject("""
+                SELECT COUNT(*) FROM alert_delivery d JOIN alert a ON a.alert_id = d.alert_id
+                 WHERE d.user_id = 1 AND d.read_at IS NULL AND d.hidden_at IS NULL
+                """, Integer.class)).isEqualTo(1);
+
+        // ── 🔴 끝점 — 알림 대상 조회에 우리 토큰이 잡혀 발송기까지 갔다.
+        //    대상은 이제 배달 행에서 뽑는다(notifyDelivered) — 위 배달이 없으면 여기가 0명이다.
         verify(fcmSender).sendAll(eq(List.of(TOKEN)), anyString(), anyString(), any());
     }
 

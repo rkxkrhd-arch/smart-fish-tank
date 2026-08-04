@@ -19,8 +19,8 @@ import java.time.LocalDateTime;
  *                      센서와 무관한 알림은 {@code null}
  * @param triggeredAt   <b>UTC</b> 다. 오프셋 변환은 서비스 계층에서 한다
  * @param measuredValue 암모니아·기기 알림은 {@code null}
- * @param read          {@code alert_read} 에 <b>내</b> 행이 있나
- * @param hidden        {@code alert_hidden} 에 <b>내</b> 행이 있나(사용자별 삭제).
+ * @param read          <b>내</b> 배달 행의 {@code read_at} 이 채워졌나
+ * @param hidden        <b>내</b> 배달 행의 {@code hidden_at} 이 채워졌나(사용자별 삭제).
  *                      목록에는 이 값이 {@code true} 인 행이 애초에 실려오지 않는다 —
  *                      쿼리가 걸러낸다. 값이 의미를 갖는 곳은 <b>상세 조회 하나</b>다
  */
