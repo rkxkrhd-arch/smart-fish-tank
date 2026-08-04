@@ -73,9 +73,20 @@ class OnboardingApiTest extends OnboardingTestSupport {
     // 염도 — 선택값
     // =================================================================
 
+    /**
+     * 🔴 <b>기준 염도는 센서 어항에 저장된다 — 내 어항이 아니다</b>({@code S15P11E205-252}).
+     *
+     * <p>예전에는 {@code myTankId} 에 썼다. 그러면 저장은 성공하지만
+     * {@code TelemetryService} 가 {@code DEMO_TANK_ID}(=1)의 기준값만 읽어서
+     * <b>아무도 그 값을 쓰지 않는다.</b> 실제로 그 사고가 났고 {@code SALINITY} 행이
+     * 0건이었으며, {@code V20260804_248} 이 tank 1 에 상수를 박아 임시로 메웠다.
+     *
+     * <p>이 테스트가 그 배선을 고정한다. 되돌아가면 여기서 잡힌다 —
+     * 증상이 "염분 그래프가 조용히 빈다" 하나뿐이라 다른 곳에서는 안 걸린다.
+     */
     @Test
-    @DisplayName("염도를 보내면 tank_setting 에 저장된다")
-    void salinityIsStoredInTankSetting() throws Exception {
+    @DisplayName("🔴 염도는 센서 어항의 tank_setting 에 저장된다 — 내 어항이 아니다")
+    void salinityIsStoredOnSensorTank() throws Exception {
         Session session = onboard("""
                 {"salinity": 1.0250, "volumeLiter": 60, "livestock": [{"speciesId": %d}]}
                 """.formatted(speciesIds(1).get(0)));
@@ -84,22 +95,41 @@ class OnboardingApiTest extends OnboardingTestSupport {
         //    1.025 는 환산 앵커의 상단이라 정확히 33.20 으로 떨어진다
         //    (V3__seed_marine_species.sql:14 — "25C 기준: SG 1.025 = 33.20 ppt").
         //    판정 구간이 marine_species(ppt)에서 오므로 단위를 맞춰야 한다.
-        assertThat(baselineSalinity(session.myTankId()))
-                .as("SG 입력을 ppt 로 환산해 저장한다 — SalinityUnits.ANCHOR_HIGH 와 같은 값")
+        assertThat(baselineSalinity(session.sensorTankId()))
+                .as("SG 입력을 ppt 로 환산해 센서 어항에 저장한다 — SalinityUnits.ANCHOR_HIGH 와 같은 값")
                 .isEqualByComparingTo("33.20");
+
+        assertThat(baselineSalinity(session.myTankId()))
+                .as("내 어항에는 쓰지 않는다 — 정본을 두 곳에 두면 수정 API 가 한쪽만 갱신한다")
+                .isNull();
     }
 
-    /** FE 가 한때 범위에서 뺐다가 다시 넣은 값이다. 안 보내도 온보딩은 성립해야 한다. */
+    /**
+     * FE 가 한때 범위에서 뺐다가 다시 넣은 값이다. 안 보내도 온보딩은 성립해야 한다.
+     *
+     * <p>🔴 검증의 핵심이 바뀌었다({@code S15P11E205-252}). 기준값이 센서 어항으로 가면서
+     * 대상 행이 <b>이미 존재</b>하므로(V20260804_248 이 tank 1 행을 만들어 뒀다) 이제
+     * 확인해야 할 것은 "행이 안 생긴다" 가 아니라 <b>"기존 기준값을 덮지 않는다"</b> 다.
+     *
+     * <p>덮으면 {@code NULL} 이 들어가고 {@code TelemetryService} 가 기준값을 못 찾아
+     * <b>SALINITY 산출이 통째로 멈춘다.</b> 염도를 안 보낸 사용자 한 명이 앞사람이 실제로
+     * 재서 넣은 기준값을 지우는 종류의 사고다.
+     */
     @Test
-    @DisplayName("염도를 빼면 201 이고 tank_setting 행이 생기지 않는다")
-    void omittedSalinityCreatesNoTankSetting() throws Exception {
-        long settingsBefore = count("tank_setting");
+    @DisplayName("🔴 염도를 빼면 201 이고 기존 기준값을 덮지 않는다")
+    void omittedSalinityKeepsExistingBaseline() throws Exception {
+        long sensorTankId = onboard("""
+                {"salinity": 1.0250, "volumeLiter": 60, "livestock": [{"speciesId": %d}]}
+                """.formatted(speciesIds(1).get(0))).sensorTankId();
 
         Session session = onboard("""
                 {"volumeLiter": 60, "livestock": [{"speciesId": %d}]}
                 """.formatted(speciesIds(1).get(0)));
 
-        assertThat(count("tank_setting")).isEqualTo(settingsBefore);
+        assertThat(session.sensorTankId()).isEqualTo(sensorTankId);
+        assertThat(baselineSalinity(sensorTankId))
+                .as("염도를 안 보낸 온보딩이 앞서 저장된 기준값을 지우면 안 된다")
+                .isEqualByComparingTo("33.20");
         assertThat(baselineSalinity(session.myTankId())).isNull();
     }
 

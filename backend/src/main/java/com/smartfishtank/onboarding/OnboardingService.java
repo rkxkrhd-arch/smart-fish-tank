@@ -3,6 +3,7 @@ package com.smartfishtank.onboarding;
 import com.smartfishtank.common.exception.BusinessException;
 import com.smartfishtank.common.exception.ErrorCode;
 import com.smartfishtank.notification.service.NotificationSettingService;
+import com.smartfishtank.sensor.repository.TankBaselineRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -39,6 +40,17 @@ public class OnboardingService {
      * 먼저 넣으므로 FK 는 충족되고, 그 사실을 {@code OnboardingApiTest} 가 확인한다.
      */
     private final NotificationSettingService notificationSettingService;
+
+    /**
+     * 기준 염도 저장용({@code S15P11E205-252}).
+     *
+     * <p>{@link OnboardingRepository} 에 SQL 을 또 두지 않는 이유 — <b>SG → ppt 변환이
+     * 두 벌이 된다.</b> 온보딩과 염도 수정 API 가 같은 컬럼에 같은 규칙으로 써야 하고,
+     * 한쪽만 고쳐지면 SG 가 그대로 저장되는데 그 증상이 <b>무증상</b>이다
+     * ({@code ThresholdBand.classify} 가 조용히 영원한 {@code CRITICAL} 을 돌려준다).
+     * 그래서 그 컬럼의 소유자에게 맡긴다.
+     */
+    private final TankBaselineRepository tankBaselineRepository;
 
     /**
      * 하드웨어 어항을 못 찾았을 때 쓸 값.
@@ -100,8 +112,22 @@ public class OnboardingService {
         // INSERT 문을 또 두면 컬럼이 늘 때 두 곳을 고쳐야 한다.
         notificationSettingService.createDefaults(userId);
 
+        // 🔴 기준 염도는 센서 어항에 쓴다. myTankId 가 아니다 (S15P11E205-252).
+        //
+        //   TelemetryService 가 DEMO_TANK_ID(=1) 의 기준값만 읽는다. 예전에는 여기서
+        //   myTankId(2~10)에 썼고, 그래서 저장은 성공하는데 아무도 읽지 않았다 —
+        //   SALINITY 행이 0건이던 실제 원인이고, V20260804_248 이 tank 1 에 상수를 박아
+        //   임시로 메웠다. 그 상수는 온보딩 기본값 SG 1.023 의 환산값이라
+        //   사용자가 다른 값을 넣어도 계산에는 반영되지 않았다.
+        //
+        //   물리 수조가 하나이므로 그 수조의 기준 염도도 하나여야 맞다. 온보딩에서
+        //   실제 수조를 재서 넣는 값이 바로 그것이고, 여러 사용자가 온보딩하면
+        //   마지막에 재서 넣은 값이 이긴다 — 데모 어항을 공유하는 구조에서는 그게 정직하다.
+        //
+        //   ⚠️ salinity 는 선택값이라 안 보내면 아무것도 쓰지 않는다. 0 이나 기본값으로
+        //      덮으면 앞서 실제로 재서 넣은 기준값이 사라진다.
         if (request.salinity() != null) {
-            repository.insertTankSetting(myTankId, request.salinity(), now);
+            tankBaselineRepository.upsertBaselineFromSg(sensorTankId, request.salinity(), now);
         }
 
         for (OnboardingCreateRequest.Item item : request.livestock()) {
