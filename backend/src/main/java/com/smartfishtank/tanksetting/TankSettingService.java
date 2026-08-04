@@ -99,7 +99,8 @@ public class TankSettingService {
 
         AutoControlSettings settings = request.autoControl();
 
-        repository.upsertAutoControl(tankId, settings, userId,
+        // updated_by 는 V20260805_249 에서 DROP 했다 — userId 는 권한 검사에만 쓴다.
+        repository.upsertAutoControl(tankId, settings,
                 LocalDateTime.now(ZoneOffset.UTC));   // BE-NFR-010: UTC 기준
 
         TransactionSynchronizationManager.registerSynchronization(

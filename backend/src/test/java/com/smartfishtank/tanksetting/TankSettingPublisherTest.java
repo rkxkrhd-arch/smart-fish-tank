@@ -40,7 +40,7 @@ class TankSettingPublisherTest {
     private TankSettingPublisher publisher;
 
     private static final AutoControlSettings ALL_ON =
-            new AutoControlSettings(true, true, true, true);
+            new AutoControlSettings(true, true, true);
 
     @BeforeEach
     void setUp() {
@@ -104,13 +104,33 @@ class TankSettingPublisherTest {
     void payloadMatchesFirmwareContract() throws Exception {
         enabled(true);
 
-        publisher.publishAutoControl(1L, new AutoControlSettings(true, false, true, false));
+        // 🔴 phAmmonia 한 축이 ph·ammonia 두 키로 펼쳐진다 (S15P11E205-249).
+        //    control_config.py:129 가 CONTROL_KEYS 밖의 키를 만나면 메시지 전체를 버리므로
+        //    phAmmonia 를 그대로 보낼 수 없다. 이 줄이 그 펼치기를 고정한다.
+        publisher.publishAutoControl(1L, new AutoControlSettings(true, false, false));
 
         ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
         verify(mqtt).publish(anyString(), payload.capture(), anyBoolean());
 
         assertThat(payload.getValue()).isEqualTo(
                 "{\"autoControl\":{\"temperature\":true,\"ph\":false,"
+                        + "\"ammonia\":false,\"waterLevel\":false}}");
+    }
+
+    @Test
+    @DisplayName("🔴 phAmmonia=true 면 ph·ammonia 두 키가 모두 true 다 — 펌웨어가 OR 로 합친다")
+    void phAmmoniaExpandsToBothKeys() throws Exception {
+        enabled(true);
+
+        publisher.publishAutoControl(1L, new AutoControlSettings(false, true, false));
+
+        ArgumentCaptor<String> payload = ArgumentCaptor.forClass(String.class);
+        verify(mqtt).publish(anyString(), payload.capture(), anyBoolean());
+
+        // 한쪽만 true 로 보내면 펌웨어의 any() 결과는 같지만 계약이 흐려진다.
+        // 두 축이 한 값이라는 사실을 페이로드에 그대로 드러낸다.
+        assertThat(payload.getValue()).isEqualTo(
+                "{\"autoControl\":{\"temperature\":false,\"ph\":true,"
                         + "\"ammonia\":true,\"waterLevel\":false}}");
     }
 

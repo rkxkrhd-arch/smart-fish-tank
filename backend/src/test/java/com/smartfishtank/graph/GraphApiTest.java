@@ -428,8 +428,20 @@ class GraphApiTest {
         void ammoniaPointsCarryLevel() throws Exception {
             long[] ids = insertUserWithTank();
             LocalDateTime 지금 = utcNow();
-            insertReading(ids[1], "AMMONIA", "0", 지금.minusMinutes(20));
-            insertReading(ids[1], "AMMONIA", "3", 지금.minusMinutes(10));   // TOXIC
+
+            // 🔴 두 값이 같은 시간 버킷에 있어야 한다.
+            //
+            //    진행 중인 버킷만 원본(sensor_reading)을 직접 읽고, 닫힌 버킷은
+            //    sensor_reading_1h 롤업을 읽는다(SensorGraphRepository:87). 테스트에서는
+            //    롤업 잡이 돌지 않으므로 닫힌 버킷에 넣으면 아무것도 조회되지 않는다.
+            //
+            //    ⚠️ minusMinutes(20)·minusMinutes(10) 은 매시 10~19분에 실행하면
+            //    두 값이 서로 다른 시간으로 갈라진다(예: 02:10:30 → 01:50 과 02:00).
+            //    그러면 points[0] 이 오래된 SAFE 버킷이 되어 시간당 10분, 약 16.7% 확률로 깨졌다.
+            //    (2026-08-04 02:10:30 실패 관측 · S15P11E205-249 에서 고침)
+            LocalDateTime 버킷시작 = 지금.truncatedTo(ChronoUnit.HOURS);
+            insertReading(ids[1], "AMMONIA", "0", 버킷시작);
+            insertReading(ids[1], "AMMONIA", "3", 지금);   // TOXIC
 
             String 본문 = mockMvc.perform(get(historyPath(ids[1])).param("metric", "AMMONIA")
                             .header("X-User-Id", ids[0]))

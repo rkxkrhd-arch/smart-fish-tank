@@ -6,9 +6,9 @@ import com.smartfishtank.control.dto.FeederScheduleMessage;
 import com.smartfishtank.control.dto.FeederSchedulesMessage;
 import com.smartfishtank.control.entity.Actuator;
 import com.smartfishtank.control.entity.ActuatorType;
-import com.smartfishtank.control.entity.FeedingSchedule;
 import com.smartfishtank.control.repository.ActuatorRepository;
-import com.smartfishtank.control.repository.FeedingScheduleRepository;
+import com.smartfishtank.control.dto.FeedingSettings;
+import com.smartfishtank.control.repository.FeedingSettingRepository;
 import com.smartfishtank.mqtt.MqttClientManager;
 import com.smartfishtank.mqtt.MqttTopics;
 import lombok.RequiredArgsConstructor;
@@ -60,46 +60,54 @@ public class FeedingSchedulePublisher {
 
     private final MqttClientManager mqttClientManager;
     private final ObjectMapper objectMapper;
-    private final FeedingScheduleRepository feedingScheduleRepository;
+    private final FeedingSettingRepository feedingSettingRepository;
     private final ActuatorRepository actuatorRepository;
     private final FeedAmountConverter feedAmountConverter;
 
     /**
-     * 활성 예약 전체를 발행한다.
+     * 저장된 급여 설정을 목록으로 발행한다. <b>0건 또는 1건이다.</b>
      *
-     * <p><b>실패해도 예외를 던지지 않는다.</b> 호출자는 예약 CRUD 이고, 그건 이미 성공했다.
-     * 발행 실패로 CRUD 를 롤백하면 사용자는 "저장이 안 됐다" 고 이해하는데 실제로는 저장됐어야 한다.
-     * 전체 목록 방식이라 <b>다음 CRUD 때 자동으로 복구된다.</b>
+     * <p><b>실패해도 예외를 던지지 않는다.</b> 호출자는 설정 저장이고, 그건 이미 성공했다.
+     * 발행 실패로 저장을 롤백하면 사용자는 "저장이 안 됐다" 고 이해하는데 실제로는 저장됐어야 한다.
+     * 전체 목록 방식이라 <b>다음 저장 때 자동으로 복구된다.</b>
+     *
+     * <h2>🔴 원천이 {@code tank_setting} 으로 바뀌었다 (S15P11E205-249)</h2>
+     *
+     * <p>이전에는 {@code feeding_schedule} 테이블에서 활성 예약 N건을 읽었다.
+     * 그 테이블을 없애고 어항당 1행으로 접었으므로 여기도 {@code tank_setting} 을 읽는다.
+     * <b>환산·retain·예외 삼킴·configVersion 은 그대로다.</b>
+     *
+     * <p>{@code scheduleId} 에 {@code tankId} 를 넣는다 — 예약이 하나뿐이라 고유 id 가 필요 없고,
+     * 급여 이력을 {@code actuator_event} 에 적재하지 않기로 해서({@code S15P11E205-249})
+     * 상관관계 추적에도 쓰이지 않는다. ⚠️ 펌웨어가 이 필드를 읽는지는 미확인이다
+     * (HW 회신 대기 — 문서 ⑧ 질문 ①).
      */
     public void publishAll(Long tankId) {
         Optional<BigDecimal> coefficient = actuatorRepository
                 .findByTankIdAndType(tankId, ActuatorType.FEEDER)
                 .map(Actuator::getFeedGPerSec);
 
-        List<FeedingSchedule> active =
-                feedingScheduleRepository.findByTankIdAndActiveTrueOrderByFeedTimeAsc(tankId);
+        FeedingSettings settings = feedingSettingRepository.find(tankId)
+                .orElseGet(FeedingSettings::none);
 
         List<FeederScheduleMessage> items = new ArrayList<>();
-        int skipped = 0;
-        for (FeedingSchedule schedule : active) {
-            Optional<BigDecimal> durationSec =
-                    feedAmountConverter.toDurationSec(schedule.getAmountG(), coefficient.orElse(null));
-            if (durationSec.isEmpty()) {
-                skipped++;
-                continue;
-            }
-            items.add(new FeederScheduleMessage(
-                    schedule.getScheduleId(),
-                    schedule.getFeedTime().format(HH_MM),
-                    durationSec.get()));
-        }
 
-        // 🔴 조용히 줄이지 않는다. 계수가 없으면 전 항목이 여기서 걸러지는데,
-        //    로그가 없으면 "예약을 보냈다" 고 착각하게 된다.
-        if (skipped > 0) {
-            log.warn("[feeder] 예약 {}건이 환산 계수 없음으로 제외됐다(전체 {}건). "
-                            + "actuator.feed_g_per_sec 이 NULL 이면 전부 제외된다",
-                    skipped, active.size());
+        if (settings.isPublishable()) {
+            Optional<BigDecimal> durationSec =
+                    feedAmountConverter.toDurationSec(settings.amountG(), coefficient.orElse(null));
+
+            if (durationSec.isPresent()) {
+                items.add(new FeederScheduleMessage(
+                        tankId,
+                        settings.feedTime().format(HH_MM),
+                        durationSec.get()));
+            } else {
+                // 🔴 조용히 줄이지 않는다. 계수가 없으면 여기서 걸러지는데,
+                //    로그가 없으면 "예약을 보냈다" 고 착각하게 된다.
+                log.warn("[feeder] 급여 예약이 환산 계수 없음으로 제외됐다 (tankId={} amountG={}). "
+                                + "actuator.feed_g_per_sec 이 NULL 이면 항상 제외된다 — HW 실측값 대기",
+                        tankId, settings.amountG());
+            }
         }
 
         try {

@@ -5,19 +5,25 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartfishtank.control.dto.CommandResultPayload;
 import com.smartfishtank.control.dto.FeederStatusPayload;
 import com.smartfishtank.control.entity.Actuator;
-import com.smartfishtank.control.entity.ActuatorEvent;
 import com.smartfishtank.control.entity.ActuatorState;
 import com.smartfishtank.control.entity.ActuatorType;
-import com.smartfishtank.control.mapper.FeederResultMapper;
-import com.smartfishtank.control.repository.ActuatorEventRepository;
 import com.smartfishtank.control.repository.ActuatorRepository;
+import com.smartfishtank.notification.dto.AlertMessage;
+import com.smartfishtank.notification.dto.AlertNotification;
+import com.smartfishtank.notification.entity.NotificationType;
+import com.smartfishtank.notification.entity.Severity;
+import com.smartfishtank.notification.service.AlertMessageFactory;
+import com.smartfishtank.notification.service.AlertNotifier;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
+import java.time.Instant;
 import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.ZoneOffset;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
 import java.util.Optional;
 
 /**
@@ -50,12 +56,31 @@ public class FeederInboundService {
      */
     private static final long TANK_ID = 1L;
 
+    /** 사용자에게 보여 줄 시각의 기준. 기기 시계가 약 9시간 어긋나 있어 서버 시계를 쓴다. */
+    private static final ZoneId KST = ZoneId.of("Asia/Seoul");
+    private static final DateTimeFormatter HH_MM = DateTimeFormatter.ofPattern("HH:mm");
+
     private final ObjectMapper objectMapper;
     private final ActuatorRepository actuatorRepository;
-    private final ActuatorEventRepository actuatorEventRepository;
+    private final AlertNotifier alertNotifier;
 
     /**
-     * {@code commands/result} — 급여 실행 결과 1건을 {@code actuator_event} 로 적재한다.
+     * {@code commands/result} — 급여 실행 결과 1건. <b>사용자에게 푸시하고 장치 상태를 되돌린다.</b>
+     *
+     * <h2>🔴 이력을 적재하지 않는다 (S15P11E205-249)</h2>
+     *
+     * <p>이전에는 {@code FeederResultMapper} 로 {@code actuator_event} 행을 만들어 저장했다.
+     * <b>급여 이력이 필요 없다는 결정</b>(2026-08-04)에 따라 그 경로를 제거했다.
+     *
+     * <p>제거로 함께 사라진 문제 — {@code uq_event_cause (actuator_id, cause_ref)} 가 UNIQUE 인데
+     * {@code cause_ref} 를 {@code "schedule:{고정 id}"} 로 만들었다. 그래서 <b>같은 예약의 2회차부터
+     * 저장이 거부됐다.</b> 하루 한 번 급여하는 예약이라면 첫날만 기록되고 그 뒤는 전부 유실됐다.
+     * 이력을 안 남기기로 하면서 이 결함도 함께 없어졌다.
+     *
+     * <h2>푸시는 실패해도 삼킨다</h2>
+     *
+     * <p>호출자가 Paho 수신 스레드다. 여기서 예외가 새면 <b>telemetry 를 포함한 모든 수신이
+     * 영구히 멈춘다.</b> 알림 한 통을 못 보내는 것과 센서가 통째로 죽는 것은 비교가 안 된다.
      *
      * @param json UTF-8 로 디코딩된 payload 원문
      */
@@ -65,34 +90,58 @@ public class FeederInboundService {
             return;   // parse() 가 이미 원문을 로그에 남겼다
         }
 
-        Optional<Actuator> feeder = findFeeder();
-        if (feeder.isEmpty()) {
-            return;
+        boolean success = CommandResultPayload.STATUS_SUCCESS.equalsIgnoreCase(payload.status());
+        if (!success) {
+            // 🔴 SUCCESS 만 성공으로 본다. HW 가 보낼 값 집합을 아직 모르므로
+            //    모르는 값을 성공으로 오인하는 쪽이 훨씬 위험하다("급여 완료" 알림이 헛나간다).
+            //    대신 원문을 반드시 남긴다 — HW 가 "OK" 를 보내고 있다면 이 로그가 유일한 단서다.
+            log.warn("[feeder] 성공이 아닌 급여 결과 — status 원문={} commandId={}",
+                    payload.status(), payload.commandId());
         }
 
-        LocalDateTime now = utcNow();
-        Optional<ActuatorEvent> event =
-                FeederResultMapper.toEntity(payload, feeder.get().getActuatorId(), now);
-        if (event.isEmpty()) {
-            return;   // 매퍼가 이미 사유를 로그에 남겼다
-        }
+        log.info("[feeder] 급여 결과 수신 commandId={} status={} finishedAt={}",
+                payload.commandId(), payload.status(), payload.finishedAt());
 
-        try {
-            actuatorEventRepository.save(event.get());
-            log.info("[feeder] 급여 결과 적재 commandId={} scheduleId={} status={} finishedAt={}",
-                    payload.commandId(), payload.scheduleId(), payload.status(), payload.finishedAt());
-        } catch (DataIntegrityViolationException e) {
-            // 두 갈래가 여기로 온다. 메시지로 구분되므로 둘 다 로그에 담는다.
-            //   ① uq_event_cause 위반 — QoS 1 재전송. 정상이고 폐기해도 된다
-            //   ② fk_event_actuator 위반 — actuator 행이 사라졌다. 설정 문제라 계속 반복된다
-            log.warn("[feeder] 결과 저장 실패(중복 또는 FK 위반) — 폐기: commandId={} scheduleId={}",
-                    payload.commandId(), payload.scheduleId());
-            return;
-        }
+        notifyFeedResult(success, payload);
 
         // 급여는 순간 동작이라 결과가 왔다는 것은 이미 끝났다는 뜻이다.
-        // 상태 갱신이 실패해도 이벤트 적재는 이미 성공했으므로 되돌리지 않는다.
-        applyState(feeder.get(), ActuatorState.OFF, now);
+        findFeeder().ifPresent(feeder -> applyState(feeder, ActuatorState.OFF, utcNow()));
+    }
+
+    /**
+     * 급여 결과를 어항 구성원에게 푸시한다.
+     *
+     * <p>부품은 전부 이미 있었고 <b>부르는 코드만 없었다</b>({@code S15P11E205-249} 확인) —
+     * {@code AlertMessageFactory.fed}·{@code NotificationType.FEEDING_DONE}/{@code FEEDING_FAILED}·
+     * {@code PushType.FEEDING}·{@code user_notification_setting.feeding} 컬럼·
+     * {@code AlertNotifier.notifyTankMembers} 가 모두 준비돼 있었다.
+     *
+     * <p>{@code alertId} 는 {@code null} 이다 — 급여는 {@code alert} 행을 만들지 않는다.
+     * 앱이 알림을 탭했을 때 상세로 갈 대상이 없으므로 FE 는 이 경우 알림함으로 보내야 한다.
+     *
+     * <p>시각은 <b>백엔드 수신 시각(KST)</b>을 쓴다. {@code payload.finishedAt()} 을 쓰지 않는 이유는
+     * 기기 시계가 약 9시간 어긋나 있기 때문이다({@code MqttTopics#telemetry} 실측 기록).
+     */
+    private void notifyFeedResult(boolean success, CommandResultPayload payload) {
+        try {
+            String timeText = ZonedDateTime.now(KST).format(HH_MM);
+            AlertMessage message = success
+                    ? AlertMessageFactory.fed(timeText)
+                    : new AlertMessage("급여 실패", timeText + " 급여가 정상적으로 끝나지 않았어요.");
+
+            alertNotifier.notifyTankMembers(AlertNotification.builder()
+                    .tankId(TANK_ID)
+                    .type(success ? NotificationType.FEEDING_DONE : NotificationType.FEEDING_FAILED)
+                    .severity(success ? Severity.INFO : Severity.WARNING)
+                    .triggeredAt(Instant.now())
+                    .title(message.title())
+                    .body(message.body())
+                    .build());
+        } catch (Exception e) {
+            // Paho 수신 스레드다. 알림 실패로 전 토픽 수신을 잃을 수 없다.
+            log.error("[feeder] 급여 결과 알림 발송 실패 — 수신 처리는 계속한다 (commandId={})",
+                    payload.commandId(), e);
+        }
     }
 
     /**

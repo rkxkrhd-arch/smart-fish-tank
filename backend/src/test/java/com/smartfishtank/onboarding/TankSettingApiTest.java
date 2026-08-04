@@ -55,7 +55,7 @@ class TankSettingApiTest extends OnboardingTestSupport {
 
     /** 네 키가 모두 든 정상 요청. */
     private static final String ALL_KEYS = """
-            {"autoControl":{"temperature":true,"ph":false,"ammonia":true,"waterLevel":false}}
+            {"autoControl":{"temperature":true,"phAmmonia":false,"waterLevel":false}}
             """;
 
     private long ownerId;
@@ -92,8 +92,7 @@ class TankSettingApiTest extends OnboardingTestSupport {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
                 .andExpect(jsonPath("$.data.autoControl.temperature").value(false))
-                .andExpect(jsonPath("$.data.autoControl.ph").value(false))
-                .andExpect(jsonPath("$.data.autoControl.ammonia").value(false))
+                .andExpect(jsonPath("$.data.autoControl.phAmmonia").value(false))
                 .andExpect(jsonPath("$.data.autoControl.waterLevel").value(false));
 
         assertThat(settingRowCount()).as("조회는 행을 만들지 않는다").isZero();
@@ -111,8 +110,7 @@ class TankSettingApiTest extends OnboardingTestSupport {
         mockMvc.perform(get(PATH.formatted(tankId)).header("X-User-Id", ownerId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.autoControl.temperature").value(true))
-                .andExpect(jsonPath("$.data.autoControl.ph").value(false))
-                .andExpect(jsonPath("$.data.autoControl.ammonia").value(true))
+                .andExpect(jsonPath("$.data.autoControl.phAmmonia").value(false))
                 .andExpect(jsonPath("$.data.autoControl.waterLevel").value(false));
     }
 
@@ -125,13 +123,13 @@ class TankSettingApiTest extends OnboardingTestSupport {
         assertThat(settingRowCount()).as("없으면 만든다").isEqualTo(1);
 
         putSettings("""
-                {"autoControl":{"temperature":false,"ph":true,"ammonia":false,"waterLevel":true}}
+                {"autoControl":{"temperature":false,"phAmmonia":true,"waterLevel":true}}
                 """).andExpect(status().isOk());
 
         assertThat(settingRowCount()).as("어항당 1행 — 두 번째는 INSERT 가 아니라 UPDATE").isEqualTo(1);
         mockMvc.perform(get(PATH.formatted(tankId)).header("X-User-Id", ownerId))
                 .andExpect(jsonPath("$.data.autoControl.temperature").value(false))
-                .andExpect(jsonPath("$.data.autoControl.ph").value(true));
+                .andExpect(jsonPath("$.data.autoControl.phAmmonia").value(true));
     }
 
     @Test
@@ -157,19 +155,19 @@ class TankSettingApiTest extends OnboardingTestSupport {
     // =================================================================
 
     @Test
-    @DisplayName("응답 data 의 최상위 키는 autoControl 하나뿐이고 그 안은 정확히 네 키다")
+    @DisplayName("응답 data 의 최상위 키는 autoControl 하나뿐이고 그 안은 정확히 세 키다")
     void responseShapeIsLocked() throws Exception {
         // ⛔ 이 테스트가 깨졌다면 응답에 필드를 추가한 것이다. 되돌려라.
-        //    control_config.py 는 autoControl 옆에 다른 최상위 키가 있으면 예외를 던진다.
-        //    지금은 발행을 안 해서 안 터지지만, ACL 이 열려 이 body 를 그대로 발행하는
-        //    순간 하드웨어가 죽는다. MqttTopicsTest 가 토픽을 고정하는 것과 같은 이유다.
+        //    S15P11E205-249 부터 ph·ammonia 가 phAmmonia 한 축으로 합쳐져 세 키다.
+        //    MQTT 페이로드는 여전히 네 키이고, 그 펼치기는 ControlConfigMessage 가 한다 —
+        //    TankSettingPublisherTest 가 그쪽 모양을 고정한다.
+        //    이 응답 모양과 MQTT 모양은 이제 의도적으로 다르다. 하나로 되돌리지 마라.
         putSettings(ALL_KEYS)
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data").value(aMapWithSize(1)))
-                .andExpect(jsonPath("$.data.autoControl").value(aMapWithSize(4)))
+                .andExpect(jsonPath("$.data.autoControl").value(aMapWithSize(3)))
                 .andExpect(jsonPath("$.data.autoControl.temperature").exists())
-                .andExpect(jsonPath("$.data.autoControl.ph").exists())
-                .andExpect(jsonPath("$.data.autoControl.ammonia").exists())
+                .andExpect(jsonPath("$.data.autoControl.phAmmonia").exists())
                 .andExpect(jsonPath("$.data.autoControl.waterLevel").exists());
     }
 
@@ -183,7 +181,7 @@ class TankSettingApiTest extends OnboardingTestSupport {
         // primitive boolean 이었다면 여기서 400 이 아니라 false 로 저장된다.
         // 켜 둔 자동제어가 조용히 꺼지는 사고라 반드시 400 이어야 한다.
         putSettings("""
-                {"autoControl":{"temperature":true,"ph":false,"ammonia":true}}
+                {"autoControl":{"temperature":true,"phAmmonia":false}}
                 """)
                 .andExpect(status().isBadRequest())
                 .andExpect(jsonPath("$.success").value(false))
