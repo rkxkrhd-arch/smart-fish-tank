@@ -4,7 +4,7 @@ import { StyleSheet, TextInput, TouchableOpacity, View } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
-import { FishEntry } from "@/constants/tank-info-mock";
+import { FishEntry } from "@/constants/tank-info";
 import { SpeciesPickerModal } from "@/components/tank-info/species-picker-modal";
 
 export function FishRow({
@@ -25,8 +25,12 @@ export function FishRow({
         activeOpacity={0.7}
         onPress={() => setPickerOpen(true)}
       >
-        <Text style={styles.speciesText} numberOfLines={1}>
-          {entry.species}
+        {/* 새로 추가한 줄은 비어 있다. 빈 칸이면 누를 곳인지 알 수 없어 안내를 넣는다. */}
+        <Text
+          style={[styles.speciesText, !entry.species && styles.speciesPlaceholder]}
+          numberOfLines={1}
+        >
+          {entry.species || "어종 선택"}
         </Text>
         <Ionicons name="chevron-down" size={16} color={colors.textMuted} />
       </TouchableOpacity>
@@ -52,7 +56,13 @@ export function FishRow({
       <SpeciesPickerModal
         visible={pickerOpen}
         selected={entry.species}
-        onSelect={(species) => onChange({ ...entry, species })}
+        onSelect={(species) =>
+          onChange({
+            ...entry,
+            speciesId: species.speciesId,
+            species: species.commonName,
+          })
+        }
         onClose={() => setPickerOpen(false)}
       />
     </View>
@@ -84,6 +94,11 @@ const styles = StyleSheet.create({
     fontFamily: "Pretendard-SemiBold",
     color: colors.text,
     flexShrink: 1,
+  },
+
+  speciesPlaceholder: {
+    fontFamily: "Pretendard-Medium",
+    color: colors.textMuted,
   },
 
   countBox: {

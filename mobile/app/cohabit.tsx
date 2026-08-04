@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import {
@@ -13,39 +13,83 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
 import {
-  CANDIDATE_SPECIES,
   CohabitationResult,
   getCohabitationResult,
 } from "@/constants/cohabit-mock";
 import { LivestockSummaryCard } from "@/components/cohabit/livestock-summary-card";
 import { SpeciesSelectCard } from "@/components/cohabit/species-select-card";
 import { CohabitResultCard } from "@/components/cohabit/result-card";
+import { useLivestock } from "@/hooks/use-livestock";
+import { getSpeciesList, Species } from "@/lib/api/species";
 
 export default function CohabitScreen() {
   const router = useRouter();
   const insets = useSafeAreaInsets();
+  const { items: livestock } = useLivestock();
 
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [count, setCount] = useState(1);
+  const [species, setSpecies] = useState<Species[]>([]);
+  const [selectedIds, setSelectedIds] = useState<number[]>([]);
+  const [counts, setCounts] = useState<Record<number, number>>({});
   const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<CohabitationResult | null>(null);
 
-  const selectedSpecies =
-    CANDIDATE_SPECIES.find((s) => s.id === selectedId) ?? null;
+  // 종마다 판정이 따로 나온다. 어떤 종이 걸리는지 알아야 넣을지 말지 정할 수 있다.
+  const [results, setResults] = useState<
+    { species: Species; count: number; result: CohabitationResult }[] | null
+  >(null);
 
-  const handleSelect = (id: string) => {
-    setSelectedId(id);
-    setCount(1);
-    setResult(null);
+  // 합사 후보는 서버 도감을 그대로 쓴다. speciesId가 환경마다 달라 앱에 박을 수 없다.
+  useEffect(() => {
+    let cancelled = false;
+
+    (async () => {
+      const res = await getSpeciesList();
+      if (!cancelled && res.ok) setSpecies(res.species);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const selectedSpecies = species.filter((s) =>
+    selectedIds.includes(s.speciesId),
+  );
+
+  const canCheck = selectedSpecies.length > 0;
+
+  const handleToggle = (id: number) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((sid) => sid !== id) : [...prev, id],
+    );
+    setCounts((prev) => (prev[id] ? prev : { ...prev, [id]: 1 }));
+    // 후보가 바뀌면 지난 판정은 더 이상 그 조합의 결과가 아니다.
+    setResults(null);
+  };
+
+  const handleCountChange = (id: number, count: number) => {
+    setCounts((prev) => ({ ...prev, [id]: count }));
+    setResults(null);
   };
 
   const handleCheck = () => {
-    if (!selectedSpecies) return;
+    if (selectedSpecies.length === 0) return;
     setLoading(true);
-    setResult(null);
-    // TODO: 백엔드 연동 시 GET /tanks/{tankId}/cohabitation?speciesId= 호출로 교체.
+    setResults(null);
+    // TODO: 백엔드 연동 시 GET /tanks/{tankId}/cohabitation 호출로 교체.
+    //       지금 판정은 서버 도감의 aggression 값을 쓰지만 점수 계산은 앱이 임의로 한다.
+    //       종끼리의 궁합도 아직 못 본다 — 각 후보를 내 어항과만 비교한다.
     setTimeout(() => {
-      setResult(getCohabitationResult(selectedSpecies, count));
+      setResults(
+        selectedSpecies.map((s) => ({
+          species: s,
+          count: counts[s.speciesId] ?? 1,
+          result: getCohabitationResult(
+            s,
+            counts[s.speciesId] ?? 1,
+            livestock ?? [],
+          ),
+        })),
+      );
       setLoading(false);
     }, 900);
   };
@@ -69,28 +113,24 @@ export default function CohabitScreen() {
       <LivestockSummaryCard />
 
       <SpeciesSelectCard
-        selectedId={selectedId}
-        onSelect={handleSelect}
-        count={count}
-        onCountChange={setCount}
+        species={species}
+        selectedIds={selectedIds}
+        onToggle={handleToggle}
+        counts={counts}
+        onCountChange={handleCountChange}
       />
 
       <TouchableOpacity
-        style={[styles.ctaBtn, !selectedSpecies && styles.ctaBtnDisabled]}
+        style={[styles.ctaBtn, !canCheck && styles.ctaBtnDisabled]}
         activeOpacity={0.8}
-        disabled={!selectedSpecies || loading}
+        disabled={!canCheck || loading}
         onPress={handleCheck}
       >
         {loading ? (
           <ActivityIndicator color={colors.white} />
         ) : (
-          <Text
-            style={[
-              styles.ctaText,
-              !selectedSpecies && styles.ctaTextDisabled,
-            ]}
-          >
-            AI 궁합 확인하기
+          <Text style={[styles.ctaText, !canCheck && styles.ctaTextDisabled]}>
+            확인하기
           </Text>
         )}
       </TouchableOpacity>
@@ -101,13 +141,14 @@ export default function CohabitScreen() {
         </Text>
       )}
 
-      {result && selectedSpecies && (
+      {results?.map((r) => (
         <CohabitResultCard
-          speciesName={selectedSpecies.name}
-          count={count}
-          result={result}
+          key={r.species.speciesId}
+          speciesName={r.species.commonName}
+          count={r.count}
+          result={r.result}
         />
-      )}
+      ))}
     </ScrollView>
   );
 }

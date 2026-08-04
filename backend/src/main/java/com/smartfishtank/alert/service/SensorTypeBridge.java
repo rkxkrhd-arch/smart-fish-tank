@@ -4,8 +4,8 @@ package com.smartfishtank.alert.service;
  * 🔴 <b>같은 이름의 enum 이 두 개다.</b> 그 둘을 잇는 유일한 지점이다.
  *
  * <pre>
- * com.smartfishtank.sensor.entity.SensorType         5값   TEMPERATURE PH AMMONIA WATER_LEVEL FRESHWATER_LEVEL
- * com.smartfishtank.notification.entity.SensorType   6값   ↑ + SALINITY
+ * com.smartfishtank.sensor.entity.SensorType         6값   TEMPERATURE PH AMMONIA WATER_LEVEL SALINITY FRESHWATER_LEVEL
+ * com.smartfishtank.notification.entity.SensorType   6값   같은 여섯 값
  * </pre>
  *
  * <p>판정 파이프라인이 정확히 이 경계에 선다 — 입력은 {@code SensorReading.sensorType}
@@ -13,8 +13,12 @@ package com.smartfishtank.alert.service;
  *
  * <h2>왜 위험한가</h2>
  *
- * 다섯 값이 <b>양쪽에 똑같은 이름으로</b> 있다. 그래서 import 를 잘못 써도 컴파일이
+ * 여섯 값이 <b>양쪽에 똑같은 이름으로</b> 있다. 그래서 import 를 잘못 써도 컴파일이
  * 통과하고 의미만 조용히 틀린다. 컴파일러가 잡아주지 않는 종류의 실수다.
+ *
+ * <p>🔴 <b>2026-08-03(S15P11E205-234)부터 더 위험해졌다.</b> 전에는 sensor 쪽에 없는
+ * {@code SALINITY} 가 안전망이었다 — 잘못 import 하면 그 값에서 컴파일이 깨졌다.
+ * 염도 판정을 연결하면서 양쪽이 6값으로 같아져 <b>그 안전망이 사라졌다.</b>
  *
  * <h2>규칙</h2>
  *
@@ -25,8 +29,8 @@ package com.smartfishtank.alert.service;
  *       Java 에는 import alias 가 없어서 이게 유일하게 안전한 형태다</li>
  * </ul>
  *
- * <p>방향은 sensor(5) → notification(6) 뿐이다. 전사(全射)라 값이 빠지지 않는다.
- * 반대 방향은 {@code SALINITY} 가 대응이 없어 만들지 않는다.
+ * <p>방향은 sensor → notification 뿐이다. 이제 6 → 6 전단사라 값이 빠지지도 겹치지도 않는다.
+ * 반대 방향은 <b>필요한 곳이 없어서</b> 만들지 않는다 — 판정의 입력은 언제나 sensor 쪽이다.
  */
 public final class SensorTypeBridge {
 
@@ -46,6 +50,7 @@ public final class SensorTypeBridge {
             case PH -> com.smartfishtank.notification.entity.SensorType.PH;
             case AMMONIA -> com.smartfishtank.notification.entity.SensorType.AMMONIA;
             case WATER_LEVEL -> com.smartfishtank.notification.entity.SensorType.WATER_LEVEL;
+            case SALINITY -> com.smartfishtank.notification.entity.SensorType.SALINITY;
             case FRESHWATER_LEVEL -> com.smartfishtank.notification.entity.SensorType.FRESHWATER_LEVEL;
         };
     }

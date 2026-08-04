@@ -1,4 +1,3 @@
-import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useMemo, useState } from "react";
 import {
@@ -14,18 +13,15 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
+import { SpeciesGrid } from "@/components/species-grid";
 import { getSpeciesList, Species } from "@/lib/api/species";
 import { createUser } from "@/lib/api/user";
-import { hideSplash } from "@/lib/splash";
+import { markAppEntered } from "@/lib/app-entry";
 import { saveSession } from "@/lib/storage";
 import {
   DEFAULT_CAPACITY,
   DEFAULT_SALINITY,
-} from "@/constants/onboarding-mock";
-
-// 접혔을 때 보여줄 어종 수. 서버가 준 순서대로 앞에서부터 자른다.
-// 어떤 어종이 앞에 올지는 DB 순서가 정한다 — 앱에 이름·id를 박지 않기 위해서다.
-const VISIBLE_SPECIES_COUNT = 8;
+} from "@/constants/onboarding-defaults";
 
 export default function OnboardingScreen() {
   const router = useRouter();
@@ -41,12 +37,11 @@ export default function OnboardingScreen() {
   // 선택 상태는 speciesId(숫자)로 관리한다. 서버에 그대로 보내는 값이다.
   const [selectedIds, setSelectedIds] = useState<number[]>([]);
   const [counts, setCounts] = useState<Record<number, number>>({});
-  const [expanded, setExpanded] = useState(false);
   const [submitting, setSubmitting] = useState(false);
 
   // 이 화면이 그려진 뒤에 스플래시를 내린다. 그래야 중간에 빈 화면이 안 보인다.
   useEffect(() => {
-    hideSplash();
+    markAppEntered("onboarding");
   }, []);
 
   useEffect(() => {
@@ -86,22 +81,6 @@ export default function OnboardingScreen() {
     () => (speciesList ?? []).filter((s) => selectedIds.includes(s.speciesId)),
     [speciesList, selectedIds]
   );
-
-  // 접힌 상태에서 보여줄 목록.
-  //
-  // 앞 VISIBLE_SPECIES_COUNT개에 더해, 뒤쪽이라도 이미 고른 어종은 항상 남긴다.
-  // 안 그러면 골라놓고 접었을 때 사라진 것처럼 보인다.
-  const visibleSpecies = useMemo(() => {
-    if (speciesList === null) return [];
-    if (expanded) return speciesList;
-
-    return speciesList.filter(
-      (s, i) =>
-        i < VISIBLE_SPECIES_COUNT || selectedIds.includes(s.speciesId),
-    );
-  }, [speciesList, expanded, selectedIds]);
-
-  const hiddenCount = (speciesList?.length ?? 0) - visibleSpecies.length;
 
   const handleSubmit = async () => {
     if (submitting) return;
@@ -211,46 +190,13 @@ export default function OnboardingScreen() {
       ) : speciesList === null ? (
         <ActivityIndicator style={styles.speciesLoading} color={colors.iconDark} />
       ) : (
-        <>
-          <View style={styles.chipRow}>
-            {visibleSpecies.map((s) => {
-              const active = selectedIds.includes(s.speciesId);
-              return (
-                <TouchableOpacity
-                  key={s.speciesId}
-                  style={[styles.chip, active && styles.chipActive]}
-                  activeOpacity={0.7}
-                  onPress={() => toggleSpecies(s.speciesId)}
-                >
-                  <Text
-                    style={[styles.chipText, active && styles.chipTextActive]}
-                  >
-                    {s.commonName}
-                  </Text>
-                </TouchableOpacity>
-              );
-            })}
-          </View>
-
-          {(expanded || hiddenCount > 0) && (
-            <TouchableOpacity
-              style={styles.expandBtn}
-              activeOpacity={0.7}
-              onPress={() => setExpanded((prev) => !prev)}
-            >
-              <Text style={styles.expandBtnText}>
-                {expanded
-                  ? "접기"
-                  : `전체 보기 (${speciesList.length}종)`}
-              </Text>
-              <Ionicons
-                name={expanded ? "chevron-up" : "chevron-down"}
-                size={14}
-                color={colors.menuIconBg}
-              />
-            </TouchableOpacity>
-          )}
-        </>
+        <View style={styles.speciesGrid}>
+          <SpeciesGrid
+            species={speciesList}
+            selectedIds={selectedIds}
+            onToggle={toggleSpecies}
+          />
+        </View>
       )}
 
       <View style={styles.sectionHeaderRow}>
@@ -401,50 +347,8 @@ const styles = StyleSheet.create({
     color: colors.menuIconBg,
   },
 
-  chipRow: {
-    flexDirection: "row",
-    flexWrap: "wrap",
-    gap: 8,
-    marginBottom: 12,
-  },
-
-  expandBtn: {
-    flexDirection: "row",
-    alignItems: "center",
-    justifyContent: "center",
-    gap: 4,
-    paddingVertical: 10,
-    marginBottom: 16,
-  },
-
-  expandBtnText: {
-    fontSize: 13,
-    fontFamily: "Pretendard-SemiBold",
-    color: colors.menuIconBg,
-  },
-
-  chip: {
-    backgroundColor: colors.bg,
-    borderWidth: 1,
-    borderColor: colors.border,
-    borderRadius: 20,
-    paddingHorizontal: 16,
-    paddingVertical: 10,
-  },
-
-  chipActive: {
-    backgroundColor: colors.menuIconBg,
-    borderColor: colors.menuIconBg,
-  },
-
-  chipText: {
-    fontSize: 13,
-    fontFamily: "Pretendard-SemiBold",
-    color: colors.text,
-  },
-
-  chipTextActive: {
-    color: colors.white,
+  speciesGrid: {
+    marginBottom: 20,
   },
 
   empty: {

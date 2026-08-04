@@ -3,14 +3,15 @@ import { StyleSheet, View } from "react-native";
 
 import { StatusBadge } from "@/components/status-badge";
 import { Text } from "@/components/text";
-import { colors, Status } from "@/constants/theme";
+import { AlertStage } from "@/constants/alert-stage";
+import { colors } from "@/constants/theme";
 
 export type WaterParam = {
   id: string;
   label: string;
   value: string;
   unit: string;
-  status: Status;
+  stage: AlertStage;
   icon: keyof typeof Ionicons.glyphMap;
   iconBg: string;
   iconColor: string;
@@ -24,7 +25,7 @@ export function WaterCard({ item }: { item: WaterParam }) {
           <Ionicons name={item.icon} size={16} color={item.iconColor} />
         </View>
 
-        <StatusBadge status={item.status} />
+        <StatusBadge stage={item.stage} />
       </View>
 
       <Text style={styles.label}>{item.label}</Text>

@@ -7,17 +7,20 @@ import { Device, DeviceButton } from "@/components/device-button";
 import { Header } from "@/components/header";
 import { Text } from "@/components/text";
 import { WaterCard, WaterParam } from "@/components/water-card";
-import { colors, STATUS_STYLE } from "@/constants/theme";
+import { colors } from "@/constants/theme";
 import {
-  getAmmoniaStatus,
-  getPhStatus,
-  getTempStatus,
-  statusIconStyle,
+  getAmmoniaStage,
+  getPhStage,
+  getTempStage,
+  getSalinityStage,
+  stageIconStyle,
 } from "@/constants/telemetry-status";
 import { useTelemetry } from "@/hooks/use-telemetry";
-import { hideSplash } from "@/lib/splash";
+import { registerPushIfAllowed } from "@/lib/push-registration";
+import { markAppEntered } from "@/lib/app-entry";
 
-// devices: Device[] → 장치 자동 제어 상태 4개 버튼에 쓰는 데이터. 타입은 device-button.tsx에 정의.
+// 자동 제어.
+// ⚠️ 하드코딩이다. 액추에이터 상태 토픽이 브로커 ACL에 없어 아직 실제 값을 받을 수 없다.
 const devices: Device[] = [
   {
     id: "heater",
@@ -57,29 +60,37 @@ export default function Index() {
   const telemetry = useTelemetry();
 
   // 이 화면이 그려진 뒤에 스플래시를 내린다. 그래야 중간에 빈 화면이 안 보인다.
+  // 알림 탭으로 켜진 경우 이 시점 이후에 알림 화면이 올라간다(lib/app-entry.ts).
   useEffect(() => {
-    hideSplash();
+    markAppEntered("home");
   }, []);
 
+  // 알림 권한 요청과 FCM 토큰 등록. 실패해도 홈 화면에는 영향이 없다.
+  useEffect(() => {
+    registerPushIfAllowed();
+  }, []);
   const temp = telemetry.data?.temperature ?? 25.4;
   const ph = telemetry.data?.ph ?? 8.1;
   const ammonia = telemetry.data?.ammonia ?? "SAFE";
 
-  const tempStatus = getTempStatus(temp);
-  const phStatus = getPhStatus(ph);
-  const ammoniaStatus = getAmmoniaStatus(ammonia);
+  const tempStage = getTempStage(temp);
+  const phStage = getPhStage(ph);
+  const ammoniaStage = getAmmoniaStage(ammonia);
 
-  // 염분(salinity)은 텔레메트리 페이로드에 없는 값이라 아직 실시간 연동 대상이
-  // 아니다 — 확인 전까지는 기존 고정값을 그대로 둔다.
+  // 염분은 텔레메트리 페이로드에 없다. 센서가 없어 수위로 역산하는 값이라
+  // 백엔드가 내려주기 전까지는 고정값을 표시한다.
+  const salinity = 1.023;
+  const salinityStage = getSalinityStage(salinity);
+
   const waterParams: WaterParam[] = [
     {
       id: "temp",
       label: "수온",
       value: temp.toFixed(2),
       unit: "°C",
-      status: tempStatus,
+      stage: tempStage,
       icon: "thermometer-outline",
-      ...statusIconStyle(tempStatus),
+      ...stageIconStyle(tempStage),
     },
 
     {
@@ -87,9 +98,9 @@ export default function Index() {
       label: "pH",
       value: ph.toFixed(2),
       unit: "",
-      status: phStatus,
+      stage: phStage,
       icon: "flask-outline",
-      ...statusIconStyle(phStatus),
+      ...stageIconStyle(phStage),
     },
 
     {
@@ -97,20 +108,19 @@ export default function Index() {
       label: "암모니아",
       value: ammonia,
       unit: "",
-      status: ammoniaStatus,
+      stage: ammoniaStage,
       icon: "shield-checkmark-outline",
-      ...statusIconStyle(ammoniaStatus),
+      ...stageIconStyle(ammoniaStage),
     },
 
     {
       id: "sal",
       label: "염분",
-      value: "1.023",
+      value: salinity.toFixed(3),
       unit: "SG",
-      status: "danger",
+      stage: salinityStage,
       icon: "layers-outline",
-      iconBg: STATUS_STYLE.danger.badgeBg,
-      iconColor: STATUS_STYLE.danger.badgeText,
+      ...stageIconStyle(salinityStage),
     },
   ];
 
@@ -129,8 +139,11 @@ export default function Index() {
         ))}
       </View>
 
-      {/* ---------- 장치 자동 제어 상태 ---------- */}
-      <Text style={styles.sectionTitle}>장치 자동 제어 상태</Text>
+      {/* ---------- 자동 제어 ---------- */}
+      <View style={styles.sectionRow}>
+        <Text style={styles.sectionTitle}>자동 제어</Text>
+        <Text style={styles.sectionHint}>더보기 › 수동 제어에서 켜고 끌 수 있어요</Text>
+      </View>
       <View style={styles.deviceRow}>
         {devices.map((d) => (
           <DeviceButton key={d.id} item={d} />
@@ -155,11 +168,23 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
 
+  sectionRow: {
+    flexDirection: "row",
+    alignItems: "baseline",
+    justifyContent: "space-between",
+    marginBottom: 10,
+  },
+
   sectionTitle: {
     fontSize: 13,
     fontFamily: "Pretendard-SemiBold",
     color: colors.text,
-    marginBottom: 10,
+  },
+
+  sectionHint: {
+    fontSize: 11,
+    fontFamily: "Pretendard-Medium",
+    color: colors.textMuted,
   },
 
   deviceRow: {

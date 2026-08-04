@@ -100,14 +100,20 @@ public class AlertNotifier {
                 return;
             }
 
-            List<String> tokens = tokenRepository.findFcmTokensByTankId(tankId);
+            // 🔴 여기서 한 번 정해서 필터와 payload 가 같은 값을 쓴다.
+            //    예전에는 payload() 안에서만 계산했는데, 필터에서 따로 계산하면 두 곳이
+            //    어긋날 수 있다 — 그러면 "A 알림을 껐는데 B 로 걸러져서 나간다" 가 된다.
+            PushType pushType = PushType.of(type, sensorType);
+
+            List<String> tokens = findTargetTokens(tankId, pushType);
             if (tokens.isEmpty()) {
-                log.debug("[FCM] 대상 토큰 없음 (tankId={})", tankId);
+                // 전원이 이 알림을 껐을 때도 여기로 온다. 정상 경로다.
+                log.debug("[FCM] 대상 토큰 없음 (tankId={} pushType={})", tankId, pushType);
                 return;
             }
 
             SendResult result = sender.sendAll(
-                    tokens, notification.title(), notification.body(), payload(notification));
+                    tokens, notification.title(), notification.body(), payload(notification, pushType));
 
             // 발송 결과로 알아낸 만료 토큰을 정리한다. 안 하면 죽은 토큰이 쌓여 실패율만 올라간다.
             tokenService.removeDeadTokens(result.deadTokens());
@@ -132,6 +138,32 @@ public class AlertNotifier {
     }
 
     /**
+     * 이 알림을 실제로 받을 기기 토큰. <b>사용자별 알림 설정을 여기서 건다</b>({@code -190}).
+     *
+     * <p>토글은 표시 필터가 아니라 발송 필터다 — FE 가 받아서 숨기면 이미 배너가 뜬 뒤다.
+     * 그래서 대상을 고르는 이 자리가 거를 자리다.
+     *
+     * <pre>
+     * 끌 수 있는 종류    설정을 건 쿼리          수온·염도·pH·암모니아·수위·급여·이상행동
+     * 끌 수 없는 종류    기존 쿼리 그대로        SENSOR_FAULT · DEVICE_OFFLINE
+     * 정할 수 없음       기존 쿼리 그대로        호출자 버그. payload() 가 error 로그를 남긴다
+     * </pre>
+     *
+     * <p>{@code pushType} 이 {@code null} 일 때 막지 않는 이유는 <b>fail-open</b> 이다.
+     * 이 상황은 이미 잘못된 상태이고, 거기서 알림까지 삼키면 증상이 "아무 일도 안 일어남"
+     * 하나로 줄어 원인 추적이 더 어려워진다. 보내고 로그를 남기는 편이 낫다.
+     *
+     * <p>기기 문제를 설정과 무관하게 보내는 근거는 {@link PushType#userConfigurable()} 에 있다.
+     * 예외 목록을 여기 적지 않는다 — enum 이 답을 들고 있어서 조건 한 줄로 끝난다.
+     */
+    private List<String> findTargetTokens(Long tankId, PushType pushType) {
+        if (pushType == null || !pushType.userConfigurable()) {
+            return tokenRepository.findFcmTokensByTankId(tankId);
+        }
+        return tokenRepository.findFcmTokensByTankIdAndPushType(tankId, pushType.name());
+    }
+
+    /**
      * FE 와 약속한 data payload.
      *
      * <p>FCM 의 data 는 값이 전부 문자열이어야 한다 — 숫자를 그대로 넣으면 직렬화에서 걸린다.
@@ -152,7 +184,7 @@ public class AlertNotifier {
      * <p>키 이름을 {@code triggeredAt} 으로 맞춘 이유는 {@code -189} 목록 API 응답도 같은
      * 이름·같은 의미로 내려주기 때문이다. FE 가 한 개념을 두 이름으로 다루지 않게 한다.
      */
-    private Map<String, String> payload(AlertNotification n) {
+    private Map<String, String> payload(AlertNotification n, PushType pushType) {
         Map<String, String> data = new HashMap<>();
 
         data.put("tankId", String.valueOf(n.tankId()));
@@ -164,7 +196,8 @@ public class AlertNotifier {
 
         // 🔴 FE 축으로 변환해서 넣는다. NotificationType(사건명)을 그대로 내보내면 안 된다 —
         //    FE 는 이 자리에 센서명을 기대한다(아이콘·필터탭·상세진입 세 곳에 쓴다).
-        PushType pushType = PushType.of(n.type(), n.sensorType());
+        //    값은 notifyTankMembers 가 계산해서 넘겨준다 — 발송 대상을 고를 때 쓴 것과
+        //    반드시 같은 값이어야 해서 여기서 다시 계산하지 않는다.
         if (pushType != null) {
             data.put("type", pushType.name());
         } else {

@@ -2,6 +2,7 @@ package com.smartfishtank.onboarding;
 
 import com.smartfishtank.common.exception.BusinessException;
 import com.smartfishtank.common.exception.ErrorCode;
+import com.smartfishtank.notification.service.NotificationSettingService;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
@@ -28,6 +29,16 @@ public class OnboardingService {
     private static final String DEFAULT_NICKNAME = "게스트";
 
     private final OnboardingRepository repository;
+
+    /**
+     * 알림 설정 기본행 생성용({@code -190}).
+     *
+     * <p>⚠️ 이 서비스는 JPA 를 쓰고 {@link OnboardingRepository} 는 JdbcTemplate 을 쓴다.
+     * 같은 트랜잭션·같은 커넥션이라 섞여도 되지만 <b>flush 시점이 다르다</b> —
+     * JdbcTemplate INSERT 는 즉시, JPA 는 커밋 직전이다. {@code user} 행을 JdbcTemplate 이
+     * 먼저 넣으므로 FK 는 충족되고, 그 사실을 {@code OnboardingApiTest} 가 확인한다.
+     */
+    private final NotificationSettingService notificationSettingService;
 
     /**
      * 하드웨어 어항을 못 찾았을 때 쓸 값.
@@ -79,6 +90,15 @@ public class OnboardingService {
         //    그 쿼리가 tank_member 를 조인한다. 그리고 경보는 "센서 어항" 에서 생성된다.
         //    구성원이 아니면 빈 목록이 나오고 로그에 "대상 토큰 없음" 만 남는다 — 예외도 안 난다.
         repository.insertTankMember(sensorTankId, userId, now);
+
+        // 알림 설정 기본행 — 전부 켜짐 (-190). 같은 트랜잭션이라 롤백되면 같이 사라진다.
+        //
+        // 없어도 발송은 된다(설정 행이 없으면 전부 켜진 것으로 보는 fail-open 이다).
+        // 그래도 만드는 이유는 FE 가 "설정이 아직 없는 상태" 를 따로 처리하지 않게 하려는 것이다.
+        //
+        // 이 테이블의 지식은 notification 패키지가 소유한다 — OnboardingRepository 에
+        // INSERT 문을 또 두면 컬럼이 늘 때 두 곳을 고쳐야 한다.
+        notificationSettingService.createDefaults(userId);
 
         if (request.salinity() != null) {
             repository.insertTankSetting(myTankId, request.salinity(), now);

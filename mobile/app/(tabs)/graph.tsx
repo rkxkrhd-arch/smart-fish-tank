@@ -1,4 +1,5 @@
-import { useState } from "react";
+import { useFocusEffect } from "expo-router";
+import { useCallback, useMemo, useState } from "react";
 import { LayoutChangeEvent, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -7,11 +8,18 @@ import { AiSummaryCard, AI_SUMMARY_MAX_HEIGHT } from "@/components/graph/ai-summ
 import { AmmoniaChart } from "@/components/graph/ammonia-chart";
 import { GraphTabs } from "@/components/graph/graph-tabs";
 import { RangeToggle } from "@/components/graph/range-toggle";
+import { RefreshRow } from "@/components/graph/refresh-row";
 import { StatSummaryBar, StatItem } from "@/components/graph/stat-summary-bar";
 import { TrendLineChart } from "@/components/graph/trend-line-chart";
 import { Header } from "@/components/header";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
+import {
+  ammoniaLevelLabel,
+  formatStat,
+  toAmmoniaPoints,
+  toChartPoints,
+} from "@/constants/graph-adapter";
 import {
   GRAPH_TABS,
   METRIC_SERIES,
@@ -20,8 +28,25 @@ import {
   nh3ColorFor,
   RangeId,
 } from "@/constants/graph-mock";
+import { GraphInterval, GraphMetric } from "@/lib/api/graph";
+import { useGraphStore } from "@/store/graph-store";
 
 const CHART_CARD_VERTICAL_PADDING = 18;
+
+/** 화면 탭 id → 서버 계약값. 활동량은 아직 목업이라 뺀다. */
+const SERVER_METRIC: Partial<Record<MetricId, GraphMetric>> = {
+  temp: "TEMPERATURE",
+  ph: "PH",
+  nh3: "AMMONIA",
+};
+
+const SERVER_INTERVAL: Record<RangeId, GraphInterval> = {
+  hour: "HOUR",
+  day: "DAY",
+};
+
+/** 지표별 소수 자리수. 수온 24.4923 을 그대로 띄우면 읽기 어렵다. */
+const STAT_DIGITS: Record<string, number> = { temp: 2, ph: 2 };
 
 export default function GraphScreen() {
   const insets = useSafeAreaInsets();
@@ -29,40 +54,88 @@ export default function GraphScreen() {
   const [range, setRange] = useState<RangeId>("hour");
   const [chartCardHeight, setChartCardHeight] = useState(0);
 
+  const { historyOf, summaryOf, updatedAt, loading, loaded, refresh } =
+    useGraphStore();
+
+  // 처음 들어올 때만 자동으로 받는다. 이후 탭·구간 전환은 캐시를 쓰고,
+  // 갱신은 새로고침 버튼으로 한다.
+  useFocusEffect(
+    useCallback(() => {
+      if (!loaded && !loading) refresh();
+    }, [loaded, loading, refresh]),
+  );
+
+  const serverMetric = SERVER_METRIC[metric];
+  const serverInterval = SERVER_INTERVAL[range];
+
+  const history = serverMetric
+    ? historyOf(serverMetric, serverInterval)
+    : undefined;
+  const summary = serverMetric ? summaryOf(serverMetric) : undefined;
+
+  const chartPoints = useMemo(
+    () => toChartPoints(history, serverInterval),
+    [history, serverInterval],
+  );
+
+  const ammoniaPoints = useMemo(
+    () => toAmmoniaPoints(history, serverInterval),
+    [history, serverInterval],
+  );
+
   const title =
     metric === "nh3"
       ? range === "day"
         ? NH3_SERIES.dayTitle
         : NH3_SERIES.hourTitle
       : METRIC_SERIES[metric].title;
-  const aiSummary = metric === "nh3" ? NH3_SERIES.aiSummary : METRIC_SERIES[metric].aiSummary;
 
-  const statItems: StatItem[] =
-    metric === "nh3"
-      ? [
-          {
-            label: "현재 상태",
-            value: NH3_SERIES.currentLevel,
-            valueColor: nh3ColorFor(NH3_SERIES.currentLevel),
-          },
-          {
-            label: "오늘 최고 단계",
-            value: NH3_SERIES.worstLevel,
-            valueColor: nh3ColorFor(NH3_SERIES.worstLevel),
-          },
-          { label: "정상 이탈 횟수", value: `${NH3_SERIES.alertCount}회` },
-        ]
-      : [
-          { label: "최고", value: `${METRIC_SERIES[metric].max}${METRIC_SERIES[metric].unit}` },
-          { label: "평균", value: `${METRIC_SERIES[metric].avg}${METRIC_SERIES[metric].unit}` },
-          { label: "최저", value: `${METRIC_SERIES[metric].min}${METRIC_SERIES[metric].unit}` },
-        ];
+  const aiSummary =
+    metric === "nh3" ? NH3_SERIES.aiSummary : METRIC_SERIES[metric].aiSummary;
+
+  // 통계 바는 항상 지난 24시간이다. 시간↔일 을 바꿔도 값이 안 바뀐다(서버 계약).
+  const statItems: StatItem[] = useMemo(() => {
+    if (metric === "activity") {
+      return [
+        { label: "최고", value: `${METRIC_SERIES.activity.max}` },
+        { label: "평균", value: `${METRIC_SERIES.activity.avg}` },
+        { label: "최저", value: `${METRIC_SERIES.activity.min}` },
+      ];
+    }
+
+    if (metric === "nh3") {
+      const worst = ammoniaLevelLabel(summary?.worstLevel ?? null);
+      return [
+        {
+          label: "24시간 최고 단계",
+          value: worst,
+          valueColor: worst === "—" ? undefined : nh3ColorFor(worst),
+        },
+        {
+          label: "정상 이탈 횟수",
+          value: summary ? `${summary.abnormalCount ?? 0}회` : "—",
+        },
+      ];
+    }
+
+    const digits = STAT_DIGITS[metric] ?? 1;
+    const unit = metric === "temp" ? "°C" : "";
+    return [
+      { label: "최고", value: `${formatStat(summary?.max ?? null, digits)}${unit}` },
+      { label: "평균", value: `${formatStat(summary?.avg ?? null, digits)}${unit}` },
+      { label: "최저", value: `${formatStat(summary?.min ?? null, digits)}${unit}` },
+    ];
+  }, [metric, summary]);
 
   const chartHeight = Math.max(chartCardHeight - CHART_CARD_VERTICAL_PADDING, 0);
 
   function handleChartCardLayout(e: LayoutChangeEvent) {
     setChartCardHeight(e.nativeEvent.layout.height);
   }
+
+  const hasData =
+    metric === "activity" ||
+    (metric === "nh3" ? ammoniaPoints : chartPoints).length > 0;
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 16 }]}>
@@ -74,25 +147,34 @@ export default function GraphScreen() {
         <Text style={styles.chartTitle} numberOfLines={1}>
           {title}
         </Text>
+        <RefreshRow updatedAt={updatedAt} loading={loading} onRefresh={refresh} />
+        <View style={{ flex: 1 }} />
         <RangeToggle value={range} onChange={setRange} />
       </View>
 
       <View style={styles.chartCard} onLayout={handleChartCardLayout}>
         <View style={{ flex: 1, overflow: "hidden" }}>
           {chartHeight > 0 &&
-            (metric === "activity" ? (
+            (!hasData ? (
+              <View style={styles.emptyBox}>
+                <Text style={styles.empty}>
+                  {loading ? "불러오는 중이에요" : "표시할 데이터가 없어요"}
+                </Text>
+              </View>
+            ) : metric === "activity" ? (
               <ActivityBarChart
                 key={range}
                 points={METRIC_SERIES.activity[range]}
                 height={chartHeight}
               />
             ) : metric === "nh3" ? (
-              <AmmoniaChart key={range} points={NH3_SERIES[range]} height={chartHeight} />
+              <AmmoniaChart key={range} points={ammoniaPoints} height={chartHeight} />
             ) : (
               <TrendLineChart
-                key={range}
-                points={METRIC_SERIES[metric][range]}
+                key={`${metric}-${range}`}
+                points={chartPoints}
                 unit={METRIC_SERIES[metric].unit}
+                digits={STAT_DIGITS[metric] ?? 1}
                 height={chartHeight}
               />
             ))}
@@ -118,9 +200,9 @@ const styles = StyleSheet.create({
 
   chartHeaderRow: {
     flexDirection: "row",
-    justifyContent: "space-between",
     alignItems: "center",
-    marginBottom: 12,
+    gap: 8,
+    marginBottom: 8,
   },
 
   chartTitle: {
@@ -137,5 +219,17 @@ const styles = StyleSheet.create({
     borderColor: colors.border,
     padding: 14,
     paddingBottom: 4,
+  },
+
+  emptyBox: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+
+  empty: {
+    fontSize: 12,
+    fontFamily: "Pretendard-Medium",
+    color: colors.textMuted,
   },
 });

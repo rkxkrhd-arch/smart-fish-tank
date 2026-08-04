@@ -100,9 +100,9 @@ class MqttTopicsTest {
                     .as("급여 예약 전체 목록 retain")
                     .isEqualTo("smartfishtank/e205/config/feeder/schedules");
 
-            softly.assertThat(MqttTopics.configRuntime())
+            softly.assertThat(MqttTopics.controlConfig())
                     .as("어종별 임계값 retain")
-                    .isEqualTo("smartfishtank/e205/config/runtime");
+                    .isEqualTo("smartfishtank/e205/control/config");
         });
     }
 

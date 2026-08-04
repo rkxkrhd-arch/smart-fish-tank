@@ -9,12 +9,20 @@ import * as ScreenOrientation from "expo-screen-orientation";
 import * as SplashScreen from "expo-splash-screen";
 
 import { colors } from "@/constants/theme";
+import {
+  setupNotificationChannel,
+  useNotificationRouting,
+} from "@/lib/notification-handler";
 
 SplashScreen.preventAutoHideAsync();
 
 export default function RootLayout() {
+  // 알림 탭 처리는 화면과 무관하게 항상 살아있어야 해서 여기에 둔다.
+  useNotificationRouting();
+
   useEffect(() => {
     ScreenOrientation.lockAsync(ScreenOrientation.OrientationLock.PORTRAIT_UP);
+    setupNotificationChannel();
   }, []);
 
   const [loaded] = useFonts({

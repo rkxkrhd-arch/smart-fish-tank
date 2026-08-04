@@ -160,6 +160,31 @@ public class Alert {
     }
 
     /**
+     * 기기 연결 사건 하나를 만든다({@code S15P11E205-230}). 끊김이든 복구든 같은 생성자를 쓴다 —
+     * {@code severity}·{@code stage} 만 다르다({@code WARNING/CAUTION} ↔ {@code INFO/NORMAL}).
+     *
+     * <p><b>센서·방향·측정값이 모두 {@code null} 이다.</b> 빠뜨린 것이 아니라 이 사건에는 없는 값이다.
+     * <ul>
+     *   <li>{@code sensorType} — 특정 센서의 문제가 아니라 기기 전체의 문제다.
+     *       {@code AlertTypeResolver} 가 {@code alertType=DEVICE} 를 {@code DEVICE_OFFLINE} 으로
+     *       매핑하므로 FE 축은 이것만으로 정해진다</li>
+     *   <li>{@code direction} — 높낮이가 의미 없다</li>
+     *   <li>{@code measuredValue}·{@code measuredAt} — 애초에 측정한 값이 없다.
+     *       {@code V20260801_1} 주석이 이 경우를 예상하고 NULL 을 허용해 뒀다</li>
+     * </ul>
+     *
+     * <p>어느 기기가 끊겼는지는 {@code message} 가 말한다("센서 모듈·카메라 모듈이 …").
+     * 기기 축을 컬럼으로 만들지 않은 이유는 <b>알림이 어항 단위로 합쳐지기 때문</b>이다 —
+     * 억제기 키에 {@code sensorType} 이 {@code null} 이라 Pico 와 Jetson 이 키를 공유하고,
+     * 따로 보내면 한쪽이 60분간 삼켜진다. 자세한 근거는 {@code -230} 설계서 §5 에 있다.
+     */
+    public static Alert device(Long tankId, Severity severity, Stage stage,
+                               String message, LocalDateTime triggeredAt) {
+        return new Alert(tankId, AlertType.DEVICE, null, severity, stage, null,
+                message, triggeredAt, null, null);
+    }
+
+    /**
      * {@code VARCHAR(255)} 를 넘지 않게 자른다.
      *
      * <p>말줄임표를 붙이지 않는다 — 그 세 글자 때문에 실제 내용이 더 잘린다.

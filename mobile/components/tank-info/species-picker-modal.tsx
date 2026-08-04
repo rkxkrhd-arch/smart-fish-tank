@@ -1,9 +1,10 @@
 import { Ionicons } from "@expo/vector-icons";
-import { Modal, Pressable, StyleSheet, View } from "react-native";
+import { useEffect, useState } from "react";
+import { Modal, Pressable, ScrollView, StyleSheet } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
-import { SPECIES_DB } from "@/constants/tank-info-mock";
+import { getSpeciesList, Species } from "@/lib/api/species";
 
 export function SpeciesPickerModal({
   visible,
@@ -13,35 +14,62 @@ export function SpeciesPickerModal({
 }: {
   visible: boolean;
   selected: string;
-  onSelect: (species: string) => void;
+  /** 이름만이 아니라 종 자체를 넘긴다 — 등록에 speciesId 가 필요하다. */
+  onSelect: (species: Species) => void;
   onClose: () => void;
 }) {
+  // 어종 목록은 서버 도감을 쓴다. speciesId가 환경마다 달라 앱에 박을 수 없다.
+  const [species, setSpecies] = useState<Species[]>([]);
+
+  useEffect(() => {
+    if (!visible || species.length > 0) return;
+
+    let cancelled = false;
+
+    (async () => {
+      const result = await getSpeciesList();
+      if (!cancelled && result.ok) setSpecies(result.species);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [visible, species.length]);
+
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
         <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
           <Text style={styles.title}>어종 선택</Text>
 
-          {SPECIES_DB.map((name) => {
-            const active = name === selected;
-            return (
-              <Pressable
-                key={name}
-                style={styles.row}
-                onPress={() => {
-                  onSelect(name);
-                  onClose();
-                }}
-              >
-                <Text style={[styles.rowLabel, active && styles.rowLabelActive]}>
-                  {name}
-                </Text>
-                {active && (
-                  <Ionicons name="checkmark" size={18} color={colors.menuIconBg} />
-                )}
-              </Pressable>
-            );
-          })}
+          <ScrollView>
+            {species.length === 0 && (
+              <Text style={styles.empty}>어종 목록을 불러오는 중이에요</Text>
+            )}
+
+            {species.map((item) => {
+              const active = item.commonName === selected;
+              return (
+                <Pressable
+                  key={item.speciesId}
+                  style={styles.row}
+                  onPress={() => {
+                    onSelect(item);
+                    onClose();
+                  }}
+                >
+                  <Text
+                    style={[styles.rowLabel, active && styles.rowLabelActive]}
+                  >
+                    {item.commonName}
+                  </Text>
+                  {active && (
+                    <Ionicons name="checkmark" size={18} color={colors.menuIconBg} />
+                  )}
+                </Pressable>
+              );
+            })}
+          </ScrollView>
         </Pressable>
       </Pressable>
     </Modal>
@@ -89,5 +117,13 @@ const styles = StyleSheet.create({
   rowLabelActive: {
     fontFamily: "Pretendard-SemiBold",
     color: colors.menuIconBg,
+  },
+
+  empty: {
+    fontSize: 13,
+    fontFamily: "Pretendard-Medium",
+    color: colors.textMuted,
+    paddingVertical: 20,
+    textAlign: "center",
   },
 });

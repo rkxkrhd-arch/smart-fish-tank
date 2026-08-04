@@ -169,12 +169,38 @@ public final class MqttTopics {
     }
 
     /**
-     * BE → Pico. 어종별 임계값·자동제어·주기 설정(retain=true). BE는 발행.
+     * BE → Pico. 자동제어 ON/OFF 설정(retain=true). BE는 발행.
      *
-     * <p>자동제어는 HW 주도다. BE 는 이 토픽으로 임계값만 내려보내고 제어는 하지 않는다.
+     * <p><b>이름이 하드웨어 것이다.</b> 우리가 {@code config/runtime} 이라고 부르던 것을
+     * {@code control/config} 로 맞췄다(S15P11E205-246). 펌웨어
+     * {@code smartFishTank_HW/topics.py} 의 {@code CONTROL_CONFIG} 가 이미 그 이름으로
+     * 구현돼 있어 우리가 따라가는 쪽이 맞다.
+     *
+     * <h2>페이로드는 불리언 넷뿐이다</h2>
+     *
+     * <pre>
+     * {"autoControl": {"temperature": true, "ph": true, "ammonia": true, "waterLevel": true}}
+     * </pre>
+     *
+     * 이 토픽이 "어종별 임계값·주기" 도 싣는다고 적혀 있던 <b>옛 설명은 틀렸다.</b>
+     * {@code control_config.py} 는 <b>임계값을 펌웨어 상수로 고정</b>하고 이 넷만 받는다 —
+     * 잘못된 메시지가 안전 한계를 못 바꾸게 한 설계다.
+     * 2026-08-02 결론(판정 임계값은 백엔드 소유, 제어 동작점은 펌웨어 소유)과도 맞는다.
+     *
+     * <h2>🔴 retain=true 로 보내야 한다</h2>
+     *
+     * Pico 가 재부팅하면 브로커에 남은 마지막 값으로 복원한다. {@code retain=false} 로 보내면
+     * 재부팅할 때마다 펌웨어 기본값(전부 꺼짐, "Safe first boot")으로 돌아가고,
+     * 앱 화면은 켜져 있다고 표시한 채 실제 기기는 아무것도 하지 않는다.
+     *
+     * <h2>⚠️ 남은 설계 부채 — 토픽에 어항 식별자가 없다</h2>
+     *
+     * {@link #BASE} 의 {@code e205} 는 팀 코드라 {@code tank_id} 와 무관하다.
+     * 어항이 2대가 되는 순간 <b>마지막 PUT 이 전체 어항의 하드웨어 설정을 덮어쓴다.</b>
+     * DB 는 어항별로 정확히 나뉘므로 저장·조회는 옳다. 하드웨어가 늘기 전에 계약을 고쳐야 한다.
      */
-    public static String configRuntime() {
-        return BASE + "/config/runtime";
+    public static String controlConfig() {
+        return BASE + "/control/config";
     }
 
     // =========================================================================

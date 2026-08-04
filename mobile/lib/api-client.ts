@@ -32,10 +32,17 @@ type Envelope<T> = {
 
 type RequestOptions = {
   timeoutMs?: number;
+  /**
+   * 요청마다 붙일 헤더.
+   *
+   * 인증이 없는 프로젝트라 사용자 식별에 X-User-Id 헤더를 쓴다.
+   * 본문에 넣으면 서버가 무시하고, 빠뜨리면 400이 난다.
+   */
+  headers?: Record<string, string>;
 };
 
 async function request<T>(
-  method: "GET" | "POST",
+  method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
   path: string,
   body?: unknown,
   options?: RequestOptions,
@@ -55,7 +62,10 @@ async function request<T>(
   try {
     const response = await fetch(`${BASE_URL}${path}`, {
       method,
-      headers: body ? { "Content-Type": "application/json" } : undefined,
+      headers: {
+        ...(body ? { "Content-Type": "application/json" } : {}),
+        ...options?.headers,
+      },
       body: body ? JSON.stringify(body) : undefined,
       signal: controller.signal,
     });
@@ -118,4 +128,17 @@ export function apiGet<T>(path: string, options?: RequestOptions) {
 
 export function apiPost<T>(path: string, body?: unknown, options?: RequestOptions) {
   return request<T>("POST", path, body, options);
+}
+
+export function apiPut<T>(path: string, body?: unknown, options?: RequestOptions) {
+  return request<T>("PUT", path, body, options);
+}
+
+/** 부분 수정. 보낸 항목만 바뀐다 — 생략한 필드는 서버가 건드리지 않는다. */
+export function apiPatch<T>(path: string, body?: unknown, options?: RequestOptions) {
+  return request<T>("PATCH", path, body, options);
+}
+
+export function apiDelete<T>(path: string, options?: RequestOptions) {
+  return request<T>("DELETE", path, undefined, options);
 }
