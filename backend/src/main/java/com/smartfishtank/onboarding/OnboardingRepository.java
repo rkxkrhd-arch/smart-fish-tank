@@ -1,5 +1,6 @@
 package com.smartfishtank.onboarding;
 
+import com.smartfishtank.sensor.domain.SalinityUnits;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.support.GeneratedKeyHolder;
@@ -117,8 +118,33 @@ public class OnboardingRepository {
      *
      * <p>{@code tank_setting} 의 PK 는 {@code tank_id} 하나다. 어항당 한 행뿐이라
      * 온보딩이 그 행을 만든다.
+     *
+     * <h2>🔴 입력은 SG, 저장은 ppt 다 (S15P11E205-248)</h2>
+     *
+     * <p>{@code OnboardingCreateRequest.salinity} 는 사용자가 비중계로 읽은 <b>SG</b>(1.023)이고,
+     * 이 컬럼에는 <b>ppt</b>(30.56)로 넣는다. 환산은 <b>여기 한 곳에서만</b> 한다.
+     *
+     * <p>왜 SG 로 저장하지 않는가 —
+     * <pre>
+     * ① 옆 컬럼 target_salinity_min/max 가 ppt 다.  같은 테이블·같은 이름 계열·다른 단위는 함정이다
+     * ② 판정 구간이 marine_species(26.60~33.20 ppt)에서 온다.  SG 를 재면
+     *    ThresholdBand.classify 가 영원히 CRITICAL + BELOW 를 돌려준다 — 예외도 로그도 없다
+     * ③ SalinityCalculator.estimatePpt 가 ppt 를 받는다.  읽을 때마다 환산하면
+     *    호출자가 늘어날 때 하나는 반드시 빼먹는다
+     * ④ 증발 보존식 S1 = S0 × h0/h1 은 ppt 에서만 선형이다.  SG 는 1+k·ppt 라
+     *    비율을 곱하면 1.023 × 14/12 = 1.1935 같은 불가능한 값이 나온다
+     * </pre>
+     *
+     * <p>SG 로 되돌리는 것은 <b>FE 표시 경계에서만</b> 한다({@code SalinityUnits.toSg}).
+     * 현재 이 컬럼을 읽어 응답에 싣는 코드는 없다.
+     *
+     * <p>{@code V20260804_248} 이 이전 데이터를 한 번 환산했다. 이 메서드와 그 마이그레이션이
+     * 같은 앵커({@code SalinityUnits} 의 네 상수)를 쓴다.
      */
     public void insertTankSetting(Long tankId, BigDecimal salinity, LocalDateTime now) {
+        // null 은 그대로 통과시킨다 — salinity 는 선택 입력이라(OnboardingCreateRequest) 안 올 수 있다.
+        BigDecimal baselinePpt = salinity == null ? null : SalinityUnits.toPpt(salinity);
+
         jdbc.update("""
                 INSERT INTO tank_setting (tank_id, baseline_salinity, baseline_at, updated_at)
                 VALUES (?, ?, ?, ?)
@@ -126,7 +152,7 @@ public class OnboardingRepository {
                     baseline_salinity = VALUES(baseline_salinity),
                     baseline_at       = VALUES(baseline_at),
                     updated_at        = VALUES(updated_at)
-                """, tankId, salinity, Timestamp.valueOf(now), Timestamp.valueOf(now));
+                """, tankId, baselinePpt, Timestamp.valueOf(now), Timestamp.valueOf(now));
     }
 
     public void insertLivestock(Long tankId, Long speciesId, int quantity, LocalDateTime now) {

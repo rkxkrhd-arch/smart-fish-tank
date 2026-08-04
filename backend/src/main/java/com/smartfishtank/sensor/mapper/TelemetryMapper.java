@@ -1,5 +1,6 @@
 package com.smartfishtank.sensor.mapper;
 
+import com.smartfishtank.sensor.domain.SalinityCalculator;
 import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.dto.TelemetryPayload;
 import com.smartfishtank.sensor.entity.AmmoniaLevel;
@@ -34,8 +35,20 @@ public final class TelemetryMapper {
     private static final String UNIT_LEVEL = "LEVEL";
     private static final String UNIT_STATE = "STATE";
 
+    /**
+     * 염분 단위. <b>ppt 다 — SG 가 아니다.</b>
+     *
+     * <p>{@code marine_species.salinity_min/max}(26.60~33.20)와 같은 단위여야 판정이 성립한다.
+     * SG(1.023)를 넣으면 {@code ThresholdBand.classify} 가 영원히 {@code CRITICAL} 을 돌려준다 —
+     * 예외도 로그도 없다({@code SalinityUnits} 클래스 주석).
+     */
+    private static final String UNIT_PPT = "ppt";
+
     /** 수신 시점엔 아직 판정 전이다. 정상/이상은 어종 기준(marine_species)으로 나중에 정한다. */
     private static final String STATUS_RAW = "RAW";
+
+    /** 파생값 표시. 원본 센서값({@link #STATUS_RAW})과 섞이지 않게 한다. */
+    private static final String STATUS_DERIVED = "DERIVED";
 
     /** 이만큼 미래면 기기 시계 이상으로 본다. 전송 지연은 초 단위라 1분이면 넉넉하다. */
     private static final Duration CLOCK_SKEW_TOLERANCE = Duration.ofMinutes(1);
@@ -49,7 +62,24 @@ public final class TelemetryMapper {
      * @param receivedAt 수신 시각(UTC). 파라미터로 받는 이유는 내부에서 {@code now()} 를 부르면
      *                   테스트가 시계에 따라 흔들리기 때문이다
      */
+    /**
+     * 염분 없이 매핑한다. {@code baselinePpt} 를 넘길 수 없는 호출자용이다.
+     *
+     * <p>🔴 <b>프로덕션에서 이 오버로드를 쓰지 마라.</b> SALINITY 행이 빠진다.
+     * {@code TelemetryService} 는 4-인자 쪽을 부른다. 이 메서드는 염분이 관심사가 아닌
+     * 테스트가 기준값을 만들지 않아도 되게 남겨 둔 것이다.
+     */
     public static List<SensorReading> toReadings(TelemetryPayload p, Long tankId, LocalDateTime receivedAt) {
+        return toReadings(p, tankId, receivedAt, null);
+    }
+
+    /**
+     * @param baselinePpt 온보딩에서 사용자가 입력한 기준 염도. <b>단위는 ppt</b>
+     *                    ({@code tank_setting.baseline_salinity}).
+     *                    {@code null} 이면 SALINITY 행을 만들지 않는다
+     */
+    public static List<SensorReading> toReadings(TelemetryPayload p, Long tankId,
+                                                 LocalDateTime receivedAt, BigDecimal baselinePpt) {
         if (p == null || p.measuredAt() == null) {
             log.warn("[telemetry] measuredAt 이 없어 저장할 수 없다 — 메시지 폐기");
             return List.of();
@@ -66,11 +96,12 @@ public final class TelemetryMapper {
 
         warnIfClockSkewed(measuredAt, receivedAt);
 
-        List<SensorReading> rows = new ArrayList<>(5);
+        List<SensorReading> rows = new ArrayList<>(6);
         addTemperature(rows, tankId, p.temperature(), measuredAt, receivedAt);
         addPh(rows, tankId, p.ph(), measuredAt, receivedAt);
         addAmmonia(rows, tankId, p.ammonia(), measuredAt, receivedAt);
         addWaterLevels(rows, tankId, p.waterLevel(), measuredAt, receivedAt);
+        addSalinity(rows, tankId, p.waterLevel(), baselinePpt, measuredAt, receivedAt);
         return List.copyOf(rows);
     }
 
@@ -198,6 +229,45 @@ public final class TelemetryMapper {
      * @param lowerSubmerged 아래 접점 — payload 의 {@code tankNormal}
      * @param upperSubmerged 위 접점 — payload 의 {@code tankAbnormal}
      */
+    /**
+     * 염분 행. <b>측정값이 아니라 수위에서 역산한 파생값이다</b>({@link SalinityCalculator}).
+     *
+     * <p>하드웨어에 염도 센서가 없다 — {@code topics.py TELEMETRY_FIELDS} 에 salinity 가 없다.
+     * 그래서 이 행만 원본 payload 에 대응하는 필드가 없고, 같은 payload 의
+     * {@code waterLevel} 과 저장된 기준값에서 계산된다.
+     *
+     * <p><b>행을 만들지 않는 경우가 셋이다.</b> 어느 쪽도 0 이나 기본값으로 채우지 않는다 —
+     * 채우면 그 값이 판정을 타고 알림까지 나간다.
+     * <pre>
+     * ① baselinePpt 가 null      기준값이 없다(온보딩 미입력 · tank_setting 행 없음)
+     * ② 두 접점 중 하나가 null    수위 상태를 판정할 수 없다
+     * ③ FAULT                    아래 노출인데 위 잠김 — 센서 고장. 높이를 고를 수 없다
+     * </pre>
+     *
+     * <p>{@code status} 를 {@code DERIVED} 로 둔다. 다른 센서의 {@code RAW} 와 구분해야
+     * 나중에 원본과 파생을 섞어 보지 않는다.
+     *
+     * <p>판정({@code stage})은 여기서 붙이지 않는다. {@code AlertPipeline} 이 도감 기반
+     * 구간으로 이미 SALINITY 를 판정한다({@code SpeciesThresholdResolver}, {@code S15P11E205-234}).
+     * 여기서 한 번 더 붙이면 임계값이 두 벌이 된다.
+     */
+    private static void addSalinity(List<SensorReading> rows, Long tankId,
+                                    TelemetryPayload.WaterLevel w, BigDecimal baselinePpt,
+                                    LocalDateTime measuredAt, LocalDateTime receivedAt) {
+        if (baselinePpt == null) {
+            return;   // 5초 주기라 로그를 남기면 폭발한다. 호출자가 기동 시 한 번 경고한다.
+        }
+        if (w == null || w.tankNormal() == null || w.tankAbnormal() == null) {
+            return;
+        }
+
+        TankLevelState state = TankLevelState.of(w.tankNormal(), w.tankAbnormal());
+
+        SalinityCalculator.estimatePpt(baselinePpt, state).ifPresent(ppt ->
+                rows.add(row(tankId, SensorType.SALINITY, ppt,
+                        UNIT_PPT, STATUS_DERIVED, measuredAt, receivedAt)));
+    }
+
     private static SensorReading tankWaterRow(Long tankId, boolean lowerSubmerged, boolean upperSubmerged,
                                               LocalDateTime measuredAt, LocalDateTime receivedAt) {
         // 물리 판정은 TankLevelState 한 곳에만 둔다. 여기에 조건문을 다시 쓰면 규칙이 두 벌이 되고,

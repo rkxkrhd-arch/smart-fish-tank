@@ -7,11 +7,13 @@ import com.smartfishtank.sensor.dto.TelemetryPayload;
 import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.mapper.TelemetryMapper;
 import com.smartfishtank.sensor.repository.SensorReadingRepository;
+import com.smartfishtank.sensor.repository.TankBaselineRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -48,6 +50,22 @@ public class TelemetryService {
      * 호출되지 않는다. 예외도 로그도 없이 알림 기능 전체가 죽는다.
      */
     private final AlertPipeline alertPipeline;
+
+    /**
+     * 염분 기준값 조회. 염분은 센서가 없어 이 값 없이는 산출 자체가 불가능하다.
+     *
+     * <p>없으면 SALINITY 행만 빠지고 나머지는 정상 저장된다 — 기준값 하나 때문에
+     * 수온·pH 까지 잃을 이유가 없다.
+     */
+    private final TankBaselineRepository tankBaselineRepository;
+
+    /**
+     * 기준 염도가 없다는 경고를 <b>한 번만</b> 남긴다.
+     *
+     * <p>5초 주기라 매번 남기면 하루 17,000줄이다. 그러면 정작 봐야 할 로그가 묻힌다.
+     * 값이 생기면 플래그를 되돌려, 나중에 다시 사라졌을 때 또 한 번 경고한다.
+     */
+    private boolean baselineWarned;
 
     /**
      * 마지막으로 본 sequence. DB 에 저장하지 않는다 — {@code sensor_reading} 에 컬럼이 없다.
@@ -89,7 +107,16 @@ public class TelemetryService {
         // "수신이 측정보다 빠름" 인 유령 데이터가 된다. 컬럼은 DATETIME(3) 이라 타임존을 담지 못한다.
         LocalDateTime receivedAt = LocalDateTime.now(ZoneOffset.UTC);
 
-        List<SensorReading> rows = TelemetryMapper.toReadings(payload, DEMO_TANK_ID, receivedAt);
+        // 기준 염도는 어항당 한 번 저장되고 거의 바뀌지 않는데, 5초마다 조회한다.
+        // 캐시하지 않는 이유 — 사용자가 온보딩을 끝낸 직후 첫 텔레메트리에서 값이 잡혀야 하고,
+        // 캐시를 두면 "언제 무효화하나" 가 새 문제로 들어온다. 단일 인덱스 조회 한 건이라 값싸다.
+        BigDecimal baselinePpt = tankBaselineRepository
+                .findBaselineSalinityPpt(DEMO_TANK_ID)
+                .orElse(null);
+        warnIfBaselineMissing(baselinePpt);
+
+        List<SensorReading> rows =
+                TelemetryMapper.toReadings(payload, DEMO_TANK_ID, receivedAt, baselinePpt);
 
         if (rows.isEmpty()) {
             // 전 센서 null 이거나 measuredAt 이 불량이다. 5초 주기라 ERROR 로 두면 로그가 폭발한다.
@@ -123,6 +150,29 @@ public class TelemetryService {
         }
 
         checkSequence(payload.sequence(), retained);
+    }
+
+    /**
+     * 기준 염도 부재를 알린다. 증상이 "SALINITY 행만 조용히 없음" 이라 로그가 없으면 영영 모른다.
+     *
+     * <p>실제로 그 사고가 이미 있었다 — {@code S15P11E205-232} 가 산출 계층을 완성했는데
+     * {@code tank_setting} 의 tank 1 행에 기준값이 없어 <b>SALINITY 행이 0건</b>이었고,
+     * EC2 를 직접 조회할 때까지 아무도 몰랐다.
+     */
+    private void warnIfBaselineMissing(BigDecimal baselinePpt) {
+        if (baselinePpt == null) {
+            if (!baselineWarned) {
+                log.warn("[telemetry] 기준 염도가 없어 SALINITY 를 산출하지 않는다 "
+                        + "(tank_setting.baseline_salinity — tankId={}). 이후 반복 경고를 생략한다",
+                        DEMO_TANK_ID);
+                baselineWarned = true;
+            }
+            return;
+        }
+        if (baselineWarned) {
+            log.info("[telemetry] 기준 염도를 찾았다 — SALINITY 산출을 시작한다 (ppt={})", baselinePpt);
+            baselineWarned = false;
+        }
     }
 
     /**
