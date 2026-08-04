@@ -121,21 +121,42 @@ class DeviceControlApiTest extends OnboardingTestSupport {
         org.assertj.core.api.Assertions.assertThat(temperature).isFalse();
     }
 
+    /**
+     * {@code V20260805_252} 가 정리한 컬럼 이름을 고정한다.
+     *
+     * <p>이 테스트는 <b>-249 의 1단계 검증을 대체한 것</b>이다. 그때는 통합 컬럼과 옛 컬럼에
+     * 같은 값을 함께 쓰는 것을 검증했다(배포 롤백 대비). -249 가 배포되어 안정화돼서
+     * 옛 컬럼을 DROP 했으므로, 이제는 <b>다시 생기지 않는 것</b>을 지켜야 한다.
+     *
+     * <p>값이 아니라 스키마를 보는 이유 — 옛 컬럼에 쓰는 코드를 누가 되살리면
+     * {@code ERROR 1054} 로 <b>PUT 전체가 죽는다.</b> 그건 다른 테스트에서도 잡히지만
+     * 원인이 "컬럼이 없다" 라는 것은 여기서만 드러난다.
+     *
+     * <p>{@code auto_control_feed} 도 함께 본다. 접두사가 {@code auto_control_} 이라
+     * {@code AutoControlSettings} 로 끌어오고 싶어지는 이름인데, 그러면
+     * {@code control/config} payload 에 다섯째 키가 생겨 <b>펌웨어가 메시지 전체를 거부</b>한다.
+     * 이 어서션은 컬럼이 급여 도메인에 남아 있다는 사실의 표시다
+     * ({@code FeedingSettingRepository} javadoc).
+     */
     @Test
-    @DisplayName("🔴 옛 컬럼에도 같은 값이 들어간다 — 배포 롤백 대비 (1단계)")
-    void legacyColumnsAreAlsoWritten() throws Exception {
-        // 새 앱이 통합 컬럼만 쓰고 옛 컬럼을 방치하면, 배포 실패로 옛 앱이 되살아났을 때
-        // 옛 컬럼의 낡은 값으로 자동제어가 되돌아간다. 후속 티켓에서 DROP 할 때 이 검증도 지운다.
-        putDevices("""
-                {"coolingFan":false,"airPump":true,"waterPump":false}
-                """);
+    @DisplayName("🔴 V20260805_252 — 옛 축 컬럼 2개는 없고 급여 축은 auto_control_feed 다")
+    void legacyAxisColumnsAreDropped() {
+        org.assertj.core.api.Assertions.assertThat(tankSettingColumns())
+                .contains("auto_control_temperature",
+                        "auto_control_ph_ammonia",
+                        "auto_control_water_level",
+                        "auto_control_feed")
+                .doesNotContain("auto_control_ph", "auto_control_ammonia", "feed_active");
+    }
 
-        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
-                "SELECT auto_control_ph FROM tank_setting WHERE tank_id = ?", Boolean.class, tankId))
-                .isTrue();
-        org.assertj.core.api.Assertions.assertThat(jdbc.queryForObject(
-                "SELECT auto_control_ammonia FROM tank_setting WHERE tank_id = ?", Boolean.class, tankId))
-                .isTrue();
+    /** 현재 스키마의 {@code tank_setting} 컬럼 이름 전부. 소문자로 맞춘다. */
+    private java.util.List<String> tankSettingColumns() {
+        return jdbc.queryForList("""
+                        SELECT LOWER(column_name)
+                          FROM information_schema.columns
+                         WHERE table_schema = DATABASE()
+                           AND table_name = 'tank_setting'
+                        """, String.class);
     }
 
     @Test
