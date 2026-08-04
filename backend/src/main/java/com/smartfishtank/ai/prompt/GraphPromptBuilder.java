@@ -1,5 +1,6 @@
 package com.smartfishtank.ai.prompt;
 
+import com.smartfishtank.ai.prompt.GraphContext.AlertFlow;
 import com.smartfishtank.ai.prompt.GraphContext.AlertNote;
 import com.smartfishtank.ai.prompt.GraphContext.SpeciesNote;
 import org.springframework.stereotype.Component;
@@ -95,7 +96,7 @@ public class GraphPromptBuilder {
             "- 이 구간에 알림이 없었다. 원인을 추측하지 말고, 값의 움직임만 설명해라.\n";
 
     public String build(GraphContext context) {
-        boolean hasAlerts = !context.alerts().isEmpty();
+        boolean hasAlerts = context.hasAlerts();
 
         StringBuilder sb = new StringBuilder(INSTRUCTION_HEAD);
         if (hasAlerts) {
@@ -225,29 +226,79 @@ public class GraphPromptBuilder {
     }
 
     /**
-     * 알림 목록. <b>비어 있으면 절 자체를 만들지 않는다.</b>
+     * 등급 변화 흐름. <b>없으면 절 자체를 만들지 않는다.</b>
      *
      * <p>{@code "이 구간의 알림: 0건"} 처럼 적지 않는 이유가 두 가지다. 첫째로 지시문에서
      * 원인을 묻지 않기로 했으니 근거 절이 있을 이유가 없다. 둘째로 <b>"0건" 이라는 글자가
      * 문장에 새어 나온다</b> — 모델이 "알림 0건으로 안정적입니다" 라고 쓰는데, 알림이 없는 것은
      * 센서가 조용한 것과 구분되지 않는다({@code abnormalCount} 를 {@code null} 로 두는 것과 같은 판단).
+     *
+     * <h2>줄 수가 고정이다</h2>
+     *
+     * 전이가 3건이든 50건이든 이 절은 최대 6줄이다. 근거는 {@link AlertFlow} javadoc —
+     * 전이를 다 실으면 토큰의 대부분이 목록이 되고, 최신 N건만 남기면 "언제 나빠지기
+     * 시작했나" 가 버려진다.
      */
     private void appendAlerts(StringBuilder sb, GraphContext context) {
-        if (context.alerts().isEmpty()) {
+        if (!context.hasAlerts()) {
             return;
         }
+        AlertFlow flow = context.alerts();
 
-        sb.append("\n[알림] 최근 24시간에 이 지표로 발생한 알림\n");
-        for (AlertNote alert : context.alerts()) {
-            sb.append("    · ").append(alert.at()).append(" — ").append(alert.stage());
-            if (alert.direction() != null) {
-                sb.append(" · ").append(alert.direction());
+        sb.append("\n[알림] 최근 24시간 이 지표의 등급 변화\n");
+
+        // 3건 이하면 접을 것이 없다. 횟수·첫 전이 줄이 오히려 같은 내용을 두 번 말한다.
+        if (flow.total() > 3) {
+            sb.append("- 등급이 바뀐 횟수: ").append(flow.total()).append("회");
+            if (flow.truncated()) {
+                // 🔴 조용히 자르지 않는다. 이 표시가 없으면 모델이 상한값을 실제 횟수로 단정한다.
+                sb.append(" 이상(측정 상한에 걸려 더 있었을 수 있음)");
             }
-            if (alert.value() != null) {
-                sb.append(" · ").append(PromptUnits.withUnit(alert.value(), context.unit()));
+            if (!flow.stageCounts().isEmpty()) {
+                sb.append(" — ").append(joinCounts(flow.stageCounts()));
             }
             sb.append('\n');
+
+            if (flow.first() != null) {
+                sb.append("- 처음 바뀐 시점: ");
+                appendNote(sb, flow.first(), context.unit());
+            }
         }
+
+        sb.append(flow.total() > 3 ? "- 최근 변화:\n" : "");
+        for (AlertNote alert : flow.recent()) {
+            sb.append("    · ");
+            appendNote(sb, alert, context.unit());
+        }
+    }
+
+    /** {@code "08-03 20:55 — 위험 · 상한 초과 · 28.06 ℃"} + 개행. */
+    private void appendNote(StringBuilder sb, AlertNote alert, String unit) {
+        sb.append(alert.at()).append(" — ").append(alert.stage());
+        if (alert.direction() != null) {
+            sb.append(" · ").append(alert.direction());
+        }
+        if (alert.value() != null) {
+            sb.append(" · ").append(PromptUnits.withUnit(alert.value(), unit));
+        }
+        sb.append('\n');
+    }
+
+    /**
+     * {@code "위험 16회 · 주의 6회 · 정상 복귀 16회"}.
+     *
+     * <p>맵의 순서를 그대로 따른다 — 조립부가 위험도 순으로 넣어 두었고, 그 순서가 모델이
+     * 심각도를 읽는 순서다. 알파벳 순으로 재정렬하면 "정상" 이 맨 앞에 온다.
+     */
+    private String joinCounts(java.util.Map<String, Integer> stageCounts) {
+        StringBuilder sb = new StringBuilder();
+        stageCounts.forEach((stage, count) -> {
+            if (!sb.isEmpty()) {
+                sb.append(" · ");
+            }
+            sb.append(stage).append(' ').append(count).append('회');
+        });
+        return sb.toString();
     }
 
     // ---------------------------------------------------------------- 표기

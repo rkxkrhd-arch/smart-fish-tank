@@ -1,12 +1,14 @@
 package com.smartfishtank.ai.service;
 
 import com.smartfishtank.ai.prompt.GraphContext;
+import com.smartfishtank.ai.prompt.GraphContext.AlertFlow;
 import com.smartfishtank.ai.prompt.GraphContext.AlertNote;
 import com.smartfishtank.ai.prompt.GraphContext.SpeciesNote;
 import com.smartfishtank.ai.prompt.GraphContext.TrendPoint;
 import com.smartfishtank.ai.prompt.PromptUnits;
 import com.smartfishtank.alert.domain.Alert;
 import com.smartfishtank.alert.domain.AlertDirection;
+import com.smartfishtank.alert.domain.Stage;
 import com.smartfishtank.alert.repository.AlertRepository;
 import com.smartfishtank.graph.dto.GraphHistoryResponse;
 import com.smartfishtank.graph.dto.GraphInterval;
@@ -24,8 +26,10 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
 import org.springframework.stereotype.Component;
 
@@ -54,6 +58,7 @@ import org.springframework.stereotype.Component;
  * 등급·성향·방향을 전부 한국어로 옮긴다. 화면이 쓰는 말과 같은 말이어야 한다 —
  * 카드가 "경고 등급" 이라고 쓰는데 차트 라벨이 다른 단어면 사용자는 둘을 다른 것으로 읽는다.
  */
+@Slf4j
 @Component
 @RequiredArgsConstructor
 public class GraphAiContextFactory {
@@ -86,6 +91,23 @@ public class GraphAiContextFactory {
      * 이상한 토큰으로 읽는다({@code LlmAnswerParser} 와 같은 판단).
      */
     private static final int CARE_NOTE_MAX = 80;
+
+    /**
+     * 등급 변화를 한 번에 몇 건까지 읽나. <b>안전망이지 설계값이 아니다.</b>
+     *
+     * <p>{@code AlertRepository.findTop200By...} 의 숫자와 반드시 같아야 한다 — 파생 쿼리는
+     * 메서드 이름에 상한이 박혀 있어 컴파일러가 이 둘을 맞춰주지 않는다. 어긋나면
+     * {@code truncated} 가 영원히 {@code false} 가 되어 <b>잘린 사실이 조용히 사라진다.</b>
+     */
+    private static final int ALERT_FETCH_LIMIT = 200;
+
+    /**
+     * 프롬프트에 원본으로 실을 최근 전이 수.
+     *
+     * <p>3건이면 "올랐다가 내려왔다" 같은 방향 변화가 보인다. 2건은 방향을 알 수 없고,
+     * 5건이면 200자 요약에 다 못 담긴다.
+     */
+    private static final int RECENT_ALERT_LIMIT = 3;
 
     private final TankLivestockRepository livestockRepository;
     private final AlertRepository alertRepository;
@@ -394,26 +416,77 @@ public class GraphAiContextFactory {
      * @param to 통계 창의 상한. {@code GraphSummaryResponse.to} 를 그대로 받는다 —
      *           여기서 {@code now()} 를 다시 부르면 통계와 창이 미세하게 어긋난다
      */
-    private List<AlertNote> alertsOf(long tankId, GraphMetric metric, SensorType sensorType,
-                                     LocalDateTime to) {
+    private AlertFlow alertsOf(long tankId, GraphMetric metric, SensorType sensorType,
+                               LocalDateTime to) {
         if (sensorType == null) {
-            return List.of();   // 활동량. alert.sensor_type 에 대응값이 없어 조회할 것이 없다.
+            return null;   // 활동량. alert.sensor_type 에 대응값이 없어 조회할 것이 없다.
         }
 
-        List<Alert> alerts = alertRepository
-                .findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
-                        tankId, sensorType, to.minusHours(SUMMARY_WINDOW_HOURS), to);
-
-        List<AlertNote> notes = new ArrayList<>(alerts.size());
-        for (Alert alert : alerts) {
-            notes.add(new AlertNote(
-                    stageLabel(alert),
-                    directionLabel(alert.getDirection()),
-                    alertValue(alert, metric, sensorType),
-                    kst(alert.getTriggeredAt())));
+        // 최신순으로 받아 오래된 순으로 되돌린다. 프롬프트에서는 시간 순서로 읽혀야 흐름이 된다.
+        List<Alert> alerts = new ArrayList<>(alertRepository
+                .findTop200ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                        tankId, sensorType, to.minusHours(SUMMARY_WINDOW_HOURS), to));
+        if (alerts.isEmpty()) {
+            return null;
         }
-        Collections.reverse(notes);
-        return notes;
+        Collections.reverse(alerts);
+
+        boolean truncated = alerts.size() >= ALERT_FETCH_LIMIT;
+        if (truncated) {
+            // 🔴 조용히 자르지 않는다. 이게 로그에 안 남으면 "요약이 왜 실제와 다르지" 를
+            //    추적할 수 없다 — 프롬프트에도 "이상" 으로 표시된다.
+            log.warn("[AI] 등급 변화가 조회 상한에 걸렸다 — 횟수를 하한으로만 말한다 "
+                    + "(tankId={} metric={} limit={})", tankId, metric, ALERT_FETCH_LIMIT);
+        }
+
+        List<AlertNote> recent = new ArrayList<>(RECENT_ALERT_LIMIT);
+        for (Alert alert : alerts.subList(Math.max(0, alerts.size() - RECENT_ALERT_LIMIT),
+                alerts.size())) {
+            recent.add(noteOf(alert, metric, sensorType));
+        }
+
+        // 전이가 3건 이하면 recent 에 전부 들어 있어 첫 전이를 따로 싣지 않는다.
+        AlertNote first = alerts.size() > RECENT_ALERT_LIMIT
+                ? noteOf(alerts.get(0), metric, sensorType) : null;
+
+        return new AlertFlow(alerts.size(), stageCounts(alerts), first, recent, truncated);
+    }
+
+    private AlertNote noteOf(Alert alert, GraphMetric metric, SensorType sensorType) {
+        return new AlertNote(
+                stageLabel(alert),
+                directionLabel(alert.getDirection()),
+                alertValue(alert, metric, sensorType),
+                kst(alert.getTriggeredAt()));
+    }
+
+    /**
+     * 등급별 전이 횟수. <b>위험도 내림차순으로 넣는다.</b>
+     *
+     * <p>이 순서가 모델이 심각도를 읽는 순서다. 사전순으로 두면 {@code "정상 복귀"} 가 맨 앞에
+     * 와서 모델이 그것을 요약의 결론으로 삼는다 — 실제로는 위험 16회가 더 중요한 사실이다.
+     *
+     * <p>0인 등급은 담지 않는다. {@code "경고 0회"} 를 보면 모델이 그 등급을 언급하게 되고,
+     * 일어나지 않은 일을 문장에 넣는 셈이 된다.
+     */
+    private LinkedHashMap<String, Integer> stageCounts(List<Alert> alerts) {
+        // Stage 는 NORMAL·CAUTION·WARNING·DANGER 넷이다. 위험한 것부터 센다.
+        Stage[] order = {Stage.DANGER, Stage.WARNING, Stage.CAUTION, Stage.NORMAL};
+
+        LinkedHashMap<String, Integer> counts = new LinkedHashMap<>();
+        for (Stage stage : order) {
+            int n = 0;
+            for (Alert alert : alerts) {
+                if (alert.getStage() == stage) {
+                    n++;
+                }
+            }
+            if (n > 0) {
+                // 회복은 "정상 N회" 보다 "정상 복귀 N회" 가 흐름으로 읽힌다.
+                counts.put(stage == Stage.NORMAL ? "정상 복귀" : stage.toAlertStage().label(), n);
+            }
+        }
+        return counts;
     }
 
     /** {@code Stage} → 한국어. 변환표를 새로 만들지 않고 {@code AlertStage.label()} 을 빌린다. */

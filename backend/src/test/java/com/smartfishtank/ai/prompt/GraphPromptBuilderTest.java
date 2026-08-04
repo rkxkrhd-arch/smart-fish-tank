@@ -1,8 +1,10 @@
 package com.smartfishtank.ai.prompt;
 
+import com.smartfishtank.ai.prompt.GraphContext.AlertFlow;
 import com.smartfishtank.ai.prompt.GraphContext.AlertNote;
 import com.smartfishtank.ai.prompt.GraphContext.SpeciesNote;
 import com.smartfishtank.ai.prompt.GraphContext.TrendPoint;
+import java.util.LinkedHashMap;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -72,7 +74,7 @@ class GraphPromptBuilderTest {
         GraphContext neverReceived = new GraphContext(GraphContext.SCHEMA_VERSION, 1L,
                 "TEMPERATURE", "수온", "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                 "26.8", "25.9", "25.1", "℃", null, null, null,
-                "24.0", "26.0", List.of(), List.of(), List.of());
+                "24.0", "26.0", List.of(), List.of(), null);
 
         assertThat(builder.build(neverReceived)).contains("마지막 수신 시각: 확인 안 됨");
     }
@@ -98,7 +100,7 @@ class GraphPromptBuilderTest {
         GraphContext day = new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
                 "DAY", "08-02 14:00", "08-03 14:00", 1440,
                 "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
-                "24.0", "26.0", List.of(new TrendPoint("08-03 00:00", "25.4")), List.of(), List.of());
+                "24.0", "26.0", List.of(new TrendPoint("08-03 00:00", "25.4")), List.of(), null);
 
         assertThat(builder.build(day)).contains("화면 구간(하루 단위) 추이:");
     }
@@ -136,7 +138,7 @@ class GraphPromptBuilderTest {
                     List.of(CLOWNFISH,
                             new SpeciesNote("블루탱", 2, "다소 공격적", "넓은 유영 공간이 필요합니다."),
                             new SpeciesNote("청줄청소놀래기", 1, "온순함", null)),
-                    List.of());
+                    null);
 
             String prompt = builder.build(threeSpecies);
 
@@ -152,7 +154,7 @@ class GraphPromptBuilderTest {
                     "TEMPERATURE", "수온", "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                     "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
                     "24.0", "26.0", List.of(),
-                    List.of(new SpeciesNote("흰동가리", 1, "온순함", null)), List.of());
+                    List.of(new SpeciesNote("흰동가리", 1, "온순함", null)), null);
 
             assertThat(builder.build(noNote))
                     .contains("· 흰동가리 1마리 — 성향: 온순함")
@@ -204,7 +206,7 @@ class GraphPromptBuilderTest {
 
             assertThat(prompt)
                     .contains("- [알림] 에 적힌 것을 근거로, 값이 왜 벗어났는지")
-                    .contains("[알림] 최근 24시간에 이 지표로 발생한 알림")
+                    .contains("[알림] 최근 24시간 이 지표의 등급 변화")
                     .contains("· 08-03 12:30 — 주의 · 상한 초과 · 26.8 ℃")
                     .doesNotContain("원인을 추측하지 말고");
         }
@@ -222,9 +224,61 @@ class GraphPromptBuilderTest {
                     "AMMONIA", "암모니아", "HOUR", "08-02 14:00", "08-03 14:00", 20,
                     null, null, null, "", "경고", 2, "08-03 14:00",
                     null, null, List.of(), List.of(),
-                    List.of(new AlertNote("경고", null, null, "08-03 09:15")));
+                    flow(1, null, new AlertNote("경고", null, null, "08-03 09:15")));
 
             assertThat(builder.build(ammoniaAlert)).contains("· 08-03 09:15 — 경고");
+        }
+
+        @Test
+        @DisplayName("3건 이하면 그 몇 건을 그대로 보여준다 — 횟수 줄이 같은 내용을 두 번 말한다")
+        void smallFlowIsListedPlainly() {
+            String prompt = builder.build(withAlerts());
+
+            assertThat(prompt)
+                    .doesNotContain("등급이 바뀐 횟수")
+                    .doesNotContain("처음 바뀐 시점")
+                    .doesNotContain("최근 변화");
+        }
+
+        @Test
+        @DisplayName("🔴 4건 이상이면 횟수·첫 전이·최근 3건으로 접는다 — 전부 실으면 토큰이 알림 목록에 다 간다")
+        void largeFlowIsFolded() {
+            String prompt = builder.build(bigFlow(38, false));
+
+            assertThat(prompt)
+                    .contains("등급이 바뀐 횟수: 38회")
+                    .contains("위험 16회 · 주의 6회 · 정상 복귀 16회")
+                    .contains("처음 바뀐 시점: 08-03 15:20 — 주의 · 상한 초과 · 26.50 ℃")
+                    .contains("최근 변화:")
+                    .contains("· 08-03 20:55 — 위험 · 상한 초과 · 28.06 ℃");
+        }
+
+        @Test
+        @DisplayName("🔴 위험한 등급부터 센다 — 사전순이면 \"정상 복귀\" 가 앞에 와 결론처럼 읽힌다")
+        void countsAreOrderedBySeverity() {
+            String prompt = builder.build(bigFlow(38, false));
+
+            assertThat(prompt.indexOf("위험 16회")).isLessThan(prompt.indexOf("정상 복귀 16회"));
+        }
+
+        @Test
+        @DisplayName("🔴 조회 상한에 걸리면 횟수를 단정하지 않는다 — 조용히 자르면 모델이 상한을 실제값으로 말한다")
+        void truncatedFlowSaysAtLeast() {
+            assertThat(builder.build(bigFlow(200, true)))
+                    .contains("등급이 바뀐 횟수: 200회 이상(측정 상한에 걸려 더 있었을 수 있음)");
+        }
+
+        @Test
+        @DisplayName("전이가 많아도 알림 절은 여섯 줄을 넘지 않는다")
+        void flowSectionHasFixedSize() {
+            // 🔴 "[알림]" 으로 자르면 안 된다 — 그 글자가 지시문 항목에도 있어서 [입력] 절까지 딸려온다.
+            //    절 헤더 전체로 잘라야 알림 절만 남는다.
+            String section = builder.build(bigFlow(38, false))
+                    .split("\\[알림\\] 최근 24시간 이 지표의 등급 변화")[1];
+
+            assertThat(section.lines().filter(l -> !l.isBlank()).count())
+                    .as("횟수 · 첫 전이 · 최근 변화 머리줄 + 최근 3건 = 6줄")
+                    .isLessThanOrEqualTo(6);
         }
     }
 
@@ -261,28 +315,57 @@ class GraphPromptBuilderTest {
                 null, null,
                 List.of(new TrendPoint("08-03 13:00", "25.4"),
                         new TrendPoint("08-03 14:00", "26.8")),
-                List.of(), List.of());
+                List.of(), null);
     }
 
     private GraphContext withSpecies() {
         return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
                 "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                 "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
-                "24.0", "26.0", List.of(), List.of(CLOWNFISH), List.of());
+                "24.0", "26.0", List.of(), List.of(CLOWNFISH), null);
     }
 
+    /** 전이 1건. 3건 이하라 접히지 않고 그대로 나열된다. */
     private GraphContext withAlerts() {
         return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
                 "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                 "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
                 "24.0", "26.0", List.of(), List.of(CLOWNFISH),
-                List.of(new AlertNote("주의", "상한 초과", "26.8", "08-03 12:30")));
+                flow(1, null, new AlertNote("주의", "상한 초과", "26.8", "08-03 12:30")));
+    }
+
+    /**
+     * 접기가 일어나는 크기의 흐름. 등급 분포는 2026-08-04 수온 실측 모양을 따랐다
+     * (위험 16 · 주의 6 · 정상 복귀 16).
+     */
+    private GraphContext bigFlow(int total, boolean truncated) {
+        LinkedHashMap<String, Integer> counts = new LinkedHashMap<>();
+        counts.put("위험", 16);
+        counts.put("주의", 6);
+        counts.put("정상 복귀", 16);
+
+        AlertFlow flow = new AlertFlow(total, counts,
+                new AlertNote("주의", "상한 초과", "26.50", "08-03 15:20"),
+                List.of(new AlertNote("위험", "상한 초과", "27.06", "08-03 20:53"),
+                        new AlertNote("주의", "상한 초과", "27.00", "08-03 20:54"),
+                        new AlertNote("위험", "상한 초과", "28.06", "08-03 20:55")),
+                truncated);
+
+        return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
+                "HOUR", "08-02 14:00", "08-03 14:00", 1440,
+                "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
+                "24.0", "26.0", List.of(), List.of(CLOWNFISH), flow);
+    }
+
+    /** 3건 이하 흐름. 첫 전이를 따로 싣지 않는다 — recent 에 이미 있다. */
+    private static AlertFlow flow(int total, AlertNote first, AlertNote... recent) {
+        return new AlertFlow(total, new LinkedHashMap<>(), first, List.of(recent), false);
     }
 
     private GraphContext ammonia(String worstLevel, Integer abnormalCount) {
         return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "AMMONIA", "암모니아",
                 "HOUR", "08-02 14:00", "08-03 14:00", 20,
                 null, null, null, "", worstLevel, abnormalCount, "08-03 14:00",
-                null, null, List.of(), List.of(), List.of());
+                null, null, List.of(), List.of(), null);
     }
 }

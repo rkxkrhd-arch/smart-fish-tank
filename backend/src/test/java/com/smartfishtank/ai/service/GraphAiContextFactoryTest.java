@@ -28,6 +28,7 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -114,7 +115,7 @@ class GraphAiContextFactoryTest {
     @DisplayName("🔴 등급형에는 단위가 없다 — \"경고 LEVEL\" 을 보면 모델이 LEVEL 을 수치 단위로 읽는다")
     void levelMetricHasNoUnit() {
         givenNoLivestock();
-        when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+        when(alertRepository.findTop200ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
                 anyLong(), any(), any(), any())).thenReturn(List.of());
 
         GraphContext context = build(GraphMetric.AMMONIA, ammoniaSummary(AmmoniaLevel.ALARM, 2),
@@ -318,12 +319,9 @@ class GraphAiContextFactoryTest {
         @DisplayName("등급·방향을 한국어로 옮기고 시각을 KST 로 준다")
         void translatesAlertFacts() {
             givenNoLivestock();
-            when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
-                    anyLong(), any(), any(), any()))
-                    .thenReturn(List.of(temperatureAlert(UTC_TO.minusHours(2), "26.8")));
+            givenAlerts(temperatureAlert(UTC_TO.minusHours(2), "26.8"));
 
-            GraphContext.AlertNote note =
-                    build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).alerts().get(0);
+            GraphContext.AlertNote note = flowOf().recent().get(0);
 
             assertThat(note.stage()).isEqualTo("주의");
             assertThat(note.direction()).isEqualTo("상한 초과");
@@ -335,31 +333,92 @@ class GraphAiContextFactoryTest {
         @DisplayName("오래된 순으로 되돌린다 — 조회는 최신순이지만 프롬프트는 시간 순서로 읽힌다")
         void ordersChronologically() {
             givenNoLivestock();
-            when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
-                    anyLong(), any(), any(), any()))
-                    .thenReturn(List.of(
-                            temperatureAlert(UTC_TO.minusHours(1), "27.0"),
-                            temperatureAlert(UTC_TO.minusHours(5), "26.5")));
+            givenAlerts(temperatureAlert(UTC_TO.minusHours(1), "27.0"),
+                    temperatureAlert(UTC_TO.minusHours(5), "26.5"));
 
-            List<GraphContext.AlertNote> alerts =
-                    build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).alerts();
-
-            assertThat(alerts).extracting(GraphContext.AlertNote::at)
+            assertThat(flowOf().recent()).extracting(GraphContext.AlertNote::at)
                     .containsExactly("08-03 09:00", "08-03 13:00");
+        }
+
+        @Test
+        @DisplayName("🔴 3건 이하면 첫 전이를 따로 싣지 않는다 — recent 에 이미 있어 같은 줄이 두 번 나간다")
+        void smallFlowHasNoSeparateFirst() {
+            givenNoLivestock();
+            givenAlerts(temperatureAlert(UTC_TO.minusHours(1), "27.0"),
+                    temperatureAlert(UTC_TO.minusHours(5), "26.5"));
+
+            GraphContext.AlertFlow flow = flowOf();
+
+            assertThat(flow.total()).isEqualTo(2);
+            assertThat(flow.first()).isNull();
+            assertThat(flow.recent()).hasSize(2);
+        }
+
+        @Test
+        @DisplayName("🔴 4건 이상이면 전이를 다 세고 최근 3건만 원본으로 남긴다")
+        void largeFlowCountsAllButKeepsThreeRecent() {
+            givenNoLivestock();
+            givenAlerts(
+                    temperatureAlert(UTC_TO.minusHours(1), "28.0"),
+                    temperatureAlert(UTC_TO.minusHours(2), "27.5"),
+                    temperatureAlert(UTC_TO.minusHours(3), "27.0"),
+                    temperatureAlert(UTC_TO.minusHours(4), "26.5"),
+                    temperatureAlert(UTC_TO.minusHours(20), "26.2"));
+
+            GraphContext.AlertFlow flow = flowOf();
+
+            assertThat(flow.total()).as("5건을 다 센다").isEqualTo(5);
+            assertThat(flow.recent()).hasSize(3);
+            assertThat(flow.first().at()).as("가장 오래된 것이 첫 전이다").isEqualTo("08-02 18:00");
+            assertThat(flow.recent()).extracting(GraphContext.AlertNote::at)
+                    .containsExactly("08-03 11:00", "08-03 12:00", "08-03 13:00");
+        }
+
+        @Test
+        @DisplayName("🔴 등급별 횟수를 위험한 것부터 센다 — 0인 등급은 담지 않는다")
+        void stageCountsAreOrderedAndSparse() {
+            givenNoLivestock();
+            givenAlerts(
+                    stagedAlert(Stage.DANGER, UTC_TO.minusHours(1)),
+                    stagedAlert(Stage.NORMAL, UTC_TO.minusHours(2)),
+                    stagedAlert(Stage.DANGER, UTC_TO.minusHours(3)),
+                    stagedAlert(Stage.CAUTION, UTC_TO.minusHours(4)));
+
+            assertThat(flowOf().stageCounts())
+                    .containsExactly(entry("위험", 2), entry("주의", 1), entry("정상 복귀", 1));
+        }
+
+        @Test
+        @DisplayName("회복 전이를 걸러내지 않는다 — 돌아왔다는 것이 흐름에서 가장 중요한 정보다")
+        void keepsRecoveryTransitions() {
+            givenNoLivestock();
+            givenAlerts(stagedAlert(Stage.NORMAL, UTC_TO.minusHours(1)));
+
+            assertThat(flowOf().stageCounts()).containsEntry("정상 복귀", 1);
+        }
+
+        @Test
+        @DisplayName("전이가 없으면 흐름 자체가 null 이다 — 지시문이 원인을 묻지 않는 조건이다")
+        void noTransitionsMeansNullFlow() {
+            givenNoLivestock();
+            givenNoAlerts();
+
+            GraphContext context = build(GraphMetric.TEMPERATURE, continuousSummary(1440), history());
+
+            assertThat(context.alerts()).isNull();
+            assertThat(context.hasAlerts()).isFalse();
         }
 
         @Test
         @DisplayName("🔴 등급형 알림에는 측정값을 싣지 않는다 — 서수 2.0 을 농도로 읽는다")
         void levelAlertHasNoValue() {
             givenNoLivestock();
-            when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
-                    anyLong(), any(), any(), any()))
-                    .thenReturn(List.of(Alert.waterQuality(TANK_ID, SensorType.AMMONIA,
-                            Severity.WARNING, Stage.WARNING, null, "암모니아 경고",
-                            UTC_TO.minusHours(3), new BigDecimal("2"), UTC_TO.minusHours(3))));
+            givenAlerts(Alert.waterQuality(TANK_ID, SensorType.AMMONIA,
+                    Severity.WARNING, Stage.WARNING, null, "암모니아 경고",
+                    UTC_TO.minusHours(3), new BigDecimal("2"), UTC_TO.minusHours(3)));
 
             GraphContext.AlertNote note = build(GraphMetric.AMMONIA,
-                    ammoniaSummary(AmmoniaLevel.ALARM, 1), levelHistory()).alerts().get(0);
+                    ammoniaSummary(AmmoniaLevel.ALARM, 1), levelHistory()).alerts().recent().get(0);
 
             assertThat(note.value()).isNull();
             assertThat(note.stage()).isEqualTo("경고");
@@ -374,7 +433,7 @@ class GraphAiContextFactoryTest {
                     GraphMetric.ACTIVITY, UTC_TO.minusHours(24), UTC_TO, 161,
                     new BigDecimal("9"), new BigDecimal("4"), new BigDecimal("0"), UTC_TO);
 
-            assertThat(build(GraphMetric.ACTIVITY, summary, history()).alerts()).isEmpty();
+            assertThat(build(GraphMetric.ACTIVITY, summary, history()).alerts()).isNull();
             verifyNoInteractions(alertRepository);
         }
     }
@@ -398,7 +457,7 @@ class GraphAiContextFactoryTest {
     }
 
     private void givenNoAlerts() {
-        when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+        when(alertRepository.findTop200ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
                 anyLong(), any(), any(), any())).thenReturn(List.of());
     }
 
@@ -411,6 +470,22 @@ class GraphAiContextFactoryTest {
                 .aggression(Aggression.PEACEFUL)
                 .careNote("수질 변화에 비교적 강합니다.")
                 .build();
+    }
+
+    /** 최신순으로 넘긴다 — 조회 계약이 DESC 다. 조립부가 뒤집는지 검증하려면 이 순서여야 한다. */
+    private void givenAlerts(Alert... alerts) {
+        when(alertRepository.findTop200ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                anyLong(), any(), any(), any())).thenReturn(List.of(alerts));
+    }
+
+    private GraphContext.AlertFlow flowOf() {
+        return build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).alerts();
+    }
+
+    private static Alert stagedAlert(Stage stage, LocalDateTime triggeredAt) {
+        return Alert.waterQuality(TANK_ID, SensorType.TEMPERATURE, Severity.WARNING, stage,
+                stage == Stage.NORMAL ? null : AlertDirection.UP, "수온", triggeredAt,
+                new BigDecimal("26.5"), triggeredAt);
     }
 
     private static Alert temperatureAlert(LocalDateTime triggeredAt, String value) {

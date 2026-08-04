@@ -1,5 +1,6 @@
 package com.smartfishtank.ai.prompt;
 
+import java.util.LinkedHashMap;
 import java.util.List;
 
 /**
@@ -48,8 +49,8 @@ import java.util.List;
  *                      ({@code SpeciesThresholdResolver}) 여기서 필요한 것은 "적정 범위" 다
  * @param species       이름·수량·성향·사육 메모만. <b>도감 범위를 종마다 싣지 않는다</b> —
  *                      근거는 {@link SpeciesNote} javadoc
- * @param alerts        이 창 안에 실제로 있었던 알림. <b>비어 있으면 지시문이 원인을 묻지 않는다</b> —
- *                      근거는 {@link AlertNote} javadoc
+ * @param alerts        이 창 안에 있었던 등급 변화의 <b>흐름</b>. {@code null} 이면 알림이 없었고,
+ *                      그때 지시문은 원인을 아예 묻지 않는다 — 근거는 {@link AlertFlow} javadoc
  */
 public record GraphContext(
         String schemaVersion,
@@ -71,7 +72,7 @@ public record GraphContext(
         String normalMax,
         List<TrendPoint> trend,
         List<SpeciesNote> species,
-        List<AlertNote> alerts
+        AlertFlow alerts
 ) {
 
     public static final String SCHEMA_VERSION = "graph-v1";
@@ -79,7 +80,11 @@ public record GraphContext(
     public GraphContext {
         trend = trend == null ? List.of() : List.copyOf(trend);
         species = species == null ? List.of() : List.copyOf(species);
-        alerts = alerts == null ? List.of() : List.copyOf(alerts);
+    }
+
+    /** 이 구간에 등급 변화가 있었나. 지시문이 원인을 물을지 정하는 유일한 기준이다. */
+    public boolean hasAlerts() {
+        return alerts != null && alerts.total() > 0;
     }
 
     /** 버킷 하나. 시각은 <b>KST</b> 문자열, 값은 자리수를 고정한 문자열이다. */
@@ -115,9 +120,60 @@ public record GraphContext(
     }
 
     /**
-     * 이 창 안에 있었던 알림 하나.
+     * 이 창의 등급 변화 <b>흐름</b>. 전이 목록을 그대로 싣지 않고 접어서 싣는다.
      *
-     * <h2>🔴 이 목록이 비어 있으면 원인을 묻지 않는다 (2026-08-04 관제탑 결정)</h2>
+     * <h2>🔴 왜 목록이 아니라 집계인가</h2>
+     *
+     * {@code alert} 한 행은 등급이 바뀐 사건 하나이고 판정은 5초마다 돈다. 값이 임계 경계
+     * 위에서 떨면 <b>24시간에 수십 건</b>이 쌓일 수 있다(흰동가리 수온 상한 26.0 · 여유폭 ±1.0).
+     * 그걸 전부 프롬프트에 실으면 <b>토큰의 대부분이 알림 목록</b>이 되고, 200자 요약에는
+     * 앞의 몇 건만 반영된다.
+     *
+     * <p>그렇다고 최신 N건만 남기면 <b>"언제 나빠지기 시작했나" 가 버려진다.</b> 흐름을
+     * 설명하려면 그게 가장 필요한 정보다.
+     *
+     * <p>그래서 전이는 전부 읽고 여기서 접는다. <b>줄 수가 고정</b>이라 3건이든 50건이든
+     * 프롬프트 길이가 변하지 않는다.
+     *
+     * <pre>
+     * total 3 이하   그 몇 건을 그대로 보여준다 (접을 것이 없다)
+     * total 4 이상   횟수 + 첫 전이 + 최근 3건
+     * </pre>
+     *
+     * <p>⚠️ 실제 하루 전이 건수는 아직 모른다 — {@code alert} 의 현재 내용이 전부 팀의
+     * 파이프라인 테스트분이라 볼륨 근거로 쓸 수 없다. 이 구조를 택한 이유가 그것이다.
+     * <b>몇 건이든 맞는 쪽</b>을 골랐다.
+     *
+     * @param total       이 창의 전이 총 횟수
+     * @param stageCounts 등급별 횟수. 표시 순서가 의미를 가지므로 <b>순서를 보존하는 맵</b>이어야 한다
+     *                    (위험 → 경고 → 주의 → 정상 복귀). 0인 등급은 담지 않는다
+     * @param first       가장 오래된 전이. {@code total} 이 3 이하면 {@code null} —
+     *                    {@link #recent} 에 이미 들어 있어 같은 줄을 두 번 보여줄 이유가 없다
+     * @param recent      최근 전이들(<b>오래된 순</b>). 최대 3건
+     * @param truncated   조회 상한({@code Top200})에 닿았나. 🔴 <b>조용히 자르지 않는다</b> —
+     *                    참이면 프롬프트가 "이상" 이라고 표시해 모델이 횟수를 단정하지 않게 한다
+     */
+    public record AlertFlow(
+            int total,
+            LinkedHashMap<String, Integer> stageCounts,
+            AlertNote first,
+            List<AlertNote> recent,
+            boolean truncated
+    ) {
+
+        public AlertFlow {
+            // 방어 복사. 선언 타입이 LinkedHashMap 인 것은 의도다 — 표시 순서가 계약이라
+            // Map 으로 받으면 호출부가 HashMap 을 넘겨 순서가 조용히 흐트러진다.
+            stageCounts = stageCounts == null
+                    ? new LinkedHashMap<>() : new LinkedHashMap<>(stageCounts);
+            recent = recent == null ? List.of() : List.copyOf(recent);
+        }
+    }
+
+    /**
+     * 전이 하나.
+     *
+     * <h2>🔴 흐름이 비어 있으면 원인을 묻지 않는다 (2026-08-04 관제탑 결정)</h2>
      *
      * {@link GraphPromptBuilder} javadoc 이 경고한 그대로다 —
      * <i>"원인·전망을 물으면 모델은 아무 일도 없는 구간에서 없는 이상을 만들어낸다."</i>
