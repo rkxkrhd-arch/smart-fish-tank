@@ -21,6 +21,7 @@ import {
   NotificationSettings,
   updateNotificationSettings,
 } from "@/lib/api/notification-settings";
+import { syncNotificationSettingsWithPermission } from "@/lib/notification-sync";
 import { getPermission } from "@/lib/push";
 import { getUserId } from "@/lib/storage";
 
@@ -81,13 +82,21 @@ export default function NotificationSettingsScreen() {
 
   // 화면에 들어올 때마다 확인한다. 사용자가 기기 설정에서 켜고 돌아올 수 있어서다.
   // requestPermission이 아니라 getPermission을 쓴다 — 여기서 팝업이 뜨면 안 된다.
+  //
+  // 🔴 권한 확인 뒤 서버 설정을 맞춘다. 기기 설정을 다녀오는 경로가 바로 이 화면이라,
+  //    여기서 안 맞추면 홈으로 나갔다 들어와야 반영된다.
+  //    바뀐 값이 있으면 화면도 같이 갱신한다 — 안 그러면 토글이 옛 값을 보여준다.
   useFocusEffect(
     useCallback(() => {
       let cancelled = false;
 
       (async () => {
         const permission = await getPermission();
-        if (!cancelled) setAllowed(permission === "granted");
+        if (cancelled) return;
+        setAllowed(permission === "granted");
+
+        const synced = await syncNotificationSettingsWithPermission(permission);
+        if (!cancelled && synced !== null) setEnabled(synced);
       })();
 
       return () => {

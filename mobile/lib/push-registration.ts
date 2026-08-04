@@ -1,4 +1,5 @@
 import { registerPushToken } from "@/lib/api/push";
+import { syncNotificationSettingsWithPermission } from "@/lib/notification-sync";
 import { getToken, requestPermission } from "@/lib/push";
 import { getUserId } from "@/lib/storage";
 
@@ -17,6 +18,12 @@ import { getUserId } from "@/lib/storage";
  */
 export async function registerPushIfAllowed(): Promise<void> {
   const permission = await requestPermission();
+
+  // 🔴 권한 답을 받은 **직후**가 서버 설정을 맞출 자리다. 아래 early return 보다 앞이어야 한다 —
+  //    정리가 필요한 경우가 바로 "권한이 꺼져 있는" 경우이기 때문이다.
+  //    거부한 사용자는 여기서 리턴하므로, 뒤에 두면 서버는 영영 켜진 줄 안다.
+  await syncNotificationSettingsWithPermission(permission);
+
   if (permission !== "granted") return;
 
   const token = await getToken();
