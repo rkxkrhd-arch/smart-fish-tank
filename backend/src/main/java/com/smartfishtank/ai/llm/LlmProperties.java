@@ -28,10 +28,16 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
  *
  * @param enabled     🔴 기본이 꺼짐이다. {@code TankSettingPublisher} 와 같은 판단 —
  *                    받을 준비(키·주소)가 되기 전에는 호출하지 않는다
- * @param baseUrl     SSAFY GMS 의 OpenAI 호환 루트. {@code /chat/completions} 를 뒤에 붙인다.
- *                    끝에 슬래시를 넣지 마라 — {@code //chat/completions} 가 되어 404 다
+ * @param baseUrl     GMS 의 OpenAI 호환 루트. {@code /chat/completions} 를 뒤에 붙인다.
+ *                    끝에 슬래시를 넣지 마라 — {@code //chat/completions} 가 되어 404 다.
+ *                    <p>GMS 는 <b>원래 공급자 엔드포인트를 path 로 붙이는 프록시</b>다 —
+ *                    {@code https://gms.ssafy.io/gmsapi/} + {@code api.openai.com/v1}.
+ *                    Gemini 를 쓰려면 루트가 달라지고 <b>인증 헤더 이름까지 달라진다</b>
+ *                    ({@code x-goog-api-key}). 이 클라이언트는 OpenAI 호환 경로 전용이다
  * @param model       모델명. 게이트웨이가 아는 이름이어야 한다. 틀리면 400 이고,
- *                    400 은 재시도 대상이 아니라 그대로 폴백 문구가 나간다
+ *                    400 은 재시도 대상이 아니라 그대로 폴백 문구가 나간다.
+ *                    <p>2026-08-04 실측: {@code gpt-4o-mini} 가 {@code gpt-4o-mini-2024-07-18} 로
+ *                    해석되고 {@code max_tokens} 를 그대로 수락한다
  * @param timeout     연결과 응답에 각각 적용한다. 그래프 본체와 분리된 요청이라 이 시간이
  *                    길어도 그래프는 이미 그려져 있다. 그래도 8초를 넘기면 사용자가
  *                    <b>카드가 고장 났다고 판단</b>하므로 그 전에 폴백으로 넘긴다
@@ -44,7 +50,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 @ConfigurationProperties(prefix = "llm")
 public record LlmProperties(
         @DefaultValue("false") boolean enabled,
-        @DefaultValue("") String baseUrl,
+        @DefaultValue("https://gms.ssafy.io/gmsapi/api.openai.com/v1") String baseUrl,
         @DefaultValue("") String apiKey,
         @DefaultValue("gpt-4o-mini") String model,
         @DefaultValue("8s") Duration timeout,
