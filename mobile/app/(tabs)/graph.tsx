@@ -77,19 +77,23 @@ export default function GraphScreen() {
   const serverMetric = SERVER_METRIC[metric];
   const serverInterval = SERVER_INTERVAL[range];
 
-  // AI 요약만 지연 로딩이다. 지표+구간 조합을 실제로 볼 때 그 하나만 받는다.
+  // AI 요약만 지연 로딩이다. 그 지표를 실제로 볼 때 하나만 받는다.
   //
-  // 🔴 refresh() 에 묶지 않는 이유 — 그쪽은 6건을 await 한 뒤 한 번에 그리므로,
-  //    AI 를 끼우면 모델이 답할 때까지 그래프가 통째로 안 뜬다(2~5초 × 6).
+  // 🔴 refresh() 에 묶지 않는 이유 — 그쪽은 여러 건을 await 한 뒤 한 번에 그리므로,
+  //    AI 를 끼우면 모델이 답할 때까지 그래프가 통째로 안 뜬다(2~5초씩).
+  //
+  // 🔴 의존성에 serverInterval 이 없다. 요약은 지표당 하나이고 시간/일 토글은
+  //    같은 문장을 공유한다(2026-08-04 결정). 넣으면 토글할 때마다 모델 호출이
+  //    새로 나가고, 같은 지표인데 문장이 계속 바뀌어 값이 변한 것처럼 읽힌다.
   useEffect(() => {
-    if (serverMetric) ensureAiSummary(serverMetric, serverInterval);
-  }, [serverMetric, serverInterval, ensureAiSummary]);
+    if (serverMetric) ensureAiSummary(serverMetric);
+  }, [serverMetric, ensureAiSummary]);
 
   // 새로고침은 그래프와 요약을 같이 갱신한다. 서버에 캐시가 없어 요약도 새로 만들어진다.
   const handleRefresh = useCallback(() => {
     refresh();
-    if (serverMetric) refreshAiSummary(serverMetric, serverInterval);
-  }, [refresh, refreshAiSummary, serverMetric, serverInterval]);
+    if (serverMetric) refreshAiSummary(serverMetric);
+  }, [refresh, refreshAiSummary, serverMetric]);
 
   const history = serverMetric
     ? historyOf(serverMetric, serverInterval)
@@ -120,7 +124,7 @@ export default function GraphScreen() {
   // SERVER_METRIC 에 없는 탭은 활동량 하나뿐이라 리터럴로 집는다
   // (METRIC_SERIES 는 nh3 키가 없는 타입이라 metric 으로 인덱싱할 수 없다).
   const aiSummary = serverMetric
-    ? aiSummaryOf(serverMetric, serverInterval)
+    ? aiSummaryOf(serverMetric)
     : METRIC_SERIES.activity.aiSummary;
 
   // 통계 바는 항상 지난 24시간이다. 시간↔일 을 바꿔도 값이 안 바뀐다(서버 계약).
