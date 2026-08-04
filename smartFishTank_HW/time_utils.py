@@ -5,6 +5,9 @@ import time
 import config
 
 
+_time_synchronized = False
+
+
 def is_time_valid(epoch=None):
     if epoch is None:
         epoch = time.time()
@@ -14,7 +17,15 @@ def is_time_valid(epoch=None):
         return False
 
 
+def is_time_synchronized():
+    """Return True only after NTP set the RTC during this boot."""
+
+    return _time_synchronized and is_time_valid()
+
+
 def sync_ntp(retries=3, retry_delay_ms=1000):
+    global _time_synchronized
+
     try:
         import ntptime
     except ImportError:
@@ -29,6 +40,9 @@ def sync_ntp(retries=3, retry_delay_ms=1000):
     for _ in range(max(1, int(retries))):
         try:
             ntptime.settime()
+            if not is_time_valid():
+                raise RuntimeError("NTP_RETURNED_INVALID_TIME")
+            _time_synchronized = True
             print("[INFO] ntp_sync_succeeded")
             return True
         except Exception as error:
@@ -48,7 +62,11 @@ def local_time_tuple(epoch=None, offset_seconds=None):
 
 
 def iso8601_kst(epoch=None):
-    if not is_time_valid(epoch):
+    if epoch is None:
+        if not is_time_synchronized():
+            return None
+        epoch = time.time()
+    elif not is_time_valid(epoch):
         return None
     current = local_time_tuple(epoch)
     return "%04d-%02d-%02dT%02d:%02d:%02d+09:00" % (
@@ -108,8 +126,10 @@ def parse_iso8601_epoch(value):
 def is_expired(expires_at, now_epoch=None):
     if not expires_at:
         return False
-    if not is_time_valid(now_epoch):
-        raise RuntimeError("TIME_NOT_SYNCHRONIZED")
     if now_epoch is None:
+        if not is_time_synchronized():
+            raise RuntimeError("TIME_NOT_SYNCHRONIZED")
         now_epoch = time.time()
+    elif not is_time_valid(now_epoch):
+        raise RuntimeError("TIME_NOT_SYNCHRONIZED")
     return int(now_epoch) > parse_iso8601_epoch(expires_at)

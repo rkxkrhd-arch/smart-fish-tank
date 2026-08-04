@@ -1,8 +1,7 @@
 """Smart Fish Tank sensing, automatic-control and feeder firmware.
 
-Both actuator groups have independent DRY RUN switches. When enabled, sensor
-and MQTT flows remain active while GPIO, PCA9685 and servo output are replaced
-with explicit simulation logs.
+MOSFET actuators and the feeder have independent DRY RUN switches so enabling
+physical water-quality control never implicitly enables the SG90 servo.
 """
 
 import gc
@@ -19,21 +18,25 @@ import topics
 from auto_control_runtime import AutoControlRuntime
 from calibration import load_calibration
 from device_controller import DeviceController
-from feeder import FeederController
+from feeder import (
+    FeederController,
+    command_result_payload,
+    parse_command_action,
+)
 from mqtt_client import ManagedMQTT, WiFiManager, default_client_id
 from scheduler import FeederScheduler
 from sensors import SensorManager
 from storage import CriticalOutbox, ProcessedCommandStore
 from time_utils import (
     is_expired,
-    is_time_valid,
+    is_time_synchronized,
     iso8601_kst,
     sync_ntp,
 )
 
 
-def _log(level, event, **fields):
-    parts = ["[%s]" % level, event]
+def _log(level, event_name, **fields):
+    parts = ["[%s]" % level, event_name]
     for key in sorted(fields):
         parts.append("%s=%s" % (key, fields[key]))
     print(" ".join(parts))
@@ -44,6 +47,22 @@ def _required(name):
     if value is None or str(value).strip() in ("", "CHANGE_ME"):
         raise RuntimeError(
             "Edit secrets.py: %s is not configured" % name
+        )
+    return value
+
+
+def _wifi_password():
+    value = getattr(secrets, "WIFI_PASSWORD", None)
+    if value in (None, "", b""):
+        return None
+    text = (
+        value.decode("utf-8")
+        if isinstance(value, bytes)
+        else str(value)
+    )
+    if text.strip() == "CHANGE_ME":
+        raise RuntimeError(
+            "Edit secrets.py: WIFI_PASSWORD is not configured"
         )
     return value
 
@@ -115,13 +134,21 @@ def _validate_compact_payload(payload):
 
 def _sensor_health(sensor_values):
     levels = sensor_values.get("waterLevel", {})
+    ph = sensor_values.get("ph", {})
+    ammonia = sensor_values.get("ammoniaColor", {})
+    ina3221 = sensor_values.get("ina3221", {})
     return {
         "temperature": bool(
             sensor_values.get("temperature", {}).get("valid")
         ),
-        "ph": bool(sensor_values.get("ph", {}).get("valid")),
+        "ph": bool(
+            ph.get("valid") and ph.get("calibrated")
+        ),
         "ammonia": bool(
-            sensor_values.get("ammoniaColor", {}).get("valid")
+            ammonia.get("valid")
+            and ammonia.get("calibrated")
+            and ammonia.get("confirmed")
+            and ammonia.get("classificationStatus") == "CLASSIFIED"
         ),
         "waterLevel": all(
             bool(levels.get(name, {}).get("valid"))
@@ -131,9 +158,13 @@ def _sensor_health(sensor_values):
                 "freshwaterAvailable",
             )
         ),
-        "ina3221": bool(
-            sensor_values.get("ina3221", {}).get("connected")
-            and sensor_values.get("ina3221", {}).get("readSuccess")
+        "ina3221": (
+            bool(
+                ina3221.get("connected")
+                and ina3221.get("readSuccess")
+            )
+            if config.INA_MEASUREMENT_CONFIGURED
+            else "SKIPPED"
         ),
     }
 
@@ -172,6 +203,7 @@ def _empty_sensor_values(error):
             "error": unavailable,
         },
         "ina3221": {
+            "configured": bool(config.INA_MEASUREMENT_CONFIGURED),
             "connected": False,
             "readSuccess": False,
             "address": "0x%02X" % config.INA3221_ADDRESS,
@@ -198,10 +230,11 @@ class SmartFishTankApplication:
         self.incoming_messages = []
         self.just_connected = False
         self.last_sensor_values = None
+        self.last_sensor_log_signature = None
+        self.last_control_log_signature = None
 
-        self.sensor_manager = SensorManager()
-        self.calibration = load_calibration()
-
+        # Initialize every MOSFET output to its inactive level before sensor,
+        # network or persisted-control setup can block or fail.
         self.device_controller = DeviceController(
             dry_run=config.DEVICE_DRY_RUN,
             pins={
@@ -210,12 +243,18 @@ class SmartFishTankApplication:
                 "waterPump": config.PIN_WATER_PUMP,
             },
             active_high=config.DEVICE_OUTPUT_ACTIVE_HIGH,
+            enabled=config.DEVICE_ENABLED,
             water_pump_max_run_ms=config.WATER_PUMP_MAX_RUN_MS,
         )
+        self.sensor_manager = SensorManager()
+        self.calibration = load_calibration()
         self.auto_control = AutoControlRuntime(
             publish_json=self._publish_json,
             controller=self.device_controller,
             config_path=config.CONTROL_CONFIG_FILE,
+            load_saved_config=(
+                config.CONTROL_CONFIG_LOAD_SAVED_ON_BOOT
+            ),
         )
 
         self.pca = self._init_pca9685()
@@ -236,7 +275,7 @@ class SmartFishTankApplication:
 
         self.wifi = WiFiManager(
             _required("WIFI_SSID"),
-            _required("WIFI_PASSWORD"),
+            _wifi_password(),
             hostname="sft-pico2w",
         )
         self.mqtt = ManagedMQTT(
@@ -469,91 +508,31 @@ class SmartFishTankApplication:
             )
         return duration
 
-    def _result_payload(
-        self,
-        metadata,
-        status,
-        reason=None,
-        result=None,
-    ):
-        return {
-            "commandId": metadata.get("commandId"),
-            "source": metadata.get("source", "MANUAL"),
-            "scheduleId": metadata.get("scheduleId"),
-            "status": status,
-            "reason": reason,
-            "targetGrams": metadata.get("targetGrams"),
-            "durationMs": metadata.get("durationMs"),
-            "result": result,
-            "dryRun": config.FEEDER_DRY_RUN,
-            "simulated": config.FEEDER_DRY_RUN,
-            "reportedAt": iso8601_kst(),
-        }
-
     def _publish_feeder_result(
         self,
         metadata,
-        status,
+        success,
         reason=None,
-        result=None,
     ):
-        payload = self._result_payload(
-            metadata,
-            status,
-            reason,
-            result,
+        payload = command_result_payload(
+            metadata.get("commandId"),
+            success,
+            reason=reason,
         )
-        self._critical_publish(
-            topics.FEEDER_RESULT,
-            payload,
-            qos=1,
-            retain=False,
-        )
+        if metadata.get("source", "MANUAL") != "SCHEDULE":
+            self._critical_publish(
+                topics.FEEDER_RESULT,
+                payload,
+                qos=1,
+                retain=False,
+            )
         return payload
-
-    def _feeder_status_payload(self, reason=None):
-        state = self.feeder.state()
-        if not config.FEEDER_ENABLED:
-            status = "DISABLED"
-        elif state.get("busy"):
-            status = "FEEDING"
-        elif state.get("interlockReason"):
-            status = "INTERLOCKED"
-            reason = reason or state.get("interlockReason")
-        elif not config.FEEDER_DRY_RUN and self.pca is None:
-            status = "ERROR"
-            reason = reason or "PCA9685_NOT_FOUND"
-        else:
-            status = "IDLE"
-
-        return {
-            "status": status,
-            "reason": reason,
-            "busy": bool(state.get("busy")),
-            "phase": state.get("phase"),
-            "activeCommandId": state.get("activeCommandId"),
-            "interlockReason": state.get("interlockReason"),
-            "pca9685Connected": self.pca is not None,
-            "dryRun": config.FEEDER_DRY_RUN,
-            "simulated": config.FEEDER_DRY_RUN,
-            "scheduleConfigVersion": self.scheduler.version,
-            "enabledScheduleCount": self.scheduler.enabled_count(),
-            "reportedAt": iso8601_kst(),
-        }
-
-    def _publish_feeder_status(self, reason=None):
-        return self._publish_json(
-            topics.FEEDER_STATUS,
-            self._feeder_status_payload(reason),
-            qos=1,
-            retain=True,
-        )
 
     def _reject_command(self, metadata, reason):
         result = self._publish_feeder_result(
             metadata,
-            "REJECTED",
-            reason,
+            False,
+            reason=reason,
         )
         command_id = metadata.get("commandId")
         if command_id:
@@ -562,7 +541,6 @@ class SmartFishTankApplication:
                 "REJECTED",
                 result,
             )
-        self._publish_feeder_status(reason)
         _log(
             "WARNING",
             "feeder_command_rejected",
@@ -575,28 +553,17 @@ class SmartFishTankApplication:
         self,
         payload,
         source_override=None,
-        schedule_id_override=None,
         retained=False,
     ):
         command_id = str(
             payload.get("commandId", "")
         ).strip()
-        source = source_override or str(
-            payload.get("source", "MANUAL")
-        )
-        schedule_id = (
-            schedule_id_override
-            or payload.get("scheduleId")
-        )
+        source = source_override or "MANUAL"
         metadata = {
             "commandId": command_id,
             "source": source,
-            "scheduleId": schedule_id,
-            "targetGrams": payload.get(
-                "targetGrams",
-                payload.get("amountGrams"),
-            ),
-            "durationMs": payload.get("durationMs"),
+            "targetGrams": None,
+            "durationMs": None,
         }
 
         if not command_id:
@@ -606,11 +573,10 @@ class SmartFishTankApplication:
             )
         existing = self.processed.get(command_id)
         if existing is not None:
-            previous = existing.get("payload") or metadata
             self._publish_feeder_result(
-                previous,
-                "DUPLICATE",
-                "COMMAND_ID_ALREADY_PROCESSED",
+                metadata,
+                False,
+                reason="COMMAND_ID_ALREADY_PROCESSED",
             )
             return False, "DUPLICATE"
         if retained:
@@ -618,6 +584,13 @@ class SmartFishTankApplication:
                 metadata,
                 "RETAINED_COMMAND_NOT_ALLOWED",
             )
+
+        schedule, schedule_error = self.scheduler.resolve_command(payload)
+        if schedule_error:
+            return self._reject_command(metadata, schedule_error)
+
+        metadata["targetGrams"] = schedule.get("targetGrams")
+        metadata["durationMs"] = schedule.get("durationMs")
 
         expires_at = payload.get("expiresAt")
         if expires_at:
@@ -636,7 +609,7 @@ class SmartFishTankApplication:
                 )
 
         try:
-            duration_ms = self._feeder_duration_ms(payload)
+            duration_ms = self._feeder_duration_ms(schedule)
         except Exception as error:
             return self._reject_command(
                 metadata,
@@ -664,12 +637,6 @@ class SmartFishTankApplication:
             "PENDING",
             metadata,
         )
-        self._publish_feeder_result(
-            metadata,
-            "ACCEPTED",
-            result={"durationMs": duration_ms},
-        )
-        self._publish_feeder_status()
         _log(
             "INFO",
             "feeder_command_accepted",
@@ -686,8 +653,7 @@ class SmartFishTankApplication:
         ).strip()
         metadata = {
             "commandId": command_id,
-            "source": str(payload.get("source", "MANUAL")),
-            "scheduleId": None,
+            "source": "MANUAL",
             "targetGrams": None,
             "durationMs": None,
         }
@@ -699,8 +665,8 @@ class SmartFishTankApplication:
         if self.processed.get(command_id) is not None:
             self._publish_feeder_result(
                 metadata,
-                "DUPLICATE",
-                "COMMAND_ID_ALREADY_PROCESSED",
+                False,
+                reason="COMMAND_ID_ALREADY_PROCESSED",
             )
             return False
         if retained:
@@ -716,25 +682,32 @@ class SmartFishTankApplication:
             )
             return False
 
-        self.feeder.stop("REMOTE_STOP")
+        stopped = self.feeder.stop("REMOTE_STOP")
         result = self._publish_feeder_result(
             metadata,
-            "SUCCESS",
-            result={"stopped": True},
+            stopped,
+            reason=None if stopped else "SERVO_STOP_FAILED",
         )
         self.processed.put(
             command_id,
-            "SUCCESS",
+            "SUCCESS" if stopped else "FAILED",
             result,
         )
-        self._publish_feeder_status()
-        return True
+        return stopped
 
     def _handle_feeder_command(self, payload, retained=False):
-        action = str(
-            payload.get("action", "FEED")
-        ).upper()
-        if action in ("FEED", "START"):
+        action, action_error = parse_command_action(payload)
+        if action_error:
+            metadata = {
+                "commandId": str(
+                    payload.get("commandId", "")
+                ).strip(),
+                "source": "MANUAL",
+                "targetGrams": None,
+                "durationMs": None,
+            }
+            self._reject_command(metadata, action_error)
+        elif action == "FEED":
             self._start_feeding(
                 payload,
                 retained=retained,
@@ -744,62 +717,28 @@ class SmartFishTankApplication:
                 payload,
                 retained=retained,
             )
-        else:
-            metadata = {
-                "commandId": str(
-                    payload.get("commandId", "")
-                ).strip(),
-                "source": str(
-                    payload.get("source", "MANUAL")
-                ),
-                "scheduleId": None,
-                "targetGrams": payload.get("targetGrams"),
-                "durationMs": payload.get("durationMs"),
-            }
-            self._reject_command(
-                metadata,
-                "UNKNOWN_ACTION",
-            )
 
     def _handle_schedule_config(self, payload):
-        metadata = {
-            "commandId": "feeder-schedule-config:invalid",
-            "source": "CONFIG",
-            "scheduleId": None,
-            "targetGrams": None,
-            "durationMs": None,
-        }
         try:
             version = int(
                 payload.get("configVersion", 0) or 0
             )
-            command_id = (
-                "feeder-schedule-config:%d" % version
+            applied, reason = self.scheduler.update(
+                payload,
+                duration_resolver=self._feeder_duration_ms,
             )
-            metadata["commandId"] = command_id
-            applied, reason = self.scheduler.update(payload)
-            status = "SUCCESS" if applied else "DUPLICATE"
-            result = self._publish_feeder_result(
-                metadata,
-                status,
-                None if applied else reason,
-                result={
-                    "configVersion": self.scheduler.version,
-                    "enabledScheduleCount": (
-                        self.scheduler.enabled_count()
-                    ),
-                },
+            _log(
+                "INFO" if applied else "WARNING",
+                "feeder_schedule_config_processed",
+                applied=applied,
+                configVersion=version,
+                reason=reason,
             )
-            self.processed.put(
-                command_id,
-                status,
-                result,
-            )
-            self._publish_feeder_status()
         except Exception as error:
-            self._reject_command(
-                metadata,
-                "INVALID_SCHEDULE_CONFIG:%s" % error,
+            _log(
+                "ERROR",
+                "feeder_schedule_config_rejected",
+                reason=error,
             )
 
     def _handle_control_config(self, payload):
@@ -853,34 +792,50 @@ class SmartFishTankApplication:
             )
             return
 
-        if topic == topics.CONTROL_CONFIG:
-            self._handle_control_config(payload)
-        elif topic == topics.FEEDER_COMMAND:
-            self._handle_feeder_command(
-                payload,
-                retained=retained,
+        try:
+            if topic == topics.CONTROL_CONFIG:
+                self._handle_control_config(payload)
+            elif topic == topics.FEEDER_COMMAND:
+                self._handle_feeder_command(
+                    payload,
+                    retained=retained,
+                )
+            elif topic == topics.FEEDER_SCHEDULE_CONFIG:
+                self._handle_schedule_config(payload)
+        except Exception as error:
+            # Flash exhaustion or a damaged runtime file must not terminate
+            # sensing. If a FEED started before persistence failed, stop it.
+            if topic == topics.FEEDER_COMMAND and self.feeder.busy:
+                self.feeder.stop("COMMAND_PROCESSING_FAILED")
+            _log(
+                "ERROR",
+                "mqtt_command_processing_failed",
+                reason=error,
+                topic=topic,
             )
-        elif topic == topics.FEEDER_SCHEDULE_CONFIG:
-            self._handle_schedule_config(payload)
 
     def _run_scheduled_feeding(self, item, command_id):
         payload = {
             "commandId": command_id,
             "source": "SCHEDULE",
-            "scheduleId": item.get("scheduleId"),
-            "targetGrams": item.get("targetGrams"),
-            "durationMs": item.get("durationMs"),
         }
         accepted, reason = self._start_feeding(
             payload,
             source_override="SCHEDULE",
-            schedule_id_override=item.get("scheduleId"),
             retained=False,
         )
-        return accepted or reason != "FEEDER_BUSY"
+        if not accepted:
+            _log(
+                "WARNING",
+                "scheduled_feeding_skipped",
+                commandId=command_id,
+                reason=reason,
+            )
+        # Mark this minute handled even when another feed is already active;
+        # retrying later in the same minute could dispense a second portion.
+        return True
 
     def _process_feeder_events(self):
-        status_changed = False
         for event in self.feeder.drain_events():
             event_name = event.get("event")
             _log(
@@ -891,15 +846,6 @@ class SmartFishTankApplication:
                 event=event_name,
                 reason=event.get("reason"),
             )
-            if event_name in (
-                "STARTED",
-                "COMPLETED",
-                "FAILED",
-                "INTERLOCKED",
-                "INTERLOCK_CLEARED",
-            ):
-                status_changed = True
-
             command_id = event.get("commandId")
             if (
                 not command_id
@@ -916,7 +862,7 @@ class SmartFishTankApplication:
             if event_name == "COMPLETED":
                 result = self._publish_feeder_result(
                     event,
-                    "SUCCESS",
+                    True,
                 )
                 self.processed.put(
                     command_id,
@@ -930,17 +876,14 @@ class SmartFishTankApplication:
                 )
                 result = self._publish_feeder_result(
                     event,
-                    "FAILED",
-                    reason,
+                    False,
+                    reason=reason,
                 )
                 self.processed.put(
                     command_id,
                     "FAILED",
                     result,
                 )
-
-        if status_changed:
-            self._publish_feeder_status()
 
     def _sync_feeder_interlock(self):
         reason = self.auto_control.feeder_interlock()
@@ -957,18 +900,26 @@ class SmartFishTankApplication:
             now_ms=now_ms,
         )
         self._sync_feeder_interlock()
-        _log(
-            "INFO",
-            "auto_control_evaluated",
-            air=decision["air"],
-            cooler=decision["cooler"],
-            deviceDryRun=config.DEVICE_DRY_RUN,
-            feedLocks=",".join(
-                self.auto_control.feed_lock_codes()
-            )
-            or "none",
-            waterPump=decision["waterPump"],
+        feed_locks = tuple(self.auto_control.feed_lock_codes())
+        signature = (
+            decision["air"],
+            decision["cooler"],
+            decision["waterPump"],
+            feed_locks,
         )
+        if self._status_changed(
+            signature,
+            "last_control_log_signature",
+        ):
+            _log(
+                "INFO",
+                "auto_control_evaluated",
+                air=decision["air"],
+                cooler=decision["cooler"],
+                deviceDryRun=config.DEVICE_DRY_RUN,
+                feedLocks=",".join(feed_locks) or "none",
+                waterPump=decision["waterPump"],
+            )
 
     def _recover_interrupted_commands(self):
         for item in list(self.processed.items):
@@ -979,22 +930,23 @@ class SmartFishTankApplication:
                 "commandId": command_id,
                 "source": "RECOVERY",
             }
-            payload = self._result_payload(
-                metadata,
-                "FAILED",
-                "CONTROLLER_RESTARTED_DURING_COMMAND",
+            payload = command_result_payload(
+                command_id,
+                False,
+                reason="CONTROLLER_RESTARTED_DURING_COMMAND",
             )
             self.processed.put(
                 command_id,
                 "FAILED",
                 payload,
             )
-            self.outbox.enqueue(
-                topics.FEEDER_RESULT,
-                payload,
-                qos=1,
-                retain=False,
-            )
+            if metadata.get("source", "MANUAL") != "SCHEDULE":
+                self.outbox.enqueue(
+                    topics.FEEDER_RESULT,
+                    payload,
+                    qos=1,
+                    retain=False,
+                )
 
     def _read_sensors(self):
         try:
@@ -1007,29 +959,33 @@ class SmartFishTankApplication:
             )
             return _empty_sensor_values(error)
 
+    def _read_compact_water_levels(self):
+        try:
+            levels = self.sensor_manager.read_water_levels()
+        except Exception:
+            levels = {}
+        return {
+            name: _level_value(levels.get(name))
+            for name in topics.WATER_LEVEL_FIELDS
+        }
+
+    def _status_changed(self, signature, signature_attribute):
+        previous_signature = getattr(self, signature_attribute)
+        if signature != previous_signature:
+            setattr(self, signature_attribute, signature)
+            return True
+        return False
+
     def _publish_telemetry(self, payload):
-        published = self._publish_json(
+        # ManagedMQTT already logs real publish failures and reconnects.
+        # Normal QoS 1 success is intentionally silent to keep the serial log
+        # focused on state changes, commands and actionable faults.
+        self._publish_json(
             topics.TELEMETRY,
             payload,
             qos=self.telemetry_qos,
             retain=self.telemetry_retain,
         )
-        if published:
-            _log(
-                "INFO",
-                "mqtt_publish_succeeded",
-                sequence=payload["sequence"],
-                topic=topics.TELEMETRY,
-            )
-        else:
-            _log(
-                "ERROR",
-                "mqtt_publish_failed",
-                failureCount=self.mqtt.publish_failures,
-                reason=self.mqtt.last_publish_error,
-                sequence=payload["sequence"],
-                topic=topics.TELEMETRY,
-            )
 
     def run(self):
         _log(
@@ -1048,23 +1004,49 @@ class SmartFishTankApplication:
             time.ticks_ms(),
             -config.TELEMETRY_INTERVAL_MS,
         )
-        last_feeder_status = time.ticks_add(
-            time.ticks_ms(),
-            -config.FEEDER_STATUS_INTERVAL_MS,
-        )
         last_ntp_attempt = time.ticks_add(
             time.ticks_ms(),
             -config.NTP_RETRY_INTERVAL_MS,
         )
-        last_ntp_success = 0
+        last_ntp_success = None
         last_gc = time.ticks_ms()
         last_outbox = time.ticks_ms()
+        last_water_level_safety = time.ticks_add(
+            time.ticks_ms(),
+            -config.WATER_LEVEL_SAFETY_CHECK_INTERVAL_MS,
+        )
+        last_sensor_recovery = time.ticks_ms()
 
         while True:
             now = time.ticks_ms()
             self.sensor_manager.tick()
             self.feeder.tick(now)
-            self.auto_control.tick()
+            self.auto_control.tick(now_ms=now)
+            if _due(
+                now,
+                last_water_level_safety,
+                config.WATER_LEVEL_SAFETY_CHECK_INTERVAL_MS,
+            ):
+                last_water_level_safety = now
+                self.auto_control.enforce_water_level_safety(
+                    self._read_compact_water_levels(),
+                    now_ms=now,
+                )
+            self._sync_feeder_interlock()
+
+            if _due(
+                now,
+                last_sensor_recovery,
+                config.SENSOR_REINIT_INTERVAL_MS,
+            ):
+                last_sensor_recovery = now
+                recovered = self.sensor_manager.recover_missing()
+                if recovered:
+                    _log(
+                        "INFO",
+                        "sensor_recovery_succeeded",
+                        sensors=",".join(recovered),
+                    )
 
             network_safe = (
                 config.FEEDER_DRY_RUN
@@ -1072,9 +1054,35 @@ class SmartFishTankApplication:
             )
             self.mqtt.loop(allow_reconnect=network_safe)
 
+            # Synchronize the UTC RTC before publishing any timestamped
+            # telemetry or retained device state. A plausible persisted RTC
+            # value is not proof of synchronization during this boot.
+            if self.wifi.is_connected() and network_safe:
+                ntp_due = (
+                    (
+                        last_ntp_success is None
+                        and _due(
+                            now,
+                            last_ntp_attempt,
+                            config.NTP_RETRY_INTERVAL_MS,
+                        )
+                    )
+                    or (
+                        last_ntp_success is not None
+                        and _due(
+                            now,
+                            last_ntp_success,
+                            config.NTP_RESYNC_INTERVAL_MS,
+                        )
+                    )
+                )
+                if ntp_due:
+                    last_ntp_attempt = now
+                    if sync_ntp(retries=2):
+                        last_ntp_success = now
+
             if self.just_connected:
                 self.just_connected = False
-                self._publish_feeder_status()
                 self.auto_control.publish_current_states()
                 try:
                     self.outbox.flush(
@@ -1093,9 +1101,14 @@ class SmartFishTankApplication:
                     self.incoming_messages.pop(0)
                 )
 
-            if is_time_valid():
+            if is_time_synchronized():
+                # The feeder flag gates only scheduled daily execution.
+                # Manual FEED commands always use the stored amount below.
                 self.scheduler.tick(
-                    self._run_scheduled_feeding
+                    self._run_scheduled_feeding,
+                    auto_enabled=(
+                        self.auto_control.config.is_enabled("feeder")
+                    ),
                 )
             self._process_feeder_events()
             # A command handled above may have started or stopped a physical
@@ -1118,21 +1131,45 @@ class SmartFishTankApplication:
                 values = self.last_sensor_values or {}
                 payload = self._build_compact_payload(values)
                 health = _sensor_health(values)
-                _log(
-                    (
-                        "WARNING"
-                        if values.get("errors")
-                        else "INFO"
-                    ),
-                    "sensor_measurement_completed",
-                    ammonia=health["ammonia"],
-                    errorCount=len(values.get("errors", [])),
-                    ina3221=health["ina3221"],
-                    ph=health["ph"],
-                    sequence=payload["sequence"],
-                    temperature=health["temperature"],
-                    waterLevel=health["waterLevel"],
+                sensor_errors = tuple(
+                    sorted(
+                        str(
+                            item.get("code")
+                            or item.get("message")
+                            or "UNKNOWN"
+                        )
+                        if isinstance(item, dict)
+                        else str(item)
+                        for item in values.get("errors", [])
+                    )
                 )
+                sensor_signature = (
+                    health["ammonia"],
+                    health["ina3221"],
+                    health["ph"],
+                    health["temperature"],
+                    health["waterLevel"],
+                    sensor_errors,
+                )
+                if self._status_changed(
+                    sensor_signature,
+                    "last_sensor_log_signature",
+                ):
+                    _log(
+                        (
+                            "WARNING"
+                            if values.get("errors")
+                            else "INFO"
+                        ),
+                        "sensor_measurement_completed",
+                        ammonia=health["ammonia"],
+                        errors=",".join(sensor_errors) or "none",
+                        ina3221=health["ina3221"],
+                        ph=health["ph"],
+                        sequence=payload["sequence"],
+                        temperature=health["temperature"],
+                        waterLevel=health["waterLevel"],
+                    )
                 if config.DEBUG_PRINT_TELEMETRY:
                     _log(
                         "DEBUG",
@@ -1142,14 +1179,6 @@ class SmartFishTankApplication:
 
                 self._evaluate_auto_control(payload, now)
                 self._publish_telemetry(payload)
-
-            if _due(
-                now,
-                last_feeder_status,
-                config.FEEDER_STATUS_INTERVAL_MS,
-            ):
-                last_feeder_status = now
-                self._publish_feeder_status()
 
             if (
                 self.mqtt.connected
@@ -1169,30 +1198,6 @@ class SmartFishTankApplication:
                         reason=error,
                     )
 
-            if self.wifi.is_connected() and network_safe:
-                ntp_due = (
-                    (
-                        not is_time_valid()
-                        and _due(
-                            now,
-                            last_ntp_attempt,
-                            config.NTP_RETRY_INTERVAL_MS,
-                        )
-                    )
-                    or (
-                        is_time_valid()
-                        and _due(
-                            now,
-                            last_ntp_success,
-                            config.NTP_RESYNC_INTERVAL_MS,
-                        )
-                    )
-                )
-                if ntp_due:
-                    last_ntp_attempt = now
-                    if sync_ntp(retries=2):
-                        last_ntp_success = now
-
             if _due(now, last_gc, config.GC_INTERVAL_MS):
                 last_gc = now
                 gc.collect()
@@ -1210,19 +1215,24 @@ class SmartFishTankApplication:
             pass
 
 
-application = None
-try:
-    application = SmartFishTankApplication()
-    application.run()
-except KeyboardInterrupt:
-    _log(
-        "INFO",
-        "firmware_stopped",
-        reason="keyboard_interrupt",
-    )
-except Exception as error:
-    _log("ERROR", "firmware_failed", reason=error)
-    raise
-finally:
-    if application is not None:
-        application.shutdown()
+def main():
+    application = None
+    try:
+        application = SmartFishTankApplication()
+        application.run()
+    except KeyboardInterrupt:
+        _log(
+            "INFO",
+            "firmware_stopped",
+            reason="keyboard_interrupt",
+        )
+    except Exception as error:
+        _log("ERROR", "firmware_failed", reason=error)
+        raise
+    finally:
+        if application is not None:
+            application.shutdown()
+
+
+if __name__ == "__main__":
+    main()

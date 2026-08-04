@@ -6,6 +6,7 @@ except ImportError:
     import json
 
 import config
+from storage import atomic_write_json, read_json
 
 
 DEFAULT = {
@@ -88,16 +89,13 @@ def load_calibration(path=None):
     path = path or config.CALIBRATION_FILE
     result = _copy_default()
     try:
-        with open(path, "r") as handle:
-            loaded = json.loads(handle.read())
+        loaded = read_json(path, None)
         if isinstance(loaded, dict):
             _merge(result, loaded)
         result["ph"] = _validated_ph(result.get("ph"))
         result["ammonia"] = _validated_ammonia(
             result.get("ammonia")
         )
-    except OSError:
-        pass
     except Exception as error:
         print("[ERROR] calibration_load_failed reason=%s" % error)
         result = _copy_default()
@@ -109,8 +107,7 @@ def save_calibration(calibration, path=None):
     data = dict(calibration or {})
     data["ph"] = _validated_ph(data.get("ph"))
     data["ammonia"] = _validated_ammonia(data.get("ammonia"))
-    with open(path, "w") as handle:
-        handle.write(json.dumps(data))
+    atomic_write_json(path, data)
     return data
 
 

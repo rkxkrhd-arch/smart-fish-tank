@@ -5,6 +5,31 @@ import time
 import config
 
 
+def command_result_payload(command_id, success, reason=None):
+    payload = {
+        "commandId": str(command_id or ""),
+        "success": bool(success),
+    }
+    if not success and reason:
+        payload["reason"] = str(reason)
+    return payload
+
+
+def parse_command_action(payload):
+    """Require an explicit, supported action for every remote command."""
+
+    if not isinstance(payload, dict):
+        return None, "INVALID_COMMAND"
+    action = str(payload.get("action", "")).strip().upper()
+    if not action:
+        return None, "ACTION_REQUIRED"
+    if action in ("FEED", "START"):
+        return "FEED", None
+    if action == "STOP":
+        return "STOP", None
+    return None, "UNKNOWN_ACTION"
+
+
 def _ticks_ms():
     function = getattr(time, "ticks_ms", None)
     if function:
@@ -199,6 +224,8 @@ class FeederController:
     def stop(self, reason="REMOTE_STOP"):
         if self.phase == "IDLE":
             return False
+        stop_succeeded = True
+        event_reason = reason
         try:
             if self.pca is not None and not self.dry_run:
                 self.pca.servo_angle(
@@ -209,27 +236,21 @@ class FeederController:
                 )
                 _sleep_ms(200)
                 self.pca.channel_off(config.FEEDER_CHANNEL)
+            self.last_error = None
         except Exception as error:
             self.last_error = str(error)
-        self._log_phase("IDLE", reason)
-        self._emit("FAILED", reason)
+            stop_succeeded = False
+            event_reason = "SERVO_STOP_FAILED"
+        self._log_phase("IDLE", event_reason)
+        # Stopping an in-progress FEED means that original FEED did not
+        # complete, even when the separate STOP command succeeded.
+        self._emit("FAILED", event_reason)
         self.phase = "IDLE"
         self.deadline_ms = None
         self.metadata = None
-        return True
+        return stop_succeeded
 
     def drain_events(self):
         events = self.events
         self.events = []
         return events
-
-    def state(self):
-        return {
-            "enabled": self.enabled,
-            "dryRun": self.dry_run,
-            "busy": self.busy,
-            "phase": self.phase,
-            "activeCommandId": (self.metadata or {}).get("commandId"),
-            "interlockReason": self.interlock_reason,
-            "lastError": self.last_error,
-        }

@@ -27,11 +27,13 @@ class DeviceController:
         dry_run=True,
         pins=None,
         active_high=None,
-        water_pump_max_run_ms=10_000,
+        enabled=None,
+        water_pump_max_run_ms=None,
+        pin_factory=None,
     ):
         self.dry_run = bool(dry_run)
         self.pin_numbers = pins or {
-            "cooler": 14,
+            "cooler": 3,
             "air": 15,
             "waterPump": 12,
         }
@@ -40,10 +42,23 @@ class DeviceController:
             "air": True,
             "waterPump": True,
         }
-        self.water_pump_max_run_ms = max(
-            1,
-            int(water_pump_max_run_ms),
-        )
+        self.enabled = enabled or {
+            "cooler": True,
+            "air": True,
+            "waterPump": True,
+        }
+        for device in self.DEVICES:
+            enabled_value = self.enabled.get(device)
+            if enabled_value is not True and enabled_value is not False:
+                raise ValueError("%s enabled flag must be boolean" % device)
+        self.pin_factory = pin_factory
+        if water_pump_max_run_ms is None:
+            self.water_pump_max_run_ms = None
+        else:
+            parsed_max_run_ms = int(water_pump_max_run_ms)
+            self.water_pump_max_run_ms = (
+                parsed_max_run_ms if parsed_max_run_ms > 0 else None
+            )
         self.states = {
             "cooler": False,
             "air": False,
@@ -79,9 +94,16 @@ class DeviceController:
         return message
 
     def _initialize_gpio(self):
-        from machine import Pin
+        Pin = self.pin_factory
+        if Pin is None:
+            from machine import Pin
 
         for device in self.DEVICES:
+            if not self.enabled.get(device):
+                self.states[device] = False
+                self.available[device] = False
+                self.errors[device] = None
+                continue
             try:
                 _, inactive = self._levels(device)
                 pin_number = int(self.pin_numbers[device])
@@ -143,9 +165,12 @@ class DeviceController:
 
         # A failed write may leave a load energized. Try the inactive level
         # immediately and report only the state that was actually applied.
+        # Latch the channel unavailable even when safe-OFF succeeds so a
+        # persistent GPIO fault cannot be retried and logged every main loop.
         try:
             _, inactive = self._levels(device)
             self.pins[device].value(inactive)
+            self.available[device] = False
             return {
                 "applied": True,
                 "state": False,
@@ -176,6 +201,9 @@ class DeviceController:
         force=False,
     ):
         enabled = bool(enabled)
+        if not self.enabled.get(device):
+            self.states[device] = False
+            return None
         if not force and self.states.get(device) is enabled:
             return None
 
@@ -204,13 +232,31 @@ class DeviceController:
             "timeout": bool(timeout),
             "error": result["error"],
         }
+        if result["applied"]:
+            print(
+                "[INFO] actuator_state_changed device=%s pin=GP%d state=%s timeout=%s"
+                % (
+                    device,
+                    int(self.pin_numbers[device]),
+                    "ON" if actual_state else "OFF",
+                    bool(timeout),
+                )
+            )
         return change
 
     def apply(self, desired):
         desired = desired or {}
         changes = []
         for device in self.DEVICES:
-            target = bool(desired.get(device, False))
+            if (
+                not self.dry_run
+                and not self.available.get(device)
+            ):
+                continue
+            target = bool(
+                self.enabled.get(device)
+                and desired.get(device, False)
+            )
             if device == "waterPump":
                 if not target:
                     self.water_pump_timeout_latched = False
@@ -222,12 +268,13 @@ class DeviceController:
         return changes
 
     def tick(self, desired=None):
-        """Latch the drain pump OFF after its maximum runtime."""
+        """Apply an optional refill-pump runtime safety limit."""
 
         changes = []
         if (
             self.states["waterPump"] is True
             and self.water_pump_started_ms is not None
+            and self.water_pump_max_run_ms is not None
             and _ticks_diff(_ticks_ms(), self.water_pump_started_ms)
             >= self.water_pump_max_run_ms
         ):
@@ -251,6 +298,7 @@ class DeviceController:
     def health(self):
         return {
             "dryRun": self.dry_run,
+            "enabled": dict(self.enabled),
             "available": dict(self.available),
             "errors": dict(self.errors),
         }

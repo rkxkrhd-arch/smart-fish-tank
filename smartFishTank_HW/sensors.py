@@ -156,6 +156,81 @@ class SensorManager:
                 _error("DS18B20", "INIT_FAILED", error)
             )
 
+    def _clear_init_errors(self, sources):
+        sources = set(sources)
+        self.init_errors = [
+            item
+            for item in self.init_errors
+            if item.get("source") not in sources
+        ]
+
+    def recover_missing(self):
+        """Retry sensors that were unavailable during boot or later reset."""
+
+        recovered = []
+        needs_i2c = (
+            self.i2c is None
+            or self.ads is None
+            or self.color is None
+            or (
+                config.INA_MEASUREMENT_CONFIGURED
+                and self.ina is None
+            )
+        )
+        if needs_i2c:
+            previous = {
+                "ADS1115": self.ads is not None,
+                "INA3221": self.ina is not None,
+                "TCS34725": self.color is not None,
+            }
+            self._clear_init_errors(
+                ("I2C0", "ADS1115", "INA3221", "TCS34725")
+            )
+            self._init_i2c()
+            current = {
+                "ADS1115": self.ads is not None,
+                "INA3221": self.ina is not None,
+                "TCS34725": self.color is not None,
+            }
+            for name in current:
+                if current[name] and not previous[name]:
+                    recovered.append(name)
+
+        if self.temperature_reader is None:
+            self._clear_init_errors(("DS18B20",))
+            try:
+                self.temperature_reader = DS18B20Reader(
+                    config.PIN_DS18B20
+                )
+                recovered.append("DS18B20")
+            except Exception as error:
+                self.init_errors.append(
+                    _error("DS18B20", "INIT_FAILED", error)
+                )
+
+        level_pins = {
+            "tankNormal": config.PIN_LEVEL_TANK_NORMAL,
+            "tankAbnormal": config.PIN_LEVEL_TANK_ABNORMAL,
+            "freshwaterAvailable": config.PIN_LEVEL_FRESHWATER,
+        }
+        for name in self.level_names:
+            if name in self.level_inputs:
+                continue
+            source = "WATER_LEVEL.%s" % name
+            self._clear_init_errors((source,))
+            try:
+                self.level_inputs[name] = DebouncedInput(
+                    level_pins[name],
+                    config.LEVEL_ACTIVE_LOW[name],
+                    config.LEVEL_DEBOUNCE_MS,
+                )
+                recovered.append(source)
+            except Exception as error:
+                self.init_errors.append(
+                    _error(source, "INIT_FAILED", error)
+                )
+        return recovered
+
     def _init_i2c(self):
         try:
             self.i2c = I2C(
@@ -203,18 +278,20 @@ class SensorManager:
                 )
             except Exception as error:
                 self.ina = None
-                self.init_errors.append(
-                    _error("INA3221", "INIT_FAILED", error)
-                )
+                if config.INA_MEASUREMENT_CONFIGURED:
+                    self.init_errors.append(
+                        _error("INA3221", "INIT_FAILED", error)
+                    )
         else:
-            self.init_errors.append(
-                _error(
-                    "INA3221",
-                    "NOT_FOUND",
-                    "I2C address 0x%02X not found"
-                    % config.INA3221_ADDRESS,
+            if config.INA_MEASUREMENT_CONFIGURED:
+                self.init_errors.append(
+                    _error(
+                        "INA3221",
+                        "NOT_FOUND",
+                        "I2C address 0x%02X not found"
+                        % config.INA3221_ADDRESS,
+                    )
                 )
-            )
 
         if config.TCS34725_ADDRESS in self.i2c_addresses:
             try:
@@ -299,6 +376,11 @@ class SensorManager:
                 }
         return result
 
+    def read_water_levels(self):
+        """Return debounced level inputs without blocking on analog sensors."""
+
+        return self._read_levels()
+
     def _read_ph_input(self):
         ph_config = self.calibration.get("ph", {})
         calibrated = bool(ph_config.get("calibrated", False))
@@ -360,16 +442,21 @@ class SensorManager:
             }
 
     def _read_ina3221(self):
+        configured = bool(config.INA_MEASUREMENT_CONFIGURED)
         if self.ina is None:
             return {
+                "configured": configured,
                 "connected": False,
                 "readSuccess": False,
                 "address": "0x%02X" % config.INA3221_ADDRESS,
                 "channels": [],
-                "error": "INA3221_NOT_AVAILABLE",
+                "error": (
+                    "INA3221_NOT_AVAILABLE" if configured else None
+                ),
             }
         try:
             return {
+                "configured": configured,
                 "connected": True,
                 "readSuccess": True,
                 "address": "0x%02X" % config.INA3221_ADDRESS,
@@ -378,6 +465,7 @@ class SensorManager:
             }
         except Exception as error:
             return {
+                "configured": configured,
                 "connected": True,
                 "readSuccess": False,
                 "address": "0x%02X" % config.INA3221_ADDRESS,
@@ -588,6 +676,9 @@ class SensorManager:
                 "INA3221",
                 self._read_ina3221,
                 {
+                    "configured": bool(
+                        config.INA_MEASUREMENT_CONFIGURED
+                    ),
                     "connected": self.ina is not None,
                     "readSuccess": False,
                     "address": "0x%02X" % config.INA3221_ADDRESS,
@@ -639,7 +730,10 @@ class SensorManager:
                     result["ammoniaColor"].get("error"),
                 )
             )
-        if not result["ina3221"].get("readSuccess"):
+        if (
+            config.INA_MEASUREMENT_CONFIGURED
+            and not result["ina3221"].get("readSuccess")
+        ):
             errors.append(
                 _error(
                     "INA3221",

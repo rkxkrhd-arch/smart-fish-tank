@@ -12,7 +12,6 @@ DEVICE_WATER_PUMP = ROOT + "/device/water-pump"
 # Backend -> broker -> Pico
 CONTROL_CONFIG = ROOT + "/control/config"
 FEEDER_RESULT = ROOT + "/commands/result"
-FEEDER_STATUS = ROOT + "/status/feeder"
 FEEDER_COMMAND = ROOT + "/commands/feeder"
 FEEDER_SCHEDULE_CONFIG = ROOT + "/config/feeder/schedules"
 
