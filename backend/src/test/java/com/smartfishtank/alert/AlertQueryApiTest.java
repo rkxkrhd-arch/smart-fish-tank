@@ -129,7 +129,9 @@ class AlertQueryApiTest extends AlertQueryTestSupport {
                 .andExpect(jsonPath("$.data.content[0].direction").value("UP"))
                 // alert 테이블에 title 컬럼이 없다. AlertMessageFactory 가 발송 때 쓰는 것과
                 // 같은 함수로 다시 만든다 — 규칙이 두 벌이면 푸시와 목록의 문구가 갈라진다.
-                // ⚠️ 기대값을 S15P11E205-241(전이 기반 문구 개편)에 맞춰 고쳤다.
+                //
+                // ⚠️ 기대값을 S15P11E205-241(전이 기반 개편)에 맞춰 고쳤다 —
+                //    "수온이 높습니다" → "수온 상승 위험".
                 //    -241 이 AlertMessageFactory.enteredTitle 을 "{센서} {방향} {단계}" 로 바꿨는데
                 //    이 파일이 따라오지 않아 develop 이 빨간 상태였다(2026-08-04 발견).
                 //    형식 정본은 AlertMessageFactory:232-240 이다.
@@ -158,8 +160,9 @@ class AlertQueryApiTest extends AlertQueryTestSupport {
         insertAlert(ids[1], "TEMPERATURE", "INFO", "NORMAL", null,
                 "현재 25.0℃", utcNow(), new BigDecimal("25.0"));
 
+        // ⚠️ 기대값을 S15P11E205-241 에 맞춰 고쳤다 —
+        //    "수온이 정상으로 돌아왔습니다" → "수온 정상 회복" (AlertMessageFactory:248-250).
         mockMvc.perform(get("/api/v1/tanks/" + ids[1] + "/alerts").header("X-User-Id", ids[0]))
-                // ⚠️ S15P11E205-241 에 맞춰 고쳤다 (AlertMessageFactory:248-250).
                 .andExpect(jsonPath("$.data.content[0].title").value("수온 정상 회복"));
     }
 

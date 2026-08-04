@@ -64,8 +64,16 @@ class OnboardingLoopTest extends OnboardingTestSupport {
         assertThat(isMember(session.sensorTankId(), session.userId()))
                 .as("센서 어항 구성원 — 이 줄이 빠지면 푸시가 한 통도 안 나간다").isTrue();
 
-        // 염도는 tank_setting.baseline_salinity 로 간다. DECIMAL(10,4) 라 1.0230 으로 떨어진다.
-        assertThat(baselineSalinity(session.myTankId())).isEqualByComparingTo("1.023");
+        // 염도는 tank_setting.baseline_salinity 로 간다.
+        //
+        // 🔴 입력은 SG 1.023 인데 저장은 ppt 30.56 이다 (S15P11E205-248).
+        //    판정 구간이 marine_species(26.60~33.20 ppt)에서 오므로 단위를 맞춰야 한다.
+        //    SG 로 저장하면 ThresholdBand.classify 가 영원히 CRITICAL 을 돌려주는데
+        //    예외도 로그도 없어서 이 줄이 유일한 방어선이다.
+        //    앵커: V3__seed_marine_species.sql:14 — 26.60 + (1.023-1.020)×1320 = 30.56
+        assertThat(baselineSalinity(session.myTankId()))
+                .as("SG 입력을 ppt 로 환산해 저장한다 — 이 값이 1.023 이면 염분 판정이 전부 위험으로 뜬다")
+                .isEqualByComparingTo("30.56");
 
         // 어종·마릿수가 그대로. quantity 를 안 보낸 쪽은 1 이다.
         assertThat(jdbc.queryForList("""

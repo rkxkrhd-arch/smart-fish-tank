@@ -80,7 +80,13 @@ class OnboardingApiTest extends OnboardingTestSupport {
                 {"salinity": 1.0250, "volumeLiter": 60, "livestock": [{"speciesId": %d}]}
                 """.formatted(speciesIds(1).get(0)));
 
-        assertThat(baselineSalinity(session.myTankId())).isEqualByComparingTo("1.025");
+        // 🔴 입력은 SG 1.025 인데 저장은 ppt 33.20 이다 (S15P11E205-248).
+        //    1.025 는 환산 앵커의 상단이라 정확히 33.20 으로 떨어진다
+        //    (V3__seed_marine_species.sql:14 — "25C 기준: SG 1.025 = 33.20 ppt").
+        //    판정 구간이 marine_species(ppt)에서 오므로 단위를 맞춰야 한다.
+        assertThat(baselineSalinity(session.myTankId()))
+                .as("SG 입력을 ppt 로 환산해 저장한다 — SalinityUnits.ANCHOR_HIGH 와 같은 값")
+                .isEqualByComparingTo("33.20");
     }
 
     /** FE 가 한때 범위에서 뺐다가 다시 넣은 값이다. 안 보내도 온보딩은 성립해야 한다. */
