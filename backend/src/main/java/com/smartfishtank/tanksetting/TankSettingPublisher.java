@@ -79,10 +79,12 @@ public class TankSettingPublisher {
         }
 
         try {
-            // 페이로드는 조회 응답과 같은 모양이다 — FE·HW·저장이 한 어휘를 쓴다.
-            // TankSettingResponse 에 최상위 필드를 추가하면 안 되는 이유가 이것이다.
-            // control_config.py 는 문서화된 네 값만 받는 엄격한 파서다.
-            String payload = objectMapper.writeValueAsString(TankSettingResponse.of(settings));
+            // 🔴 조회 응답(TankSettingResponse)을 쓰지 않는다 — S15P11E205-249 에서 갈라졌다.
+            //
+            //    DB·API 는 phAmmonia 한 축이고 펌웨어는 ph·ammonia 두 키를 요구한다.
+            //    ControlConfigMessage 가 그 펼치기를 담당한다. 여기서 다시 조립하지 말 것 —
+            //    control_config.py:129 는 모르는 키 하나에 메시지 전체를 버린다.
+            String payload = objectMapper.writeValueAsString(ControlConfigMessage.of(settings));
 
             mqttClientManager.publish(MqttTopics.controlConfig(), payload, true);
 

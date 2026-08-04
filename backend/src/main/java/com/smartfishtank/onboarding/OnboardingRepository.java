@@ -126,7 +126,7 @@ public class OnboardingRepository {
      *
      * <p>왜 SG 로 저장하지 않는가 —
      * <pre>
-     * ① 옆 컬럼 target_salinity_min/max 가 ppt 다.  같은 테이블·같은 이름 계열·다른 단위는 함정이다
+     * ① 판정 구간이 marine_species.salinity_min/max(26.60~33.20 ppt)에서 온다.  단위가 갈리면 비교가 성립하지 않는다
      * ② 판정 구간이 marine_species(26.60~33.20 ppt)에서 온다.  SG 를 재면
      *    ThresholdBand.classify 가 영원히 CRITICAL + BELOW 를 돌려준다 — 예외도 로그도 없다
      * ③ SalinityCalculator.estimatePpt 가 ppt 를 받는다.  읽을 때마다 환산하면
