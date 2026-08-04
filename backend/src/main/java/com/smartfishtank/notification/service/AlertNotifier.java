@@ -91,6 +91,65 @@ public class AlertNotifier {
      *                       경우에만 쓴다</b> — 무조건 켜면 억제 장치가 통째로 무의미해진다
      */
     public void notifyTankMembers(AlertNotification notification, boolean bypassCooldown) {
+        send(notification, bypassCooldown, Audience.TANK_MEMBERS);
+    }
+
+    /**
+     * <b>이 알림을 실제로 배달받은 사람</b>에게만 보낸다. {@code -253} 이 추가했다.
+     *
+     * <h2>🔴 왜 대상을 배달 행에서 뽑는가</h2>
+     *
+     * <b>배달된 사람 = 푸시 받는 사람이라 정의상 어긋날 수 없다.</b>
+     * 설정 판단이 두 곳(배달 fan-out + {@code PushTokenRepository} 의 {@code CASE})이 되면
+     * 매핑이 두 벌이 되고, 그 사이가 벌어지는 순간 <b>"푸시는 갔는데 목록에는 없는"</b>
+     * 알림이 조용히 생긴다. 예외도 로그도 없이 사용자 신고로만 드러나는 종류다.
+     *
+     * <p>가입 전 알림이 새 구성원에게 가지 않는 것도 여기서 저절로 따라온다 —
+     * 그 시점에 없던 사람에게는 배달 행이 만들어지지 않았다.
+     *
+     * <h2>🔴 배달이 커밋된 뒤에 불러야 한다</h2>
+     *
+     * 대상 조회가 이 클래스의 트랜잭션 밖이라, {@code AlertRecorder.record} 와 같은
+     * 트랜잭션 안에서 부르면 <b>대상 0명</b>으로 조용히 끝난다. 호출자 둘 다
+     * 기록이 끝난 뒤 발송한다(부작용의 순서 ① → ③).
+     *
+     * @param notification {@code alertId} 가 반드시 있어야 한다. 없으면 호출자 버그이므로
+     *                     기존 경로로 떨어뜨리고 error 로그를 남긴다(fail-open)
+     */
+    public void notifyDelivered(AlertNotification notification) {
+        notifyDelivered(notification, false);
+    }
+
+    /**
+     * 억제 창을 건너뛸 수 있는 형태. 우회 판단의 근거는
+     * {@link #notifyTankMembers(AlertNotification, boolean)} 에 적혀 있다.
+     */
+    public void notifyDelivered(AlertNotification notification, boolean bypassCooldown) {
+        if (notification.alertId() == null) {
+            // 배달 행을 찾을 열쇠가 없다. 여기서 삼키면 증상이 "아무 일도 안 일어남" 하나로
+            // 줄어 원인을 찾을 수 없다 — 보내고 사실을 남긴다.
+            log.error("[FCM] alertId 가 없어 배달 대상을 뽑을 수 없다 — 구성원 전원으로 보낸다 "
+                    + "(tankId={} type={})", notification.tankId(), notification.type());
+            send(notification, bypassCooldown, Audience.TANK_MEMBERS);
+            return;
+        }
+        send(notification, bypassCooldown, Audience.DELIVERED);
+    }
+
+    /**
+     * 발송 대상을 어디서 뽑는가.
+     *
+     * <pre>
+     * TANK_MEMBERS  어항 구성원 + 설정 필터   alert 행이 없는 알림(지속·급여)
+     * DELIVERED     alert_delivery 배달 행     alert 행이 있는 알림(전이·기기)
+     * </pre>
+     */
+    private enum Audience {
+        TANK_MEMBERS,
+        DELIVERED
+    }
+
+    private void send(AlertNotification notification, boolean bypassCooldown, Audience audience) {
         Long tankId = notification.tankId();
         var type = notification.type();
         var sensorType = notification.sensorType();
@@ -105,10 +164,12 @@ public class AlertNotifier {
             //    어긋날 수 있다 — 그러면 "A 알림을 껐는데 B 로 걸러져서 나간다" 가 된다.
             PushType pushType = PushType.of(type, sensorType);
 
-            List<String> tokens = findTargetTokens(tankId, pushType);
+            List<String> tokens = findTargetTokens(tankId, notification.alertId(), pushType, audience);
             if (tokens.isEmpty()) {
-                // 전원이 이 알림을 껐을 때도 여기로 온다. 정상 경로다.
-                log.debug("[FCM] 대상 토큰 없음 (tankId={} pushType={})", tankId, pushType);
+                // 전원이 이 알림을 껐을 때도, 배달받은 사람이 아무도 토큰을 등록하지 않았을
+                // 때도 여기로 온다. 둘 다 정상 경로다.
+                log.debug("[FCM] 대상 토큰 없음 (tankId={} pushType={} 대상={})",
+                        tankId, pushType, audience);
                 return;
             }
 
@@ -127,8 +188,8 @@ public class AlertNotifier {
                 deduplicator.markDelivered(tankId, type, sensorType);
             }
 
-            log.info("[FCM] 경보 알림 발송 (tankId={} type={} sensor={} 대상={} 성공={} 실패={} 만료정리={})",
-                    tankId, type, sensorType, tokens.size(),
+            log.info("[FCM] 경보 알림 발송 (tankId={} type={} sensor={} 대상={}({}) 성공={} 실패={} 만료정리={})",
+                    tankId, type, sensorType, tokens.size(), audience,
                     result.successCount(), result.failureCount(), result.deadTokens().size());
 
         } catch (RuntimeException e) {
@@ -155,8 +216,18 @@ public class AlertNotifier {
      *
      * <p>기기 문제를 설정과 무관하게 보내는 근거는 {@link PushType#userConfigurable()} 에 있다.
      * 예외 목록을 여기 적지 않는다 — enum 이 답을 들고 있어서 조건 한 줄로 끝난다.
+     *
+     * <h2>{@code DELIVERED} 는 설정을 다시 보지 않는다</h2>
+     *
+     * 배달 시점에 이미 봤기 때문이다({@code AlertDeliveryRepository}). 여기서 한 번 더 걸면
+     * 판단이 두 곳이 되어 이 메서드가 막으려는 어긋남을 스스로 만든다.
+     * {@code userConfigurable()} 분기도 배달 쪽이 같은 규칙으로 이미 끝냈다.
      */
-    private List<String> findTargetTokens(Long tankId, PushType pushType) {
+    private List<String> findTargetTokens(Long tankId, Long alertId,
+                                          PushType pushType, Audience audience) {
+        if (audience == Audience.DELIVERED) {
+            return tokenRepository.findFcmTokensByAlertId(alertId);
+        }
         if (pushType == null || !pushType.userConfigurable()) {
             return tokenRepository.findFcmTokensByTankId(tankId);
         }

@@ -2,11 +2,12 @@ package com.smartfishtank.device.service;
 
 import com.smartfishtank.alert.domain.Alert;
 import com.smartfishtank.alert.domain.Stage;
-import com.smartfishtank.alert.repository.AlertRepository;
+import com.smartfishtank.alert.service.AlertRecorder;
 import com.smartfishtank.device.domain.MonitoredDevice;
 import com.smartfishtank.notification.dto.AlertMessage;
 import com.smartfishtank.notification.dto.AlertNotification;
 import com.smartfishtank.notification.entity.NotificationType;
+import com.smartfishtank.notification.entity.PushType;
 import com.smartfishtank.notification.entity.Severity;
 import com.smartfishtank.notification.service.AlertNotifier;
 import java.time.Instant;
@@ -25,7 +26,9 @@ import org.springframework.stereotype.Service;
  *
  * <pre>
  * ① alert INSERT   기록이 먼저다. 이게 남으면 -189 목록에서 사라지지 않는다
- * ② 발송           최선 노력. AlertNotifier 가 자기 예외를 삼킨다
+ *   + 배달         alert_delivery fan-out. ① 과 <b>한 트랜잭션</b>이다(AlertRecorder)
+ * ② 발송           최선 노력. AlertNotifier 가 자기 예외를 삼킨다.
+ *                  대상은 ①이 만든 배달 행에서 뽑는다
  * </pre>
  *
  * 상태 저장(③)은 호출자({@code DeviceWatchdogScheduler})가 한다 — 저장할 값에
@@ -49,7 +52,7 @@ import org.springframework.stereotype.Service;
 @RequiredArgsConstructor
 public class DeviceOfflineAlerts {
 
-    private final AlertRepository alertRepository;
+    private final AlertRecorder alertRecorder;
     private final AlertNotifier notifier;
 
     /**
@@ -92,15 +95,25 @@ public class DeviceOfflineAlerts {
         Instant triggeredAt = now.truncatedTo(ChronoUnit.MILLIS);
         LocalDateTime triggeredAtUtc = LocalDateTime.ofInstant(triggeredAt, ZoneOffset.UTC);
 
-        // ① 기록. 실패하면 던진다 — 위 클래스 주석 참고.
-        Alert saved = alertRepository.save(
-                Alert.device(tankId, severity, stage, message.body(), triggeredAtUtc));
+        // ① 기록 + 배달. 실패하면 던진다 — 위 클래스 주석 참고.
+        //
+        // 🔴 PushType.DEVICE_OFFLINE 은 userConfigurable() 이 false 라 설정 조인 없이
+        //    구성원 전원에게 배달된다(AlertRecorder 가 분기한다). 여기에 설정을 걸면
+        //    CASE 가 NULL 로 떨어져 아무에게도 안 가는데, 그건 "기기 문제는 끌 수 없다" 는
+        //    결정과 정반대다(PushType.userConfigurable javadoc).
+        //    복구(DEVICE_ONLINE)도 PushType.of 가 DEVICE_OFFLINE 으로 접는다 — FE 축은
+        //    "어느 대상에 대한 것인가" 이고 대상은 둘 다 기기다.
+        Alert saved = alertRecorder.record(
+                Alert.device(tankId, severity, stage, message.body(), triggeredAtUtc),
+                PushType.of(type, null));
 
         // ② 발송. 쿨타임을 우회하지 않는다.
         //    상태 기계가 이미 사건당 1회를 보장하므로 억제 창은 2차 방어선이다 —
         //    Redis 상태가 날아갔을 때 알림이 폭주하지 않게 막아주는 것이 그 역할이고,
         //    여기서 우회하면 그 방어선이 통째로 무의미해진다.
-        notifier.notifyTankMembers(AlertNotification.builder()
+        //    🔴 대상을 배달 행에서 뽑는다. ① 이 커밋된 뒤라 배달 행이 보인다 —
+        //    같은 트랜잭션 안에서 부르면 0명이 된다(AlertRecorder javadoc).
+        notifier.notifyDelivered(AlertNotification.builder()
                 .tankId(tankId)
                 .alertId(saved.getAlertId())
                 .type(type)

@@ -7,11 +7,11 @@ import com.smartfishtank.alert.domain.Judgement;
 import com.smartfishtank.alert.domain.Stage;
 import com.smartfishtank.alert.domain.ThresholdBand;
 import com.smartfishtank.alert.domain.WaterGrade;
-import com.smartfishtank.alert.repository.AlertRepository;
 import com.smartfishtank.notification.dto.AlertMessage;
 import com.smartfishtank.notification.dto.AlertNotification;
 import com.smartfishtank.notification.entity.AmmoniaGrade;
 import com.smartfishtank.notification.entity.NotificationType;
+import com.smartfishtank.notification.entity.PushType;
 import com.smartfishtank.notification.service.AlertMessageFactory;
 import com.smartfishtank.notification.service.AlertNotifier;
 import com.smartfishtank.sensor.entity.AmmoniaLevel;
@@ -73,11 +73,22 @@ import org.springframework.stereotype.Service;
  *
  * <pre>
  * ① alert INSERT   기록이 먼저다. 이게 남으면 -189 목록에서 사라지지 않는다
+ *   + 배달         alert_delivery fan-out. ① 과 <b>한 트랜잭션</b>이다(AlertRecorder)
  * ② Redis 갱신     상태를 진전시켜 같은 전이가 반복되지 않게 한다
  * ③ 발송           최선 노력. AlertNotifier 가 자기 예외를 삼킨다
  * </pre>
  *
  * ③ 이 실패해도 ①② 는 남는다 — 푸시 한 건을 잃는 쪽이 5초마다 재시도하는 폭탄보다 낫다.
+ *
+ * <h2>누가 받는가 — {@code -253} 이후</h2>
+ *
+ * 전이 알림은 {@code alert_delivery} 에 배달 행을 만들고({@link AlertRecorder}),
+ * 푸시 대상도 <b>그 배달 행에서</b> 뽑는다({@code AlertNotifier.notifyDelivered}).
+ * 알림 설정을 끈 사람은 배달 행이 없어 목록·배지·푸시에서 함께 빠진다 —
+ * 판단이 한 곳이라 셋이 어긋날 수 없다.
+ *
+ * <p>지속 알림({@link #continuedAlert})만 예외다. {@code alert} 행을 만들지 않아
+ * 배달 행도 없어서 <b>기존 발송 경로를 그대로</b> 쓴다({@code notifyTankMembers}).
  */
 @Slf4j
 @Service
@@ -89,7 +100,7 @@ public class AlertPipeline {
     private final SpeciesThresholdResolver thresholdResolver;
     private final SensorJudge sensorJudge;
     private final JudgeStateStore judgeStateStore;
-    private final AlertRepository alertRepository;
+    private final AlertRecorder alertRecorder;
     private final AlertNotifier notifier;
 
     /**
@@ -168,17 +179,30 @@ public class AlertPipeline {
         //    FE 가 푸시와 목록을 맞춰 볼 때 같은 문자열이어야 한다.
         LocalDateTime triggeredAt = LocalDateTime.now(ZoneOffset.UTC).truncatedTo(ChronoUnit.MILLIS);
 
-        // ① 기록
-        Alert saved = alertRepository.save(Alert.waterQuality(
+        // 🔴 발송 대상을 고를 때 쓰는 값과 반드시 같아야 해서 여기서 한 번 정한다.
+        //    배달(alert_delivery)과 payload 의 data.type 이 같은 값을 봐야
+        //    "A 알림을 껐는데 B 로 걸러져서 목록에만 남는" 상황이 생기지 않는다.
+        //    sensorType 이 있으므로 PushType.of 는 NotificationType 을 보지 않는다.
+        com.smartfishtank.notification.entity.SensorType pushSensorType =
+                SensorTypeBridge.toNotification(sensorType);
+        PushType pushType = PushType.of(
+                judgement.abnormal()
+                        ? NotificationType.SENSOR_ABNORMAL
+                        : NotificationType.SENSOR_RECOVERED,
+                pushSensorType);
+
+        // ① 기록 + 배달 — 한 트랜잭션이다(AlertRecorder javadoc).
+        //    설정을 끈 사람에게는 배달 행이 생기지 않고, 그래서 목록에도 배지에도 안 잡힌다.
+        Alert saved = alertRecorder.record(Alert.waterQuality(
                 tankId,
-                SensorTypeBridge.toNotification(sensorType),
+                pushSensorType,
                 judgement.severity(),
                 judgement.stage(),
                 AlertDirection.of(judgement.direction()),
                 message.body(),
                 triggeredAt,
                 judgement.measuredValue(),
-                judgement.measuredAt()));
+                judgement.measuredAt()), pushType);
 
         // ② 상태 진전 — 전이할 때마다 조건 없이 갱신한다(발송 성공 여부를 따지지 않는다).
         //    alertId 를 함께 남기는 이유는 지속 알림이 이 id 를 재사용하기 때문이다.
@@ -190,7 +214,11 @@ public class AlertPipeline {
 
         // ③ 발송 — 등급이 바뀌었으므로 쿨타임을 우회한다.
         //    억제기 키에 severity 가 없어서 우회하지 않으면 수질 창에 악화 전이가 막힌다.
-        notifier.notifyTankMembers(
+        //
+        //    🔴 대상을 배달 행에서 뽑는다(notifyDelivered). 배달된 사람 = 푸시 받는 사람이라
+        //    정의상 어긋날 수 없다. ① 이 커밋된 뒤라 배달 행이 보인다 —
+        //    같은 트랜잭션 안에서 부르면 0명이 된다(AlertRecorder javadoc).
+        notifier.notifyDelivered(
                 notification(tankId, saved.getAlertId(), triggeredAt.toInstant(ZoneOffset.UTC),
                         judgement, message),
                 stateReadable);

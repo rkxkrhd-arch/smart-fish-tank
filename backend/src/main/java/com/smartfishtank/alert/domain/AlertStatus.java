@@ -5,7 +5,7 @@ package com.smartfishtank.alert.domain;
  *
  * <h2>🔴 읽음은 이제 이 컬럼이 아니다 (S15P11E205-189)</h2>
  *
- * 읽음 상태는 <b>{@code alert_read(user_id, alert_id, read_at)} 테이블이 소유한다.</b>
+ * 읽음 상태는 <b>{@code alert_delivery(user_id, alert_id, read_at)} 테이블이 소유한다.</b>
  * 이 컬럼은 {@code OPEN} 으로만 INSERT 되고 <b>아무도 바꾸지 않는다.</b>
  *
  * <p>옮긴 이유 두 가지 —
@@ -17,7 +17,7 @@ package com.smartfishtank.alert.domain;
  * <p>⚠️ <b>{@code WHERE status='OPEN'} 으로 안 읽은 개수를 세지 마라.</b>
  * {@code idx_alert_tank_status (tank_id, status)} 인덱스가 있어 그럴듯해 보이지만
  * 전부 {@code OPEN} 이라 <b>모든 알림이 안 읽음으로 나온다.</b>
- * 안 읽은 개수는 {@code tank_member} 조인 + {@code alert_read} 에 대한 {@code NOT EXISTS} 다.
+ * 안 읽은 개수는 배달 조인 + {@code read_at IS NULL} 이다(S15P11E205-253).
  *
  * <p>컬럼을 지우지는 않는다. 아래 설명대로 상태 모델로 돌아갈 여지를 남긴다.
  *

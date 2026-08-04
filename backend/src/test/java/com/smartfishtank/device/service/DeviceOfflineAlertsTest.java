@@ -8,7 +8,7 @@ import static org.mockito.Mockito.when;
 import com.smartfishtank.alert.domain.Alert;
 import com.smartfishtank.alert.domain.AlertType;
 import com.smartfishtank.alert.domain.Stage;
-import com.smartfishtank.alert.repository.AlertRepository;
+import com.smartfishtank.alert.service.AlertRecorder;
 import com.smartfishtank.alert.service.AlertTitleResolver;
 import com.smartfishtank.device.domain.MonitoredDevice;
 import com.smartfishtank.notification.dto.AlertNotification;
@@ -34,7 +34,7 @@ class DeviceOfflineAlertsTest {
     private static final Instant NOW = Instant.parse("2026-08-02T12:00:00.123456789Z");
 
     @Mock
-    private AlertRepository alertRepository;
+    private AlertRecorder alertRecorder;
     @Mock
     private AlertNotifier notifier;
 
@@ -43,19 +43,19 @@ class DeviceOfflineAlertsTest {
 
     private ArgumentCaptor<Alert> captureSavedAlert() {
         ArgumentCaptor<Alert> captor = ArgumentCaptor.forClass(Alert.class);
-        verify(alertRepository).save(captor.capture());
+        verify(alertRecorder).record(captor.capture(), any());
         return captor;
     }
 
     private ArgumentCaptor<AlertNotification> captureNotification() {
         ArgumentCaptor<AlertNotification> captor =
                 ArgumentCaptor.forClass(AlertNotification.class);
-        verify(notifier).notifyTankMembers(captor.capture());
+        verify(notifier).notifyDelivered(captor.capture());
         return captor;
     }
 
     private void stubSave() {
-        when(alertRepository.save(any(Alert.class))).thenAnswer(i -> i.getArgument(0));
+        when(alertRecorder.record(any(Alert.class), any())).thenAnswer(i -> i.getArgument(0));
     }
 
     @Test
@@ -140,7 +140,36 @@ class DeviceOfflineAlertsTest {
 
         // 우회 오버로드가 아니라 기본 오버로드를 부른다. 우회하면 Redis 가 날아갔을 때
         // 알림이 폭주하는 것을 막아줄 장치가 남지 않는다.
-        verify(notifier).notifyTankMembers(any(AlertNotification.class));
+        verify(notifier).notifyDelivered(any(AlertNotification.class));
+    }
+
+    @Test
+    @DisplayName("🔴 배달은 설정으로 끌 수 없는 종류로 기록된다 — CASE 에 넣으면 아무에게도 안 간다")
+    void records_with_non_configurable_push_type() {
+        stubSave();
+
+        alerts.offline(TANK, EnumSet.of(MonitoredDevice.PICO), NOW);
+
+        ArgumentCaptor<PushType> captor = ArgumentCaptor.forClass(PushType.class);
+        verify(alertRecorder).record(any(Alert.class), captor.capture());
+
+        // DEVICE_OFFLINE 이 설정 CASE 의 WHEN 목록에 없다. 설정 조인을 타면 NULL 로 떨어져
+        // 배달 0명이 되고, 그건 "기기 문제는 끌 수 없다" 는 결정과 정반대다.
+        // AlertRecorder 는 이 값이 userConfigurable()==false 인 것을 보고 전원 배달로 간다.
+        assertThat(captor.getValue()).isEqualTo(PushType.DEVICE_OFFLINE);
+        assertThat(captor.getValue().userConfigurable()).isFalse();
+    }
+
+    @Test
+    @DisplayName("복구도 같은 종류로 배달된다 — 대상은 둘 다 기기다")
+    void recovery_records_with_same_push_type() {
+        stubSave();
+
+        alerts.online(TANK, EnumSet.of(MonitoredDevice.PICO), NOW);
+
+        ArgumentCaptor<PushType> captor = ArgumentCaptor.forClass(PushType.class);
+        verify(alertRecorder).record(any(Alert.class), captor.capture());
+        assertThat(captor.getValue()).isEqualTo(PushType.DEVICE_OFFLINE);
     }
 
     @Test
