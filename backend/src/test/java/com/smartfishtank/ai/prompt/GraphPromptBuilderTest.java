@@ -1,9 +1,11 @@
 package com.smartfishtank.ai.prompt;
 
+import com.smartfishtank.ai.prompt.GraphContext.AlertNote;
+import com.smartfishtank.ai.prompt.GraphContext.SpeciesNote;
 import com.smartfishtank.ai.prompt.GraphContext.TrendPoint;
-import com.smartfishtank.ai.prompt.ReportContext.SpeciesFacts;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -11,16 +13,19 @@ import static org.assertj.core.api.Assertions.assertThat;
 /**
  * 그래프 카드 지시문 조립.
  *
- * <p>알림 리포트와 달리 <b>설명할 사건이 없다.</b> 그래서 원인·전망을 묻지 않는다 —
- * 물으면 모델은 아무 일도 없는 구간에서 없는 이상을 만들어낸다.
+ * <p>알림 리포트와 달리 <b>설명할 사건이 대개 없다.</b> 그래서 원인은 조건부로만 묻는다 —
+ * 근거 없이 물으면 모델은 아무 일도 없는 구간에서 없는 이상을 만들어낸다.
  */
 class GraphPromptBuilderTest {
 
     private final GraphPromptBuilder builder = new GraphPromptBuilder();
 
-    private static final SpeciesFacts CLOWNFISH = new SpeciesFacts(
-            "흰동가리", "Amphiprion ocellaris", 1,
-            "24.0", "26.0", "8.0", "8.4", "26.60", "33.20");
+    private static final SpeciesNote CLOWNFISH =
+            new SpeciesNote("흰동가리", 1, "온순함", "산호와 공생하며 수질 변화에 비교적 강합니다.");
+
+    // =================================================================
+    // 통계
+    // =================================================================
 
     @Test
     @DisplayName("연속형은 최고·평균·최저를 준다")
@@ -37,10 +42,10 @@ class GraphPromptBuilderTest {
     @Test
     @DisplayName("등급형은 최고 등급과 이탈 횟수를 준다 — 평균은 물리적으로 무의미해 넣지 않는다")
     void levelMetricGivesWorstAndCount() {
-        String prompt = builder.build(ammonia("ALARM", 3));
+        String prompt = builder.build(ammonia("경고", 3));
 
         assertThat(prompt)
-                .contains("24시간 최고 등급: ALARM")
+                .contains("24시간 최고 등급: 경고")
                 .contains("24시간 정상 이탈 횟수: 3회")
                 .doesNotContain("24시간 평균");
     }
@@ -48,12 +53,33 @@ class GraphPromptBuilderTest {
     @Test
     @DisplayName("🔴 이탈 횟수가 없으면 \"확인 안 됨\" 이다 — 0회라고 적으면 죽은 센서를 안전하다고 설명한다")
     void missingAbnormalCountIsNotZero() {
-        String prompt = builder.build(ammonia("SAFE", null));
+        String prompt = builder.build(ammonia("정상", null));
 
         assertThat(prompt)
                 .contains("24시간 정상 이탈 횟수: 확인 안 됨")
                 .doesNotContain("0회");
     }
+
+    @Test
+    @DisplayName("🔴 마지막 수신 시각을 준다 — 없으면 죽은 센서를 현재 상태로 설명한다")
+    void includesLastReceivedAt() {
+        assertThat(builder.build(continuous())).contains("마지막 수신 시각: 08-03 14:00");
+    }
+
+    @Test
+    @DisplayName("마지막 수신 시각이 없으면 \"확인 안 됨\" 이다")
+    void missingLastReceivedAtIsUnknown() {
+        GraphContext neverReceived = new GraphContext(GraphContext.SCHEMA_VERSION, 1L,
+                "TEMPERATURE", "수온", "HOUR", "08-02 14:00", "08-03 14:00", 1440,
+                "26.8", "25.9", "25.1", "℃", null, null, null,
+                "24.0", "26.0", List.of(), List.of(), List.of());
+
+        assertThat(builder.build(neverReceived)).contains("마지막 수신 시각: 확인 안 됨");
+    }
+
+    // =================================================================
+    // 추이
+    // =================================================================
 
     @Test
     @DisplayName("화면 구간의 버킷을 준다 — 이게 없으면 시간/일 토글을 바꿔도 같은 문장이 나온다")
@@ -62,37 +88,149 @@ class GraphPromptBuilderTest {
 
         assertThat(prompt)
                 .contains("화면 구간(1시간 단위) 추이:")
-                .contains("2026-08-03T04:00:00Z — 25.4 ℃")
-                .contains("2026-08-03T05:00:00Z — 26.8 ℃");
+                .contains("08-03 13:00 — 25.4 ℃")
+                .contains("08-03 14:00 — 26.8 ℃");
     }
 
     @Test
     @DisplayName("구간 이름을 한국어로 바꿔 준다 — 모델에게 영문 enum 을 보내지 않는다")
     void translatesIntervalLabel() {
         GraphContext day = new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
-                "DAY", "2026-08-02T05:00:00Z", "2026-08-03T05:00:00Z", 1440,
-                "26.8", "25.9", "25.1", "℃", null, null, "2026-08-03T05:00:00Z",
-                List.of(new TrendPoint("2026-08-02T15:00:00Z", "25.4")), List.of());
+                "DAY", "08-02 14:00", "08-03 14:00", 1440,
+                "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
+                "24.0", "26.0", List.of(new TrendPoint("08-03 00:00", "25.4")), List.of(), List.of());
 
         assertThat(builder.build(day)).contains("화면 구간(하루 단위) 추이:");
     }
 
+    // =================================================================
+    // 어종 — 축약된 형태 (S15P11E205-251)
+    // =================================================================
+
+    @Nested
+    @DisplayName("어종 절")
+    class 어종절 {
+
+        @Test
+        @DisplayName("어종이 없으면 가정하지 말라고 못 박는다")
+        void tellsModelNotToAssumeSpecies() {
+            assertThat(builder.build(continuous())).contains("등록된 생물이 없습니다");
+        }
+
+        @Test
+        @DisplayName("종별로 실제 다른 것만 싣는다 — 이름·수량·성향·사육 메모")
+        void includesOnlyPerSpeciesFacts() {
+            assertThat(builder.build(withSpecies()))
+                    .contains("· 흰동가리 1마리")
+                    .contains("성향: 온순함")
+                    .contains("사육 메모: 산호와 공생하며");
+        }
+
+        @Test
+        @DisplayName("🔴 도감 범위를 어종마다 반복하지 않는다 — 44종이 전부 같은 값이라 똑같은 줄이 쌓인다")
+        void doesNotRepeatRangesPerSpecies() {
+            GraphContext threeSpecies = new GraphContext(GraphContext.SCHEMA_VERSION, 1L,
+                    "TEMPERATURE", "수온", "HOUR", "08-02 14:00", "08-03 14:00", 1440,
+                    "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
+                    "24.0", "26.0", List.of(),
+                    List.of(CLOWNFISH,
+                            new SpeciesNote("블루탱", 2, "다소 공격적", "넓은 유영 공간이 필요합니다."),
+                            new SpeciesNote("청줄청소놀래기", 1, "온순함", null)),
+                    List.of());
+
+            String prompt = builder.build(threeSpecies);
+
+            // 적정 범위는 교집합 한 줄로만 나온다. 어종이 3마리여도 한 번이다.
+            assertThat(prompt.split("공통 적정 범위", -1)).hasSize(2);
+            assertThat(prompt).doesNotContain("적정 수온").doesNotContain("적정 pH");
+        }
+
+        @Test
+        @DisplayName("사육 메모가 없는 어종은 그 칸을 비운 채 이름만 싣는다")
+        void omitsMissingCareNote() {
+            GraphContext noNote = new GraphContext(GraphContext.SCHEMA_VERSION, 1L,
+                    "TEMPERATURE", "수온", "HOUR", "08-02 14:00", "08-03 14:00", 1440,
+                    "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
+                    "24.0", "26.0", List.of(),
+                    List.of(new SpeciesNote("흰동가리", 1, "온순함", null)), List.of());
+
+            assertThat(builder.build(noNote))
+                    .contains("· 흰동가리 1마리 — 성향: 온순함")
+                    .doesNotContain("사육 메모");
+        }
+    }
+
+    // =================================================================
+    // 도감 교집합
+    // =================================================================
+
     @Test
-    @DisplayName("어종이 없으면 가정하지 말라고 못 박는다")
-    void tellsModelNotToAssumeSpecies() {
-        assertThat(builder.build(continuous())).contains("등록된 생물이 없습니다");
+    @DisplayName("공통 적정 범위를 한 줄로 준다 — 없으면 모델이 판단 기준을 지어낸다")
+    void includesIntersectionRange() {
+        assertThat(builder.build(withSpecies())).contains("이 어항 어종의 공통 적정 범위: 24.0 ~ 26.0 ℃");
     }
 
     @Test
-    @DisplayName("어종이 있으면 도감 범위를 ppt 로 준다")
-    void includesSpeciesRangesInPpt() {
-        GraphContext withSpecies = new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
-                "HOUR", "2026-08-02T05:00:00Z", "2026-08-03T05:00:00Z", 1440,
-                "26.8", "25.9", "25.1", "℃", null, null, "2026-08-03T05:00:00Z",
-                List.of(), List.of(CLOWNFISH));
+    @DisplayName("🔴 범위가 없으면 줄 자체를 빼고 \"확인 안 됨\" 으로 적지 않는다 — 기준 없음을 이상 신호로 읽는다")
+    void omitsRangeLineWhenAbsent() {
+        String prompt = builder.build(ammonia("정상", 0));
 
-        assertThat(builder.build(withSpecies)).contains("적정 염분 26.60 ~ 33.20 ppt");
+        assertThat(prompt).doesNotContain("공통 적정 범위");
     }
+
+    // =================================================================
+    // 🔴 조건부 원인 — 이 티켓의 핵심 결정 (2026-08-04)
+    // =================================================================
+
+    @Nested
+    @DisplayName("원인은 조건부로만 묻는다")
+    class 조건부원인 {
+
+        @Test
+        @DisplayName("🔴 알림이 없으면 원인을 아예 묻지 않고, 추측하지 말라고 못 박는다")
+        void neverAsksForCauseWithoutAlerts() {
+            String prompt = builder.build(continuous());
+
+            assertThat(prompt)
+                    .doesNotContain("[알림]")
+                    .doesNotContain("왜 벗어났는지")
+                    .contains("이 구간에 알림이 없었다. 원인을 추측하지 말고, 값의 움직임만 설명해라.");
+        }
+
+        @Test
+        @DisplayName("알림이 있으면 이유 항목을 넣고 [알림] 절을 근거로 준다")
+        void asksForCauseWhenAlertsExist() {
+            String prompt = builder.build(withAlerts());
+
+            assertThat(prompt)
+                    .contains("- [알림] 에 적힌 것을 근거로, 값이 왜 벗어났는지")
+                    .contains("[알림] 최근 24시간에 이 지표로 발생한 알림")
+                    .contains("· 08-03 12:30 — 주의 · 상한 초과 · 26.8 ℃")
+                    .doesNotContain("원인을 추측하지 말고");
+        }
+
+        @Test
+        @DisplayName("🔴 알림 0건을 \"0건\" 이라고 적지 않는다 — 모델이 그 글자를 문장에 인용한다")
+        void doesNotWriteZeroAlertCount() {
+            assertThat(builder.build(continuous())).doesNotContain("알림: 0건").doesNotContain("알림 0건");
+        }
+
+        @Test
+        @DisplayName("방향·측정값이 없는 알림도 등급과 시각만으로 싣는다")
+        void handlesAlertWithoutDirectionOrValue() {
+            GraphContext ammoniaAlert = new GraphContext(GraphContext.SCHEMA_VERSION, 1L,
+                    "AMMONIA", "암모니아", "HOUR", "08-02 14:00", "08-03 14:00", 20,
+                    null, null, null, "", "경고", 2, "08-03 14:00",
+                    null, null, List.of(), List.of(),
+                    List.of(new AlertNote("경고", null, null, "08-03 09:15")));
+
+            assertThat(builder.build(ammoniaAlert)).contains("· 08-03 09:15 — 경고");
+        }
+    }
+
+    // =================================================================
+    // 규칙
+    // =================================================================
 
     @Test
     @DisplayName("없는 이상을 만들지 말라고 지시한다 — 사건이 없는 구간이 대부분이다")
@@ -101,21 +239,50 @@ class GraphPromptBuilderTest {
                 .contains("값이 정상 범위 안이면 그렇다고 말해라. 없는 이상을 만들지 마라.");
     }
 
+    @Test
+    @DisplayName("🔴 시각이 한국 시각임을 명시한다 — 안 하면 모델이 9시간 어긋난 문장을 쓴다")
+    void declaresTimesAreKst() {
+        assertThat(builder.build(continuous())).contains("모든 시각은 한국 시각이다");
+    }
+
+    @Test
+    @DisplayName("출력 계약은 summary 한 필드다 — FE 카드가 문자열 하나를 받는다")
+    void keepsSingleFieldContract() {
+        assertThat(builder.build(continuous())).contains("{\"summary\": \"...\"}");
+    }
+
     // ---------------------------------------------------------------- 픽스처
 
+    /** 🔴 시각 문자열은 전부 KST 다. 조립부(GraphAiContextFactory)가 변환해서 넣는다. */
     private GraphContext continuous() {
         return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
-                "HOUR", "2026-08-02T05:00:00Z", "2026-08-03T05:00:00Z", 1440,
-                "26.8", "25.9", "25.1", "℃", null, null, "2026-08-03T05:00:00Z",
-                List.of(new TrendPoint("2026-08-03T04:00:00Z", "25.4"),
-                        new TrendPoint("2026-08-03T05:00:00Z", "26.8")),
-                List.of());
+                "HOUR", "08-02 14:00", "08-03 14:00", 1440,
+                "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
+                null, null,
+                List.of(new TrendPoint("08-03 13:00", "25.4"),
+                        new TrendPoint("08-03 14:00", "26.8")),
+                List.of(), List.of());
+    }
+
+    private GraphContext withSpecies() {
+        return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
+                "HOUR", "08-02 14:00", "08-03 14:00", 1440,
+                "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
+                "24.0", "26.0", List.of(), List.of(CLOWNFISH), List.of());
+    }
+
+    private GraphContext withAlerts() {
+        return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
+                "HOUR", "08-02 14:00", "08-03 14:00", 1440,
+                "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
+                "24.0", "26.0", List.of(), List.of(CLOWNFISH),
+                List.of(new AlertNote("주의", "상한 초과", "26.8", "08-03 12:30")));
     }
 
     private GraphContext ammonia(String worstLevel, Integer abnormalCount) {
         return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "AMMONIA", "암모니아",
-                "HOUR", "2026-08-02T05:00:00Z", "2026-08-03T05:00:00Z", 1440,
-                null, null, null, "", worstLevel, abnormalCount, "2026-08-03T05:00:00Z",
-                List.of(), List.of());
+                "HOUR", "08-02 14:00", "08-03 14:00", 20,
+                null, null, null, "", worstLevel, abnormalCount, "08-03 14:00",
+                null, null, List.of(), List.of(), List.of());
     }
 }

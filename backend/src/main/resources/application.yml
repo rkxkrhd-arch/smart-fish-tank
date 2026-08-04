@@ -145,3 +145,30 @@ fcm:
     connectivity-window-minutes: ${FCM_DEDUP_CONNECTIVITY_MINUTES:60}
     # 급여 등 단발 사건 — 본래 반복되지 않아 중복 발행 안전망으로만 둔다
     event-window-minutes: ${FCM_DEDUP_EVENT_MINUTES:10}
+
+# --- LLM (그래프 AI 요약 — S15P11E205-251) ---
+#
+# 🔴 키를 이 파일에 적지 마라. 값은 .env / 실행 설정이 환경변수로 주입한다.
+#    한 번 커밋되면 git 이력에서 지우는 것이 사실상 불가능하다.
+#
+# 기본이 꺼짐인 이유 — TankSettingPublisher 와 같은 판단이다. 받을 준비(키·주소)가 되기 전에는
+# 호출하지 않는다. 꺼져 있으면 요약 카드에 고정 문구가 나가고 그래프는 정상 동작한다.
+#
+# enabled=true 여도 base-url·api-key 가 비어 있으면 폴백이다(LlmProperties.callable()).
+# 켜 두고 키만 빠뜨리면 조회마다 401 왕복을 하게 되는데, 화면 결과는 폴백과 똑같아서
+# 아무도 눈치채지 못한다.
+#
+# ⚠️ 여기 항목이 전부 지워져도 부팅은 죽지 않는다 — LlmProperties 에 @DefaultValue 가 있다.
+#    이 파일은 여러 워크트리가 동시에 건드려 리베이스 충돌이 잦으므로 그렇게 만들었다.
+llm:
+  enabled: ${LLM_ENABLED:false}
+  base-url: ${LLM_BASE_URL:}
+  api-key: ${LLM_API_KEY:}
+  model: ${LLM_MODEL:gpt-4o-mini}
+  # 그래프 본체와 분리된 요청이라 이 시간이 길어도 그래프는 이미 그려져 있다.
+  # 그래도 넘기면 사용자가 카드가 고장 났다고 판단하므로 그 전에 폴백으로 넘긴다.
+  timeout: ${LLM_TIMEOUT:8s}
+  # 🔴 줄이지 마라 — 추론형 모델은 thinking 토큰이 이 한도를 먹고 본문을 비워 보낸다.
+  max-tokens: ${LLM_MAX_TOKENS:800}
+  # 같은 구간을 다시 물었을 때 문장이 크게 달라지면 사용자는 값이 변한 줄로 읽는다.
+  temperature: ${LLM_TEMPERATURE:0.2}

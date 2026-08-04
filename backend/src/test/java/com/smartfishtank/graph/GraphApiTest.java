@@ -529,4 +529,123 @@ class GraphApiTest {
             return 본문.substring(시작, 본문.indexOf('"', 시작));
         }
     }
+
+    // =================================================================
+    // AI 요약 (S15P11E205-251)
+    // =================================================================
+
+    /**
+     * 세 번째 엔드포인트. <b>{@code @SpringBootTest} 를 새로 만들지 않고 이 클래스에 붙인다</b> —
+     * {@code properties} 를 건드리지 않으면 컨텍스트 캐시 키가 같아 <b>MySQL 컨테이너가 늘지 않는다.</b>
+     * 랩탑 여유 메모리가 1~2G 이고 세션이 여럿 도는 환경이라 이 차이가 크다.
+     *
+     * <h2>여기서 LLM 은 꺼져 있다</h2>
+     *
+     * {@code llm.enabled} 기본값이 {@code false} 라 {@code DisabledLlmClient} 가 등록된다.
+     * 그래서 이 테스트는 <b>외부 호출을 하지 않고</b> 폴백 경로를 검증한다 — 키가 없는 CI 와
+     * 다른 팀원 환경에서도 같은 결과가 나와야 한다.
+     *
+     * <h2>🔴 이 묶음이 막는 것</h2>
+     *
+     * {@code -240} 이 만든 순수 함수 계층은 <b>프로덕션 호출자가 0건</b>이었다. 컴파일도 되고
+     * 단위 테스트도 통과하는데 실행되는 경로가 없었다. 새 컨트롤러가 스프링에 실제로 잡히고
+     * 보안 체인을 통과해 서비스까지 닿는지는 <b>슬라이스 테스트로 절대 잡을 수 없다.</b>
+     */
+    @Nested
+    @DisplayName("AI 요약")
+    class AI요약 {
+
+        private String aiPath(long tankId) {
+            return "/api/v1/tanks/" + tankId + "/graph/ai-summary";
+        }
+
+        @Test
+        @DisplayName("🔴 경로가 401 이 아니다 — 컨트롤러가 스프링에 잡히고 보안 체인을 통과한다")
+        void aiSummaryPathIsReachable() throws Exception {
+            long[] ids = insertUserWithTank();
+
+            mockMvc.perform(get(aiPath(ids[1])).param("metric", "TEMPERATURE")
+                            .header("X-User-Id", ids[0]))
+                    .andExpect(status().isOk());
+        }
+
+        @Test
+        @DisplayName("🔴 LLM 이 꺼져 있어도 200 이고 summary 가 비어 있지 않다 — 빈 카드는 실패가 성공처럼 보인다")
+        void neverReturnsBlankSummary() throws Exception {
+            long[] ids = insertUserWithTank();
+            insertReading(ids[1], "TEMPERATURE", "25.5", utcNow().minusHours(1));
+
+            mockMvc.perform(get(aiPath(ids[1])).param("metric", "TEMPERATURE")
+                            .header("X-User-Id", ids[0]))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.summary").isNotEmpty())
+                    .andExpect(jsonPath("$.data.source").value("FALLBACK"));
+        }
+
+        @Test
+        @DisplayName("표본이 0건이면 모델을 부르지 않고 NO_DATA 문구가 나간다")
+        void zeroSampleIsNoData() throws Exception {
+            long[] ids = insertUserWithTank();
+
+            mockMvc.perform(get(aiPath(ids[1])).param("metric", "ACTIVITY")
+                            .header("X-User-Id", ids[0]))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.source").value("NO_DATA"))
+                    .andExpect(jsonPath("$.data.summary").isNotEmpty());
+        }
+
+        @Test
+        @DisplayName("요청한 interval 을 그대로 되돌려준다 — 어느 토글의 답인지 확인할 수 있어야 한다")
+        void echoesRequestedInterval() throws Exception {
+            long[] ids = insertUserWithTank();
+
+            mockMvc.perform(get(aiPath(ids[1])).param("metric", "TEMPERATURE")
+                            .param("interval", "DAY").header("X-User-Id", ids[0]))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.interval").value("DAY"));
+        }
+
+        @Test
+        @DisplayName("남의 어항은 403 이다 — 요약 실패와 달리 이건 200 으로 삼키지 않는다")
+        void otherUsersTankIsForbidden() throws Exception {
+            long[] ids = insertUserWithTank();
+            long 남 = insertUser();
+
+            mockMvc.perform(get(aiPath(ids[1])).param("metric", "TEMPERATURE")
+                            .header("X-User-Id", 남))
+                    .andExpect(status().isForbidden());
+        }
+
+        @Test
+        @DisplayName("없는 어항은 404 다")
+        void unknownTankIsNotFound() throws Exception {
+            long[] ids = insertUserWithTank();
+
+            mockMvc.perform(get(aiPath(999_999L)).param("metric", "TEMPERATURE")
+                            .header("X-User-Id", ids[0]))
+                    .andExpect(status().isNotFound());
+        }
+
+        @Test
+        @DisplayName("X-User-Id 가 없으면 400 이다")
+        void missingUserHeaderIsBadRequest() throws Exception {
+            long[] ids = insertUserWithTank();
+
+            mockMvc.perform(get(aiPath(ids[1])).param("metric", "TEMPERATURE"))
+                    .andExpect(status().isBadRequest());
+        }
+
+        @Test
+        @DisplayName("지원하지 않는 metric·interval 은 400 이다 — 조용히 기본값으로 떨어뜨리지 않는다")
+        void invalidParamsAreBadRequest() throws Exception {
+            long[] ids = insertUserWithTank();
+
+            mockMvc.perform(get(aiPath(ids[1])).param("metric", "WATER_LEVEL")
+                            .header("X-User-Id", ids[0]))
+                    .andExpect(status().isBadRequest());
+            mockMvc.perform(get(aiPath(ids[1])).param("metric", "TEMPERATURE")
+                            .param("interval", "WEEK").header("X-User-Id", ids[0]))
+                    .andExpect(status().isBadRequest());
+        }
+    }
 }

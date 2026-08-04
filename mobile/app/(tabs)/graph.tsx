@@ -1,5 +1,5 @@
 import { useFocusEffect } from "expo-router";
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { LayoutChangeEvent, StyleSheet, View } from "react-native";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
 
@@ -54,8 +54,17 @@ export default function GraphScreen() {
   const [range, setRange] = useState<RangeId>("hour");
   const [chartCardHeight, setChartCardHeight] = useState(0);
 
-  const { historyOf, summaryOf, updatedAt, loading, loaded, refresh } =
-    useGraphStore();
+  const {
+    historyOf,
+    summaryOf,
+    aiSummaryOf,
+    updatedAt,
+    loading,
+    loaded,
+    refresh,
+    ensureAiSummary,
+    refreshAiSummary,
+  } = useGraphStore();
 
   // 처음 들어올 때만 자동으로 받는다. 이후 탭·구간 전환은 캐시를 쓰고,
   // 갱신은 새로고침 버튼으로 한다.
@@ -67,6 +76,20 @@ export default function GraphScreen() {
 
   const serverMetric = SERVER_METRIC[metric];
   const serverInterval = SERVER_INTERVAL[range];
+
+  // AI 요약만 지연 로딩이다. 지표+구간 조합을 실제로 볼 때 그 하나만 받는다.
+  //
+  // 🔴 refresh() 에 묶지 않는 이유 — 그쪽은 6건을 await 한 뒤 한 번에 그리므로,
+  //    AI 를 끼우면 모델이 답할 때까지 그래프가 통째로 안 뜬다(2~5초 × 6).
+  useEffect(() => {
+    if (serverMetric) ensureAiSummary(serverMetric, serverInterval);
+  }, [serverMetric, serverInterval, ensureAiSummary]);
+
+  // 새로고침은 그래프와 요약을 같이 갱신한다. 서버에 캐시가 없어 요약도 새로 만들어진다.
+  const handleRefresh = useCallback(() => {
+    refresh();
+    if (serverMetric) refreshAiSummary(serverMetric, serverInterval);
+  }, [refresh, refreshAiSummary, serverMetric, serverInterval]);
 
   const history = serverMetric
     ? historyOf(serverMetric, serverInterval)
@@ -90,8 +113,15 @@ export default function GraphScreen() {
         : NH3_SERIES.hourTitle
       : METRIC_SERIES[metric].title;
 
-  const aiSummary =
-    metric === "nh3" ? NH3_SERIES.aiSummary : METRIC_SERIES[metric].aiSummary;
+  // 서버 지표가 배선된 탭(수온·pH·암모니아)은 실제 AI 요약을 쓴다.
+  //
+  // 활동량만 목업을 유지한다 — 차트 자체가 아직 목업이라(SERVER_METRIC 에 없다)
+  // 요약만 진짜로 만들면 글과 그림이 서로 다른 데이터를 말하게 된다.
+  // SERVER_METRIC 에 없는 탭은 활동량 하나뿐이라 리터럴로 집는다
+  // (METRIC_SERIES 는 nh3 키가 없는 타입이라 metric 으로 인덱싱할 수 없다).
+  const aiSummary = serverMetric
+    ? aiSummaryOf(serverMetric, serverInterval)
+    : METRIC_SERIES.activity.aiSummary;
 
   // 통계 바는 항상 지난 24시간이다. 시간↔일 을 바꿔도 값이 안 바뀐다(서버 계약).
   const statItems: StatItem[] = useMemo(() => {
@@ -147,7 +177,7 @@ export default function GraphScreen() {
         <Text style={styles.chartTitle} numberOfLines={1}>
           {title}
         </Text>
-        <RefreshRow updatedAt={updatedAt} loading={loading} onRefresh={refresh} />
+        <RefreshRow updatedAt={updatedAt} loading={loading} onRefresh={handleRefresh} />
         <View style={{ flex: 1 }} />
         <RangeToggle value={range} onChange={setRange} />
       </View>

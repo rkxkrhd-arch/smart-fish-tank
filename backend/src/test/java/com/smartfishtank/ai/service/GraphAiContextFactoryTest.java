@@ -1,0 +1,447 @@
+package com.smartfishtank.ai.service;
+
+import com.smartfishtank.ai.prompt.GraphContext;
+import com.smartfishtank.alert.domain.Alert;
+import com.smartfishtank.alert.domain.AlertDirection;
+import com.smartfishtank.alert.domain.Stage;
+import com.smartfishtank.alert.repository.AlertRepository;
+import com.smartfishtank.graph.dto.GraphHistoryResponse;
+import com.smartfishtank.graph.dto.GraphInterval;
+import com.smartfishtank.graph.dto.GraphMetric;
+import com.smartfishtank.graph.dto.GraphSummaryResponse;
+import com.smartfishtank.livestock.TankLivestock;
+import com.smartfishtank.livestock.TankLivestockRepository;
+import com.smartfishtank.notification.entity.SensorType;
+import com.smartfishtank.notification.entity.Severity;
+import com.smartfishtank.sensor.entity.AmmoniaLevel;
+import com.smartfishtank.species.Aggression;
+import com.smartfishtank.species.MarineSpecies;
+import java.math.BigDecimal;
+import java.time.LocalDateTime;
+import java.util.List;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.mockito.InjectMocks;
+import org.mockito.Mock;
+import org.mockito.junit.jupiter.MockitoExtension;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.when;
+
+/**
+ * 조회 결과 → {@link GraphContext}.
+ *
+ * <h2>여기서 고정하는 것</h2>
+ *
+ * <ul>
+ *   <li>🔴 <b>시각이 KST 로 바뀐다</b> — 안 바꾸면 모델이 9시간 어긋난 문장을 쓴다</li>
+ *   <li>🔴 도감 교집합에 <b>여유폭이 섞이지 않는다</b> — 섞이면 주의 구간을 괜찮다고 설명한다</li>
+ *   <li>모델에게 영문 enum 을 보내지 않는다 — 등급·성향·방향이 한국어다</li>
+ *   <li>등급형 알림에 <b>측정값을 싣지 않는다</b> — 서수 0~3 을 농도로 읽는다</li>
+ * </ul>
+ */
+@ExtendWith(MockitoExtension.class)
+class GraphAiContextFactoryTest {
+
+    private static final long TANK_ID = 1L;
+
+    /** 2026-08-03 05:00 UTC = 같은 날 14:00 KST. 9시간 차이가 눈에 보이는 값으로 골랐다. */
+    private static final LocalDateTime UTC_TO = LocalDateTime.of(2026, 8, 3, 5, 0);
+
+    @Mock
+    private TankLivestockRepository livestockRepository;
+
+    @Mock
+    private AlertRepository alertRepository;
+
+    @InjectMocks
+    private GraphAiContextFactory factory;
+
+    // =================================================================
+    // 🔴 시각
+    // =================================================================
+
+    @Test
+    @DisplayName("🔴 UTC 나체를 KST 로 옮긴다 — 그대로 실으면 모델이 9시간 어긋난 시각을 말한다")
+    void convertsUtcToKst() {
+        givenNoLivestock();
+        givenNoAlerts();
+
+        GraphContext context = build(GraphMetric.TEMPERATURE, continuousSummary(1440), history());
+
+        assertThat(context.to()).isEqualTo("08-03 14:00");
+        assertThat(context.from()).isEqualTo("08-02 14:00");
+        assertThat(context.lastReceivedAt()).isEqualTo("08-03 14:00");
+        assertThat(context.trend()).first()
+                .extracting(GraphContext.TrendPoint::at).isEqualTo("08-03 13:00");
+    }
+
+    @Test
+    @DisplayName("마지막 수신 시각이 없으면 null 이다 — \"없음\" 을 시각으로 표현하지 않는다")
+    void nullTimeStaysNull() {
+        givenNoLivestock();
+        givenNoAlerts();
+
+        GraphSummaryResponse summary = GraphSummaryResponse.continuous(TANK_ID,
+                GraphMetric.TEMPERATURE, UTC_TO.minusHours(24), UTC_TO, 1440,
+                new BigDecimal("26.8"), new BigDecimal("25.9"), new BigDecimal("25.1"), null);
+
+        assertThat(build(GraphMetric.TEMPERATURE, summary, history()).lastReceivedAt()).isNull();
+    }
+
+    // =================================================================
+    // 지표 표기
+    // =================================================================
+
+    @Test
+    @DisplayName("🔴 단위가 ℃ 다 — GraphMetric.unit() 의 \"C\" 를 그대로 쓰면 모델이 단위를 오해한다")
+    void unitIsCelsiusSymbol() {
+        givenNoLivestock();
+        givenNoAlerts();
+
+        GraphContext context = build(GraphMetric.TEMPERATURE, continuousSummary(1440), history());
+
+        assertThat(context.unit()).isEqualTo("℃");
+        assertThat(context.metricLabel()).isEqualTo("수온");
+    }
+
+    @Test
+    @DisplayName("🔴 등급형에는 단위가 없다 — \"경고 LEVEL\" 을 보면 모델이 LEVEL 을 수치 단위로 읽는다")
+    void levelMetricHasNoUnit() {
+        givenNoLivestock();
+        when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                anyLong(), any(), any(), any())).thenReturn(List.of());
+
+        GraphContext context = build(GraphMetric.AMMONIA, ammoniaSummary(AmmoniaLevel.ALARM, 2),
+                levelHistory());
+
+        assertThat(context.unit()).isEmpty();
+        assertThat(context.metricLabel()).isEqualTo("암모니아");
+    }
+
+    @Test
+    @DisplayName("암모니아 등급을 화면과 같은 한국어로 옮긴다")
+    void translatesAmmoniaLevel() {
+        givenNoLivestock();
+        givenNoAlerts();
+
+        GraphContext context = build(GraphMetric.AMMONIA, ammoniaSummary(AmmoniaLevel.ALARM, 2),
+                levelHistory());
+
+        assertThat(context.worstLevel()).isEqualTo("경고");
+        assertThat(context.trend()).first()
+                .extracting(GraphContext.TrendPoint::value).isEqualTo("주의");
+    }
+
+    @Test
+    @DisplayName("🔴 이탈 횟수 null 을 0 으로 바꾸지 않는다 — 죽은 센서를 안전하다고 설명하게 된다")
+    void preservesNullAbnormalCount() {
+        givenNoLivestock();
+        givenNoAlerts();
+
+        GraphContext context = build(GraphMetric.AMMONIA, ammoniaSummary(AmmoniaLevel.SAFE, null),
+                levelHistory());
+
+        assertThat(context.abnormalCount()).isNull();
+    }
+
+    @Test
+    @DisplayName("활동량은 소수점을 붙이지 않는다 — activity_level 이 정수다")
+    void activityHasNoDecimals() {
+        givenNoLivestock();
+
+        GraphSummaryResponse summary = GraphSummaryResponse.continuous(TANK_ID,
+                GraphMetric.ACTIVITY, UTC_TO.minusHours(24), UTC_TO, 161,
+                new BigDecimal("9"), new BigDecimal("4.5"), new BigDecimal("0"), UTC_TO);
+
+        GraphContext context = build(GraphMetric.ACTIVITY, summary, history());
+
+        assertThat(context.max()).isEqualTo("9");
+        assertThat(context.avg()).isEqualTo("5");   // 4.5 → HALF_UP
+        assertThat(context.metricLabel()).isEqualTo("활동량");
+    }
+
+    // =================================================================
+    // 🔴 도감 교집합
+    // =================================================================
+
+    @Nested
+    @DisplayName("도감 교집합")
+    class 도감교집합 {
+
+        @Test
+        @DisplayName("여러 어종이면 가장 깐깐한 구간을 쓴다 — 하한은 max, 상한은 min")
+        void intersectsRanges() {
+            givenLivestock(
+                    species("흰동가리", "24.0", "26.0", "7.9", "8.3"),
+                    species("블루탱", "25.0", "27.0", "8.0", "8.4"));
+            givenNoAlerts();
+
+            GraphContext context = build(GraphMetric.TEMPERATURE, continuousSummary(1440), history());
+
+            assertThat(context.normalMin()).isEqualTo("25.0");
+            assertThat(context.normalMax()).isEqualTo("26.0");
+        }
+
+        @Test
+        @DisplayName("🔴 여유폭을 더하지 않는다 — 판정 구간(±1.0)을 적정 범위로 보여주면 안 된다")
+        void doesNotAddMargin() {
+            givenLivestock(species("흰동가리", "24.0", "26.0", "7.9", "8.3"));
+            givenNoAlerts();
+
+            GraphContext context = build(GraphMetric.TEMPERATURE, continuousSummary(1440), history());
+
+            // alert.margin.temperature 가 1.0 이라 판정 구간은 23.0~27.0 이다. 그 값이 나오면 안 된다.
+            assertThat(context.normalMax()).isEqualTo("26.0").isNotEqualTo("27.0");
+        }
+
+        @Test
+        @DisplayName("교집합이 비면 null 이다 — 뒤집힌 구간을 주면 모델이 아무 값이나 이상이라고 말한다")
+        void emptyIntersectionIsNull() {
+            givenLivestock(
+                    species("차가운물고기", "18.0", "20.0", "7.9", "8.3"),
+                    species("따뜻한물고기", "26.0", "28.0", "7.9", "8.3"));
+            givenNoAlerts();
+
+            GraphContext context = build(GraphMetric.TEMPERATURE, continuousSummary(1440), history());
+
+            assertThat(context.normalMin()).isNull();
+            assertThat(context.normalMax()).isNull();
+        }
+
+        @Test
+        @DisplayName("어종이 없으면 null 이다")
+        void noLivestockMeansNoBand() {
+            givenNoLivestock();
+            givenNoAlerts();
+
+            assertThat(build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).normalMin())
+                    .isNull();
+        }
+
+        @Test
+        @DisplayName("암모니아·활동량은 도감 범위가 없다 — 독성은 어종과 무관하다")
+        void levelAndActivityHaveNoBand() {
+            givenLivestock(species("흰동가리", "24.0", "26.0", "7.9", "8.3"));
+            givenNoAlerts();
+
+            GraphContext context = build(GraphMetric.AMMONIA, ammoniaSummary(AmmoniaLevel.SAFE, 0),
+                    levelHistory());
+
+            assertThat(context.normalMin()).isNull();
+            assertThat(context.normalMax()).isNull();
+        }
+
+        @Test
+        @DisplayName("pH 는 pH 범위를 쓴다 — 수온 범위를 잘못 집어오지 않는다")
+        void phUsesPhRange() {
+            givenLivestock(species("흰동가리", "24.0", "26.0", "7.9", "8.3"));
+            givenNoAlerts();
+
+            GraphSummaryResponse summary = GraphSummaryResponse.continuous(TANK_ID, GraphMetric.PH,
+                    UTC_TO.minusHours(24), UTC_TO, 17,
+                    new BigDecimal("8.2"), new BigDecimal("8.1"), new BigDecimal("8.0"), UTC_TO);
+
+            GraphContext context = build(GraphMetric.PH, summary, history());
+
+            assertThat(context.normalMin()).isEqualTo("7.9");
+            assertThat(context.normalMax()).isEqualTo("8.3");
+        }
+    }
+
+    // =================================================================
+    // 어종 절
+    // =================================================================
+
+    @Nested
+    @DisplayName("어종 절")
+    class 어종절 {
+
+        @Test
+        @DisplayName("이름·수량·성향·사육 메모만 싣는다")
+        void carriesOnlyPerSpeciesFacts() {
+            givenLivestock(species("흰동가리", "24.0", "26.0", "7.9", "8.3"));
+            givenNoAlerts();
+
+            GraphContext.SpeciesNote note =
+                    build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).species().get(0);
+
+            assertThat(note.commonName()).isEqualTo("흰동가리");
+            assertThat(note.quantity()).isEqualTo(2);
+            assertThat(note.aggression()).isEqualTo("온순함");
+        }
+
+        @Test
+        @DisplayName("🔴 care_note 앞의 [OATA:...] 태그를 떼어낸다 — 모델이 그 글자를 요약에 인용한다")
+        void stripsOataTag() {
+            MarineSpecies species = MarineSpecies.builder()
+                    .commonName("흰동가리")
+                    .tempMin(new BigDecimal("24.0")).tempMax(new BigDecimal("26.0"))
+                    .aggression(Aggression.PEACEFUL)
+                    .careNote("[OATA:MODERATE] 산호와 공생합니다.")
+                    .build();
+            givenLivestock(species);
+            givenNoAlerts();
+
+            GraphContext.SpeciesNote note =
+                    build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).species().get(0);
+
+            assertThat(note.careNote()).isEqualTo("산호와 공생합니다.").doesNotContain("OATA");
+        }
+
+        @Test
+        @DisplayName("도감에 없는 생물은 건너뛴다 — 이름조차 없어 문장에 쓸 것이 없다")
+        void skipsLivestockWithoutSpecies() {
+            when(livestockRepository.findByTankId(anyLong(), any()))
+                    .thenReturn(List.of(TankLivestock.builder().tankId(TANK_ID).quantity(1).build()));
+            givenNoAlerts();
+
+            assertThat(build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).species())
+                    .isEmpty();
+        }
+    }
+
+    // =================================================================
+    // 🔴 알림 절
+    // =================================================================
+
+    @Nested
+    @DisplayName("알림 절")
+    class 알림절 {
+
+        @Test
+        @DisplayName("등급·방향을 한국어로 옮기고 시각을 KST 로 준다")
+        void translatesAlertFacts() {
+            givenNoLivestock();
+            when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                    anyLong(), any(), any(), any()))
+                    .thenReturn(List.of(temperatureAlert(UTC_TO.minusHours(2), "26.8")));
+
+            GraphContext.AlertNote note =
+                    build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).alerts().get(0);
+
+            assertThat(note.stage()).isEqualTo("주의");
+            assertThat(note.direction()).isEqualTo("상한 초과");
+            assertThat(note.value()).isEqualTo("26.8");
+            assertThat(note.at()).isEqualTo("08-03 12:00");
+        }
+
+        @Test
+        @DisplayName("오래된 순으로 되돌린다 — 조회는 최신순이지만 프롬프트는 시간 순서로 읽힌다")
+        void ordersChronologically() {
+            givenNoLivestock();
+            when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                    anyLong(), any(), any(), any()))
+                    .thenReturn(List.of(
+                            temperatureAlert(UTC_TO.minusHours(1), "27.0"),
+                            temperatureAlert(UTC_TO.minusHours(5), "26.5")));
+
+            List<GraphContext.AlertNote> alerts =
+                    build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).alerts();
+
+            assertThat(alerts).extracting(GraphContext.AlertNote::at)
+                    .containsExactly("08-03 09:00", "08-03 13:00");
+        }
+
+        @Test
+        @DisplayName("🔴 등급형 알림에는 측정값을 싣지 않는다 — 서수 2.0 을 농도로 읽는다")
+        void levelAlertHasNoValue() {
+            givenNoLivestock();
+            when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                    anyLong(), any(), any(), any()))
+                    .thenReturn(List.of(Alert.waterQuality(TANK_ID, SensorType.AMMONIA,
+                            Severity.WARNING, Stage.WARNING, null, "암모니아 경고",
+                            UTC_TO.minusHours(3), new BigDecimal("2"), UTC_TO.minusHours(3))));
+
+            GraphContext.AlertNote note = build(GraphMetric.AMMONIA,
+                    ammoniaSummary(AmmoniaLevel.ALARM, 1), levelHistory()).alerts().get(0);
+
+            assertThat(note.value()).isNull();
+            assertThat(note.stage()).isEqualTo("경고");
+        }
+
+        @Test
+        @DisplayName("🔴 활동량은 알림을 조회하지 않는다 — alert.sensor_type 에 대응값이 없다")
+        void activityDoesNotQueryAlerts() {
+            givenNoLivestock();
+
+            GraphSummaryResponse summary = GraphSummaryResponse.continuous(TANK_ID,
+                    GraphMetric.ACTIVITY, UTC_TO.minusHours(24), UTC_TO, 161,
+                    new BigDecimal("9"), new BigDecimal("4"), new BigDecimal("0"), UTC_TO);
+
+            assertThat(build(GraphMetric.ACTIVITY, summary, history()).alerts()).isEmpty();
+            verifyNoInteractions(alertRepository);
+        }
+    }
+
+    // ---------------------------------------------------------------- 픽스처
+
+    private GraphContext build(GraphMetric metric, GraphSummaryResponse summary,
+                              GraphHistoryResponse history) {
+        return factory.build(TANK_ID, metric, GraphInterval.HOUR, summary, history);
+    }
+
+    private void givenNoLivestock() {
+        when(livestockRepository.findByTankId(anyLong(), any())).thenReturn(List.of());
+    }
+
+    private void givenLivestock(MarineSpecies... species) {
+        List<TankLivestock> livestock = java.util.Arrays.stream(species)
+                .map(s -> TankLivestock.builder().tankId(TANK_ID).species(s).quantity(2).build())
+                .toList();
+        when(livestockRepository.findByTankId(anyLong(), any())).thenReturn(livestock);
+    }
+
+    private void givenNoAlerts() {
+        when(alertRepository.findTop5ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                anyLong(), any(), any(), any())).thenReturn(List.of());
+    }
+
+    private static MarineSpecies species(String name, String tempMin, String tempMax,
+                                         String phMin, String phMax) {
+        return MarineSpecies.builder()
+                .commonName(name)
+                .tempMin(new BigDecimal(tempMin)).tempMax(new BigDecimal(tempMax))
+                .phMin(new BigDecimal(phMin)).phMax(new BigDecimal(phMax))
+                .aggression(Aggression.PEACEFUL)
+                .careNote("수질 변화에 비교적 강합니다.")
+                .build();
+    }
+
+    private static Alert temperatureAlert(LocalDateTime triggeredAt, String value) {
+        return Alert.waterQuality(TANK_ID, SensorType.TEMPERATURE, Severity.WARNING,
+                Stage.CAUTION, AlertDirection.UP, "수온 주의", triggeredAt,
+                new BigDecimal(value), triggeredAt);
+    }
+
+    private static GraphSummaryResponse continuousSummary(long sampleCount) {
+        return GraphSummaryResponse.continuous(TANK_ID, GraphMetric.TEMPERATURE,
+                UTC_TO.minusHours(24), UTC_TO, sampleCount,
+                new BigDecimal("26.8"), new BigDecimal("25.9"), new BigDecimal("25.1"), UTC_TO);
+    }
+
+    private static GraphSummaryResponse ammoniaSummary(AmmoniaLevel worst, Integer abnormalCount) {
+        return GraphSummaryResponse.ammonia(TANK_ID, UTC_TO.minusHours(24), UTC_TO, 20,
+                worst, abnormalCount, UTC_TO);
+    }
+
+    private static GraphHistoryResponse history() {
+        return GraphHistoryResponse.of(TANK_ID, GraphMetric.TEMPERATURE, GraphInterval.HOUR,
+                UTC_TO.minusHours(10), UTC_TO, false,
+                List.of(GraphHistoryResponse.Point.continuous(UTC_TO.minusHours(1),
+                        new BigDecimal("25.4"), new BigDecimal("25.1"),
+                        new BigDecimal("25.9"), 720)));
+    }
+
+    private static GraphHistoryResponse levelHistory() {
+        return GraphHistoryResponse.of(TANK_ID, GraphMetric.AMMONIA, GraphInterval.HOUR,
+                UTC_TO.minusHours(10), UTC_TO, false,
+                List.of(GraphHistoryResponse.Point.level(UTC_TO.minusHours(1),
+                        AmmoniaLevel.ALERT, 20)));
+    }
+}
