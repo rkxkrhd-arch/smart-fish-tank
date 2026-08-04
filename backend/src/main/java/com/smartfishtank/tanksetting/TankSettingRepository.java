@@ -9,7 +9,7 @@ import java.time.LocalDateTime;
 import java.util.Optional;
 
 /**
- * {@code tank_setting} 접근 — 자동제어 4개 컬럼만 다룬다.
+ * {@code tank_setting} 접근 — 자동제어 3개 축만 다룬다.
  *
  * <h2>왜 JPA 엔티티가 아니라 {@code JdbcTemplate} 인가</h2>
  *
@@ -22,8 +22,8 @@ import java.util.Optional;
  *       Hibernate 의 validate 통과 여부가 미검증인데, 틀리면 애플리케이션 부팅 자체가 막힌다.
  *       여기서 그 위험을 살 이유가 없다.</li>
  *   <li>upsert 가 SQL 로는 한 문장인데 JPA 로는 조회 → 없으면 생성 → 저장이고,
- *       그 사이 <b>이 도메인이 소유하지 않은 나머지 컬럼</b>({@code baseline_salinity},
- *       {@code alert_config} 등)을 엔티티에 매핑할지 계속 결정해야 한다.</li>
+ *       그 사이 <b>이 도메인이 소유하지 않은 나머지 컬럼</b>({@code baseline_salinity}·
+ *       {@code feed_*} 등)을 엔티티에 매핑할지 계속 결정해야 한다.</li>
  * </ol>
  */
 @Repository
@@ -64,7 +64,7 @@ public class TankSettingRepository {
     }
 
     /**
-     * 자동제어 4개 값을 저장한다. 행이 없으면 만든다.
+     * 자동제어 3개 축을 저장한다. 행이 없으면 만든다.
      *
      * <p>PK 가 {@code tank_id} 하나뿐인 어항당 1행 테이블이라
      * {@code INSERT ... ON DUPLICATE KEY UPDATE} 한 문장으로 끝난다.
