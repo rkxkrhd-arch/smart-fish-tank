@@ -1,6 +1,7 @@
 package com.smartfishtank.sensor.mapper;
 
 import com.smartfishtank.sensor.domain.SalinityCalculator;
+import com.smartfishtank.sensor.domain.SalinityGrades;
 import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.dto.TelemetryPayload;
 import com.smartfishtank.sensor.entity.AmmoniaLevel;
@@ -63,7 +64,7 @@ public final class TelemetryMapper {
      *                   테스트가 시계에 따라 흔들리기 때문이다
      */
     /**
-     * 염도 없이 매핑한다. {@code baselinePpt} 를 넘길 수 없는 호출자용이다.
+     * 염도 없이 매핑한다. {@code grades} 를 넘길 수 없는 호출자용이다.
      *
      * <p>🔴 <b>프로덕션에서 이 오버로드를 쓰지 마라.</b> SALINITY 행이 빠진다.
      * {@code TelemetryService} 는 4-인자 쪽을 부른다. 이 메서드는 염도가 관심사가 아닌
@@ -74,12 +75,15 @@ public final class TelemetryMapper {
     }
 
     /**
-     * @param baselinePpt 온보딩에서 사용자가 입력한 기준 염도. <b>단위는 ppt</b>
-     *                    ({@code tank_setting.baseline_salinity}).
-     *                    {@code null} 이면 SALINITY 행을 만들지 않는다
+     * @param grades 수위 등급별 염도 3값. {@code tank_setting} 에 굳혀 둔 것을 그대로 받는다
+     *               ({@code S15P11E205-271}). {@code null} 이면 SALINITY 행을 만들지 않는다.
+     *
+     *               <p>🔴 <b>예전에는 기준 염도({@code BigDecimal})를 받아 여기서 곱했다.</b>
+     *               계산이 {@code upsertBaselineFromSg} 로 옮겨 가면서 이 자리는 <b>고르기만</b>
+     *               한다 — 매퍼가 물리를 알 이유가 없어졌다.
      */
     public static List<SensorReading> toReadings(TelemetryPayload p, Long tankId,
-                                                 LocalDateTime receivedAt, BigDecimal baselinePpt) {
+                                                 LocalDateTime receivedAt, SalinityGrades grades) {
         if (p == null || p.measuredAt() == null) {
             log.warn("[telemetry] measuredAt 이 없어 저장할 수 없다 — 메시지 폐기");
             return List.of();
@@ -101,7 +105,7 @@ public final class TelemetryMapper {
         addPh(rows, tankId, p.ph(), measuredAt, receivedAt);
         addAmmonia(rows, tankId, p.ammonia(), measuredAt, receivedAt);
         addWaterLevels(rows, tankId, p.waterLevel(), measuredAt, receivedAt);
-        addSalinity(rows, tankId, p.waterLevel(), baselinePpt, measuredAt, receivedAt);
+        addSalinity(rows, tankId, p.waterLevel(), grades, measuredAt, receivedAt);
         return List.copyOf(rows);
     }
 
@@ -214,9 +218,14 @@ public final class TelemetryMapper {
      * <p><b>행을 만들지 않는 경우가 둘이다.</b> 어느 쪽도 0 이나 기본값으로 채우지 않는다 —
      * 채우면 그 값이 판정을 타고 알림까지 나간다.
      * <pre>
-     * ① baselinePpt 가 null      기준값이 없다(온보딩 미입력 · tank_setting 행 없음)
+     * ① grades 가 null           기준 염도를 넣은 적이 없다(tank_setting 의 세 컬럼이 비었다)
      * ② 두 접점 중 하나가 null    수위 등급을 판정할 수 없다
      * </pre>
+     *
+     * <p>🔴 <b>여기서 계산하지 않는다</b>({@code S15P11E205-271}). 세 값은
+     * {@code tank_setting} 에 굳혀 둔 것이고 이 메서드는 수위 등급으로 <b>고르기만</b> 한다.
+     * 여기서 다시 곱하면 저장값과 계산값 두 경로가 생기고, 접점 높이가 바뀐 뒤
+     * 어느 쪽이 나가는지가 호출 순서로 정해진다.
      *
      * <p>🔴 <b>셋이었다. 2026-08-05 에 하나가 사라졌다.</b> 예전에는 센서 모순 조합을
      * {@code FAULT} 로 두고 염도를 건너뛰었는데, 그 조합이 <b>전체 이력의 5%(166건)</b> 이고
@@ -232,9 +241,9 @@ public final class TelemetryMapper {
      * 여기서 한 번 더 붙이면 임계값이 두 벌이 된다.
      */
     private static void addSalinity(List<SensorReading> rows, Long tankId,
-                                    TelemetryPayload.WaterLevel w, BigDecimal baselinePpt,
+                                    TelemetryPayload.WaterLevel w, SalinityGrades grades,
                                     LocalDateTime measuredAt, LocalDateTime receivedAt) {
-        if (baselinePpt == null) {
+        if (grades == null) {
             return;   // 5초 주기라 로그를 남기면 폭발한다. 호출자가 기동 시 한 번 경고한다.
         }
         if (w == null || w.tankNormal() == null || w.tankAbnormal() == null) {
@@ -243,9 +252,12 @@ public final class TelemetryMapper {
 
         TankLevelState state = TankLevelState.of(w.tankNormal(), w.tankAbnormal());
 
-        SalinityCalculator.estimatePpt(baselinePpt, state).ifPresent(ppt ->
-                rows.add(row(tankId, SensorType.SALINITY, ppt,
-                        UNIT_PPT, STATUS_DERIVED, measuredAt, receivedAt)));
+        BigDecimal ppt = grades.at(state);
+        if (ppt == null) {
+            return;
+        }
+        rows.add(row(tankId, SensorType.SALINITY, ppt,
+                UNIT_PPT, STATUS_DERIVED, measuredAt, receivedAt));
     }
 
     private static SensorReading tankWaterRow(Long tankId, boolean upperWet, boolean lowerWet,

@@ -2,6 +2,7 @@ package com.smartfishtank.sensor;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartfishtank.sensor.domain.SalinityGrades;
 import com.smartfishtank.sensor.dto.TelemetryPayload;
 import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.entity.SensorType;
@@ -319,9 +320,18 @@ class TelemetryMapperTest {
     /** SG 1.023 을 ppt 로 환산한 값. 온보딩 기본값이 실제로 이 값으로 저장된다. */
     private static final BigDecimal BASELINE_PPT = new BigDecimal("30.5600");
 
+    /**
+     * 기준 염도로 3값을 만들어 넘긴다.
+     *
+     * <p>매퍼는 이제 기준값이 아니라 <b>등급별 3값</b>을 받는다({@code S15P11E205-271}) —
+     * 곱셈이 {@code TankBaselineRepository.upsertBaselineFromSg} 로 옮겨 갔기 때문이다.
+     * 이 헬퍼가 프로덕션과 같은 경로({@link SalinityGrades#of})로 3값을 만들므로,
+     * 아래 테스트들이 기대하는 ppt 숫자는 그대로 유지된다.
+     */
     private List<SensorReading> mapWithBaseline(String json, BigDecimal baselinePpt) throws Exception {
+        SalinityGrades grades = SalinityGrades.of(baselinePpt).orElse(null);
         return TelemetryMapper.toReadings(
-                om.readValue(json, TelemetryPayload.class), TANK_ID, RECEIVED_AT, baselinePpt);
+                om.readValue(json, TelemetryPayload.class), TANK_ID, RECEIVED_AT, grades);
     }
 
     /**

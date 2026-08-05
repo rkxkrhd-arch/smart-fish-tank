@@ -142,6 +142,9 @@ public class AlertPipeline {
             TankLevelState levelState = levelStateOf(rows);
 
             for (SensorReading reading : rows) {
+                if (!notifiable(reading.getSensorType())) {
+                    continue;
+                }
                 // 한 센서가 터져도 나머지 센서는 판정해야 한다.
                 // 수온 판정이 실패했다고 암모니아 경보까지 사라지면 안 된다.
                 try {
@@ -157,10 +160,46 @@ public class AlertPipeline {
     }
 
     /**
+     * 이 센서로 알림을 내보내는가.
+     *
+     * <h2>🔴 수위는 알리지 않는다 (S15P11E205-271 · 사용자 결정 2026-08-05)</h2>
+     *
+     * <p>수위와 염도는 <b>같은 사건의 원인과 결과</b>다. 염도가 수위에서 역산한 파생값이라
+     * ({@code SalinityCalculator}) 두 등급이 정의상 항상 함께 움직이고, 그래서 물이 한 번
+     * 줄 때마다 <b>알림이 두 개</b> 나갔다. 사용자에게는 같은 말을 두 번 하는 것이다.
+     *
+     * <p>둘 중 <b>염도를 남긴다.</b> 사용자가 조치를 정하는 근거가 농도이고, 수위는 그 농도가
+     * 왜 올랐는지를 설명하는 중간 단계다. 문구도 이미 그렇게 짝지어져 있었다 —
+     * {@code "수위 하락 주의"}(원인) / {@code "염도 상승 주의"}(결과).
+     *
+     * <p>⚠️ <b>판정 자체를 끄는 것이 아니다.</b> {@code levelStateOf} 는 그대로 돌고
+     * {@code sensor_reading} 의 WATER_LEVEL 행도 그대로 쌓인다 — 그 등급이 <b>염도 판정의
+     * 유일한 입력</b>이라 여기서 끊으면 염도까지 함께 사라진다. 끊는 것은 알림뿐이다.
+     * 화면·그래프의 수위 표시도 영향받지 않는다(조회 API 는 이 파이프라인을 지나지 않는다).
+     *
+     * <p>{@code FRESHWATER_LEVEL}(보충통 잔량)도 함께 막는다. 지금도 {@code SensorJudge} 가
+     * 도감 범위 부재로 판정하지 않아 실질적으로 알림이 없지만, <b>여기서 명시하지 않으면
+     * 나중에 그쪽에 범위가 생기는 순간 조용히 알림이 되살아난다.</b> 저수위 자동 보충은
+     * 펌웨어가 알아서 돌리는 동작이라 사용자에게 알릴 사건이 아니다.
+     *
+     * <p>🔴 알림 설정의 {@code lowWaterRefill} 토글이 이 두 센서를 덮고 있었다
+     * ({@code PushType.WATER_LEVEL}). 이제 그 토글은 <b>켜도 나갈 알림이 없다</b> —
+     * FE 설정 목록에서 항목을 뺐고, 계약 키는 남겨 뒀다(제거하면 PUT 이 400 이 된다).
+     */
+    private boolean notifiable(SensorType sensorType) {
+        return sensorType != SensorType.WATER_LEVEL
+                && sensorType != SensorType.FRESHWATER_LEVEL;
+    }
+
+    /**
      * 이 배치의 수위 등급. 수위 행이 없거나 코드를 못 읽으면 {@code null} 이다.
      *
      * <p>{@code null} 이면 염도가 판정되지 않는다 — 도감으로 대신 재면 수위와 다른 등급이
      * 나와 두 알림이 서로 다른 말을 한다({@code SensorJudge} javadoc).
+     *
+     * <p>🔴 <b>{@link #notifiable} 이 수위 알림을 막아도 이 메서드는 계속 돈다.</b>
+     * 막는 것은 "수위로 알림을 내보내는 것" 이지 "수위를 읽는 것" 이 아니다.
+     * 여기까지 끊으면 염도 판정의 입력이 사라져 염도 알림도 함께 죽는다.
      */
     private TankLevelState levelStateOf(List<SensorReading> rows) {
         for (SensorReading row : rows) {

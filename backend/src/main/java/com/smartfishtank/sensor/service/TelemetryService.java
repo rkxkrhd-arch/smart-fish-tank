@@ -3,6 +3,7 @@ package com.smartfishtank.sensor.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartfishtank.alert.service.AlertPipeline;
+import com.smartfishtank.sensor.domain.SalinityGrades;
 import com.smartfishtank.sensor.dto.TelemetryPayload;
 import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.mapper.TelemetryMapper;
@@ -107,16 +108,19 @@ public class TelemetryService {
         // "수신이 측정보다 빠름" 인 유령 데이터가 된다. 컬럼은 DATETIME(3) 이라 타임존을 담지 못한다.
         LocalDateTime receivedAt = LocalDateTime.now(ZoneOffset.UTC);
 
-        // 기준 염도는 어항당 한 번 저장되고 거의 바뀌지 않는데, 5초마다 조회한다.
+        // 수위 등급별 염도 3값을 읽는다. 어항당 한 번 저장되고 거의 바뀌지 않는데 5초마다 조회한다.
         // 캐시하지 않는 이유 — 사용자가 온보딩을 끝낸 직후 첫 텔레메트리에서 값이 잡혀야 하고,
         // 캐시를 두면 "언제 무효화하나" 가 새 문제로 들어온다. 단일 인덱스 조회 한 건이라 값싸다.
-        BigDecimal baselinePpt = tankBaselineRepository
-                .findBaselineSalinityPpt(DEMO_TANK_ID)
+        //
+        // 🔴 예전에는 baseline_salinity 하나를 읽어 매퍼에서 곱했다(S15P11E205-271 이전).
+        //    이제 곱셈은 기준 염도를 저장할 때 한 번 끝나 있고 여기서는 고르기만 한다.
+        SalinityGrades grades = tankBaselineRepository
+                .findSalinityGrades(DEMO_TANK_ID)
                 .orElse(null);
-        warnIfBaselineMissing(baselinePpt);
+        warnIfBaselineMissing(grades);
 
         List<SensorReading> rows =
-                TelemetryMapper.toReadings(payload, DEMO_TANK_ID, receivedAt, baselinePpt);
+                TelemetryMapper.toReadings(payload, DEMO_TANK_ID, receivedAt, grades);
 
         if (rows.isEmpty()) {
             // 전 센서 null 이거나 measuredAt 이 불량이다. 5초 주기라 ERROR 로 두면 로그가 폭발한다.
@@ -159,18 +163,22 @@ public class TelemetryService {
      * {@code tank_setting} 의 tank 1 행에 기준값이 없어 <b>SALINITY 행이 0건</b>이었고,
      * EC2 를 직접 조회할 때까지 아무도 몰랐다.
      */
-    private void warnIfBaselineMissing(BigDecimal baselinePpt) {
-        if (baselinePpt == null) {
+    private void warnIfBaselineMissing(SalinityGrades grades) {
+        if (grades == null) {
             if (!baselineWarned) {
-                log.warn("[telemetry] 기준 염도가 없어 SALINITY 를 산출하지 않는다 "
-                        + "(tank_setting.baseline_salinity — tankId={}). 이후 반복 경고를 생략한다",
+                // 🔴 이제 원인이 둘이다 — 기준 염도를 넣은 적이 없거나, V20260808_271 백필 전에
+                //    만들어진 행이라 세 컬럼만 비어 있거나. 둘 다 기준 염도를 한 번 저장하면 채워진다.
+                log.warn("[telemetry] 염도 3값이 없어 SALINITY 를 산출하지 않는다 "
+                        + "(tank_setting.salinity_normal/caution/danger — tankId={}). "
+                        + "기준 염도를 저장하면 채워진다. 이후 반복 경고를 생략한다",
                         DEMO_TANK_ID);
                 baselineWarned = true;
             }
             return;
         }
         if (baselineWarned) {
-            log.info("[telemetry] 기준 염도를 찾았다 — SALINITY 산출을 시작한다 (ppt={})", baselinePpt);
+            log.info("[telemetry] 염도 3값을 찾았다 — SALINITY 산출을 시작한다 "
+                    + "(정상={} 주의={} 위험={} ppt)", grades.normal(), grades.caution(), grades.danger());
             baselineWarned = false;
         }
     }

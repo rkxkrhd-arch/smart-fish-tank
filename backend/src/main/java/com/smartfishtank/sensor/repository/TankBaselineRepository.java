@@ -1,5 +1,6 @@
 package com.smartfishtank.sensor.repository;
 
+import com.smartfishtank.sensor.domain.SalinityGrades;
 import com.smartfishtank.sensor.domain.SalinityUnits;
 import com.smartfishtank.sensor.dto.SalinityBaseline;
 import lombok.RequiredArgsConstructor;
@@ -131,13 +132,65 @@ public class TankBaselineRepository {
         BigDecimal ppt = SalinityUnits.toPpt(sg);
         Timestamp at = Timestamp.valueOf(now);
 
+        // 🔴 파생 3값을 같은 UPDATE 로 쓴다 (S15P11E205-271).
+        //
+        //    기준값과 파생값을 다른 문장으로 나누면 그 사이에 telemetry 가 끼어들 수 있고,
+        //    그때 새 기준값 + 옛 3값 조합으로 SALINITY 행이 하나 만들어진다. 한 문장이면 그 틈이 없다.
+        //
+        //    산출되지 않으면 세 컬럼을 NULL 로 되돌린다 — 옛 값을 남겨두면 바뀐 기준값과
+        //    어긋난 파생값이 조용히 살아남는다. 그 상태의 증상은 "염도만 이상함" 하나뿐이다.
+        SalinityGrades grades = SalinityGrades.of(ppt).orElse(null);
+
         jdbc.update("""
-                        INSERT INTO tank_setting (tank_id, baseline_salinity, baseline_at, updated_at)
-                        VALUES (?, ?, ?, ?)
+                        INSERT INTO tank_setting (tank_id, baseline_salinity, baseline_at,
+                                                  salinity_normal, salinity_caution, salinity_danger,
+                                                  updated_at)
+                        VALUES (?, ?, ?, ?, ?, ?, ?)
                         ON DUPLICATE KEY UPDATE
                             baseline_salinity = VALUES(baseline_salinity),
                             baseline_at       = VALUES(baseline_at),
+                            salinity_normal   = VALUES(salinity_normal),
+                            salinity_caution  = VALUES(salinity_caution),
+                            salinity_danger   = VALUES(salinity_danger),
                             updated_at        = VALUES(updated_at)
-                        """, tankId, ppt, at, at);
+                        """,
+                tankId, ppt, at,
+                grades == null ? null : grades.normal(),
+                grades == null ? null : grades.caution(),
+                grades == null ? null : grades.danger(),
+                at);
+    }
+
+    /**
+     * 수위 등급별 염도 3값. <b>telemetry 가 5초마다 이걸 읽는다</b>({@code S15P11E205-271}).
+     *
+     * <p>{@link #findBaselineSalinityPpt} 를 대신한다 — 기준값을 읽어 매번 곱셈하던 자리에
+     * 이미 곱해 둔 값을 읽는다. 결과는 같고 계산이 일어나는 지점이 달라진다.
+     *
+     * <h2>🔴 여기서 다시 계산하지 않는다</h2>
+     *
+     * <p>컬럼이 비어 있으면 {@link Optional#empty()} 를 돌려주고 호출자가 SALINITY 행을
+     * 건너뛴다. 읽는 김에 계산해 채우면 <b>저장된 값과 계산된 값 두 경로가 생기고</b>,
+     * {@code WaterLevelGeometry} 의 높이 상수가 바뀐 뒤 어느 쪽이 화면에 나가는지가
+     * 호출 순서로 정해진다. 그건 재현되지 않는 종류의 어긋남이다.
+     *
+     * <p>컬럼이 비는 경우는 둘이다 — 기준 염도를 넣은 적이 없는 어항이거나,
+     * {@code V20260808_271} 백필이 돌기 전에 만들어진 행이다. 둘 다 기준 염도를 한 번
+     * 저장하면 {@link #upsertBaselineFromSg} 가 채운다.
+     */
+    public Optional<SalinityGrades> findSalinityGrades(long tankId) {
+        return jdbc.query("""
+                                SELECT salinity_normal, salinity_caution, salinity_danger
+                                  FROM tank_setting
+                                 WHERE tank_id = ?
+                                """,
+                        (rs, rowNum) -> SalinityGrades.ofStored(
+                                rs.getBigDecimal("salinity_normal"),
+                                rs.getBigDecimal("salinity_caution"),
+                                rs.getBigDecimal("salinity_danger")),
+                        tankId)
+                .stream()
+                .findFirst()
+                .orElseGet(Optional::empty);
     }
 }

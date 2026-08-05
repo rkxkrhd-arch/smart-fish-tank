@@ -185,6 +185,42 @@ public class Alert {
     }
 
     /**
+     * 급여 사건 하나를 만든다({@code S15P11E205-271}). 완료든 실패든 같은 생성자를 쓴다 —
+     * {@code severity}·{@code stage} 만 다르다({@code INFO/NORMAL} ↔ {@code WARNING/CAUTION}).
+     *
+     * <h2>🔴 여태 이 행이 만들어지지 않았다</h2>
+     *
+     * <p>{@code FeederInboundService} 가 {@code AlertNotifier.notifyTankMembers} 로 <b>푸시만</b>
+     * 보냈다. 그래서 배너는 뜨는데 <b>알림함은 비어 있었다</b> — 배너를 탭하면 목록으로 가는데
+     * 거기 아무것도 없는 상태였다. 목록·배지·필터탭이 전부 이 테이블에서 온다.
+     *
+     * <p>{@link AlertType#FEEDING} 은 처음부터 열려 있었고 {@code AlertTypeResolver} 도 양방향
+     * 매핑을 갖고 있었다. <b>만드는 코드만 없었다.</b>
+     *
+     * <h2>센서·방향·측정값이 모두 {@code null} 이다</h2>
+     *
+     * <p>빠뜨린 것이 아니라 이 사건에 없는 값이다. {@link #device} 와 같은 이유다.
+     *
+     * <ul>
+     *   <li>{@code sensorType} — 급여는 센서 사건이 아니다. FE 축은 {@code alertType} 만으로
+     *       정해진다({@code AlertTypeResolver} 가 {@code FEEDING} 을 그대로 내보낸다)</li>
+     *   <li>{@code direction} — 높낮이가 의미 없다</li>
+     *   <li>{@code measuredValue} — 급여량을 넣고 싶어지지만 <b>넣지 마라.</b> 이 칸은 그래프·
+     *       집계가 읽는 자리라 거기 그램이 섞이면 "평균 측정값" 에 사료량이 들어간다.
+     *       급여량은 {@code message} 가 말한다</li>
+     * </ul>
+     *
+     * <p>⚠️ <b>예약 급여와 수동 급여를 구분하지 않는다.</b> 사용자에게는 둘 다 "사료가 나갔다"
+     * 이고 어느 쪽이었는지는 시각이 말한다(예약은 저장해 둔 시각에 온다).
+     * 구분이 필요해지면 {@code message} 에 넣는다 — 컬럼을 늘리지 마라.
+     */
+    public static Alert feeding(Long tankId, Severity severity, Stage stage,
+                                String message, LocalDateTime triggeredAt) {
+        return new Alert(tankId, AlertType.FEEDING, null, severity, stage, null,
+                message, triggeredAt, null, null);
+    }
+
+    /**
      * {@code VARCHAR(255)} 를 넘지 않게 자른다.
      *
      * <p>말줄임표를 붙이지 않는다 — 그 세 글자 때문에 실제 내용이 더 잘린다.

@@ -36,11 +36,13 @@ public enum ErrorCode {
     USER_NOT_FOUND(HttpStatus.NOT_FOUND, "U001", "사용자를 찾을 수 없습니다."),
 
     // 급여 (F###)
-    // ⚠️ S15P11E205-195 가 F001~F003 을 선점했다. 다른 브랜치에서 같은 상수나 같은 코드
-    //    문자열을 다시 추가하지 마라 — enum 이라 중복되면 머지 충돌이 아니라 컴파일 오류가 난다.
+    // ⚠️ S15P11E205-195 가 F001~F003 을, S15P11E205-271 이 F004 를 선점했다. 다른 브랜치에서
+    //    같은 상수나 같은 코드 문자열을 다시 추가하지 마라 — enum 이라 중복되면 머지 충돌이
+    //    아니라 컴파일 오류가 난다.
     ACTUATOR_NOT_FOUND(HttpStatus.NOT_FOUND, "F001", "급여기를 찾을 수 없습니다."),
     FEED_COEFFICIENT_MISSING(HttpStatus.CONFLICT, "F002", "급여량 환산 계수가 설정되지 않았습니다."),
-    FEEDING_SCHEDULE_NOT_FOUND(HttpStatus.NOT_FOUND, "F003", "급여 예약을 찾을 수 없습니다.");
+    FEEDING_SCHEDULE_NOT_FOUND(HttpStatus.NOT_FOUND, "F003", "급여 예약을 찾을 수 없습니다."),
+    FEED_COMMAND_NOT_FOUND(HttpStatus.NOT_FOUND, "F004", "급여 명령을 찾을 수 없습니다.");
 
     private final HttpStatus status;
     private final String code;

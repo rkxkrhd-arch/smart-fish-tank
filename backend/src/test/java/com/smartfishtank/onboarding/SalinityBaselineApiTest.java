@@ -115,6 +115,83 @@ class SalinityBaselineApiTest extends OnboardingTestSupport {
                 .isEqualByComparingTo("33.20");
     }
 
+    /**
+     * 등급별 염도 3값. <b>행이 없으면 세 값 모두 {@code null}</b> 이다
+     * ({@link #storedPpt()} 와 같은 이유로 {@code queryForObject} 를 쓰지 않는다).
+     */
+    private BigDecimal[] storedGrades() {
+        return jdbc.query("""
+                                SELECT salinity_normal, salinity_caution, salinity_danger
+                                  FROM tank_setting WHERE tank_id = ?
+                                """,
+                        (rs, rowNum) -> new BigDecimal[]{
+                                rs.getBigDecimal("salinity_normal"),
+                                rs.getBigDecimal("salinity_caution"),
+                                rs.getBigDecimal("salinity_danger")},
+                        tankId)
+                .stream()
+                .findFirst()
+                .orElse(new BigDecimal[]{null, null, null});
+    }
+
+    // =================================================================
+    // 1-2. 등급별 3값 (S15P11E205-271)
+    //
+    //   telemetry 가 5초마다 이 세 컬럼을 읽어 수위 등급으로 하나를 고른다.
+    //   비어 있으면 SALINITY 행이 통째로 안 만들어지고, 증상이
+    //   "염도만 조용히 없음" 하나뿐이라 로그 없이는 찾을 수 없다.
+    // =================================================================
+
+    /**
+     * 🔴 기준값과 파생 3값이 <b>같은 UPDATE 로</b> 나가야 한다. 문장을 나누면 그 사이에
+     * telemetry 가 끼어들어 새 기준값 + 옛 3값 조합으로 SALINITY 행이 하나 만들어진다.
+     */
+    @Test
+    @DisplayName("🔴 저장하면 등급별 3값이 함께 채워진다 — 30.5600 · 35.3853 · 42.0200")
+    void gradesAreStoredWithBaseline() throws Exception {
+        putSalinity("""
+                {"sg": 1.023}
+                """).andExpect(status().isOk());
+
+        BigDecimal[] grades = storedGrades();
+        assertThat(grades[0]).as("정상 — 기준 그대로").isEqualByComparingTo("30.5600");
+        assertThat(grades[1]).as("주의 — × 16.5/14.25").isEqualByComparingTo("35.3853");
+        assertThat(grades[2]).as("위험 — × 16.5/12.0").isEqualByComparingTo("42.0200");
+    }
+
+    /**
+     * 파생값이 정본 옆에 앉아 있어서 생기는 유일한 위험이 이것이다 — 기준값만 바뀌고
+     * 3값이 옛 것으로 남는 상태. 그러면 화면의 기준 염도와 실제 산출되는 염도가
+     * 어긋나는데 <b>예외도 로그도 없다.</b>
+     */
+    @Test
+    @DisplayName("🔴 기준을 바꾸면 3값도 함께 바뀐다 — 한쪽만 남으면 무증상으로 어긋난다")
+    void gradesFollowBaselineChange() throws Exception {
+        putSalinity("""
+                {"sg": 1.020}
+                """).andExpect(status().isOk());
+        assertThat(storedGrades()[0]).isEqualByComparingTo("26.6000");
+
+        putSalinity("""
+                {"sg": 1.025}
+                """).andExpect(status().isOk());
+
+        BigDecimal[] grades = storedGrades();
+        assertThat(grades[0]).as("정상이 새 기준을 따라야 한다").isEqualByComparingTo("33.2000");
+        assertThat(grades[2]).as("위험도 함께 — 33.20 × 16.5/12.0")
+                .isEqualByComparingTo("45.6500");
+    }
+
+    @Test
+    @DisplayName("거부된 요청은 3값도 만들지 않는다")
+    void rejectedRequestLeavesGradesEmpty() throws Exception {
+        putSalinity("""
+                {"sg": 1.5}
+                """).andExpect(status().isBadRequest());
+
+        assertThat(storedGrades()).containsOnlyNulls();
+    }
+
     @Test
     @DisplayName("응답은 sg 와 ppt 를 함께 준다 — 단위를 키 이름에 박는다")
     void responseCarriesBothUnits() throws Exception {

@@ -89,7 +89,11 @@ class FeederCommandServiceTest {
     private DeviceCommand withId(DeviceCommand saved) {
         return new DeviceCommand(COMMAND_ID, saved.getTankId(), saved.getActuatorId(),
                 saved.getIssuedBy(), saved.getCommandType(), saved.getValidationResult(),
-                saved.getRejectReason(), saved.getDispatchStatus(), saved.getCreatedAt());
+                saved.getRejectReason(), saved.getDispatchStatus(),
+                // 실행 결과 3칸은 발행 시점에 반드시 비어 있다 — 기기가 답해야 채워진다
+                // (S15P11E205-271). 여기에 값을 넣으면 "보내기도 전에 성공한" 행이 된다.
+                saved.getExecutionResult(), saved.getExecutionReason(), saved.getResultedAt(),
+                saved.getCreatedAt());
     }
 
     private void givenSavedAmount(String amountG) {

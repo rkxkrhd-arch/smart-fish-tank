@@ -4,6 +4,7 @@ import com.smartfishtank.alert.domain.Stage;
 import com.smartfishtank.alert.domain.ThresholdBand;
 import com.smartfishtank.alert.service.SpeciesThresholdResolver;
 import com.smartfishtank.sensor.domain.SalinityEstimate;
+import com.smartfishtank.sensor.domain.SalinityUnits;
 import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.dto.Period;
 import com.smartfishtank.sensor.dto.SensorHistoryResponse;
@@ -163,8 +164,36 @@ public class SensorQueryService {
                 ageSeconds > staleThresholdSeconds,
                 skewSeconds,
                 stageOf(sensorType, r.getValue(), bands, levelState),
-                sensorType == SensorType.SALINITY ? levelState : null
+                sensorType == SensorType.SALINITY ? levelState : null,
+                sgOf(sensorType, r.getValue())
         );
+    }
+
+    /**
+     * 염도를 <b>비중(SG)</b> 으로도 내려준다({@code S15P11E205-271}).
+     *
+     * <h2>왜 두 단위를 다 주나</h2>
+     *
+     * <p>사용자가 비중계로 읽고 입력하는 값이 SG 다(온보딩·수동 제어의 염도 입력칸).
+     * 화면이 ppt 로만 보여주면 <b>자기가 넣은 값과 화면의 값이 다른 단위</b>라
+     * 1.023 을 저장했는데 30.56 이 뜬다. 그래서 표시는 SG 로 한다.
+     *
+     * <p>{@code value}(ppt)를 그대로 두는 이유 — 판정 구간이
+     * {@code marine_species.salinity_min/max}(26.60~33.20 ppt)라 도감과 나란히 보려면 필요하고,
+     * 그래프·집계도 ppt 로 쌓여 있다. {@code SalinityBaselineResponse} 가 이미 같은 이유로
+     * {@code sg}·{@code ppt} 를 둘 다 내린다.
+     *
+     * <p>🔴 <b>환산은 서버에서만 한다.</b> {@link SalinityUnits#toSg} 가 유일한 자리다 —
+     * 앱이 환산을 구현하면 앵커(1.020=26.60 · 1.025=33.20)가 두 벌이 되고, 그중 하나는
+     * 앵커가 바뀌는 날 반드시 남는다.
+     *
+     * @return 염도가 아니거나 값이 없으면 {@code null} — 다른 센서에는 SG 라는 개념이 없다
+     */
+    private BigDecimal sgOf(SensorType sensorType, BigDecimal value) {
+        if (sensorType != SensorType.SALINITY || value == null) {
+            return null;
+        }
+        return SalinityUnits.toSg(value);
     }
 
     /**
