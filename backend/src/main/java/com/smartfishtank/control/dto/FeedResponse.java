@@ -12,13 +12,18 @@ import java.math.BigDecimal;
  * FAILED    "급여기에 연결할 수 없습니다"   (rejectReason 이 있으면 그 문구를 우선)
  * PENDING   "급여 결과를 확인하는 중입니다"
  * </pre>
+ *
+ * <p>{@code amountG} 는 <b>저장된 급여 설정값</b>이다. 수동 급여 명령에는 급여량이 실리지 않고
+ * 기기가 저장해 둔 값으로 급여하기 때문에(계약서 129행), 화면이 "몇 g 을 급여하는가" 를
+ * 말하려면 이 값을 써야 한다.
+ *
+ * <p>🔴 {@code durationSec} 은 <b>없다</b>({@code S15P11E205-257}) — 회전 시간은 기기가 계산한다.
  */
 public record FeedResponse(
         Long commandId,
         String dispatchStatus,
         String rejectReason,
-        BigDecimal amountG,
-        BigDecimal durationSec
+        BigDecimal amountG
 ) {
 
     public static FeedResponse from(FeedResult result) {
@@ -26,7 +31,6 @@ public record FeedResponse(
                 result.commandId(),
                 result.dispatchStatus().name(),
                 result.rejectReason(),
-                result.amountG(),
-                result.durationSec());
+                result.amountG());
     }
 }

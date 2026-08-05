@@ -31,8 +31,12 @@ class MqttTopicsTest {
      * <p>13 → 15 (2026-07-30, {@code S15P11E205-142}·{@code -143}): Jetson 의 {@code ai}·{@code heartbeat}
      * 를 추가했다. BE 가 <b>발행</b>하지 않는다는 이유로 빠져 있었지만 <b>구독은 한다</b> —
      * 구독 토픽도 오타가 나면 똑같이 조용히 실패하므로 고정 대상이다.
+     *
+     * <p>15 → 14 (2026-08-05, {@code S15P11E205-257}): {@code status/feeder} 를 제거했다.
+     * 펌웨어가 더 이상 발행하지 않는데 브로커에 남은 옛 retained 메시지 때문에
+     * 급여기 상태가 {@code UNKNOWN} 으로 굳었다({@code MqttTopics} 주석 참조).
      */
-    private static final int CONTRACT_TOPIC_COUNT = 15;
+    private static final int CONTRACT_TOPIC_COUNT = 14;
 
     @Test
     @DisplayName("토픽 계약 문자열 고정 — 완전 리터럴 대조")
@@ -54,9 +58,8 @@ class MqttTopicsTest {
                     .as("Pico 생존 여부(LWT) retain")
                     .isEqualTo("smartfishtank/e205/status/connection");
 
-            softly.assertThat(MqttTopics.feederStatus())
-                    .as("급여기 상태 retain")
-                    .isEqualTo("smartfishtank/e205/status/feeder");
+            // status/feeder 는 없다 — S15P11E205-257 에서 제거했다(MqttTopics 주석 참조).
+            // 여기에 다시 추가하려거든 그 주석부터 읽을 것.
 
             softly.assertThat(MqttTopics.ack())
                     .as("일반 명령·설정 처리 결과")
