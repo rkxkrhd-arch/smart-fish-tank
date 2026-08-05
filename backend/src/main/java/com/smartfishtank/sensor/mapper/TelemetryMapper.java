@@ -36,7 +36,7 @@ public final class TelemetryMapper {
     private static final String UNIT_STATE = "STATE";
 
     /**
-     * 염분 단위. <b>ppt 다 — SG 가 아니다.</b>
+     * 염도 단위. <b>ppt 다 — SG 가 아니다.</b>
      *
      * <p>{@code marine_species.salinity_min/max}(26.60~33.20)와 같은 단위여야 판정이 성립한다.
      * SG(1.023)를 넣으면 {@code ThresholdBand.classify} 가 영원히 {@code CRITICAL} 을 돌려준다 —
@@ -63,10 +63,10 @@ public final class TelemetryMapper {
      *                   테스트가 시계에 따라 흔들리기 때문이다
      */
     /**
-     * 염분 없이 매핑한다. {@code baselinePpt} 를 넘길 수 없는 호출자용이다.
+     * 염도 없이 매핑한다. {@code baselinePpt} 를 넘길 수 없는 호출자용이다.
      *
      * <p>🔴 <b>프로덕션에서 이 오버로드를 쓰지 마라.</b> SALINITY 행이 빠진다.
-     * {@code TelemetryService} 는 4-인자 쪽을 부른다. 이 메서드는 염분이 관심사가 아닌
+     * {@code TelemetryService} 는 4-인자 쪽을 부른다. 이 메서드는 염도가 관심사가 아닌
      * 테스트가 기준값을 만들지 않아도 되게 남겨 둔 것이다.
      */
     public static List<SensorReading> toReadings(TelemetryPayload p, Long tankId, LocalDateTime receivedAt) {
@@ -230,7 +230,7 @@ public final class TelemetryMapper {
      * @param upperSubmerged 위 접점 — payload 의 {@code tankAbnormal}
      */
     /**
-     * 염분 행. <b>측정값이 아니라 수위에서 역산한 파생값이다</b>({@link SalinityCalculator}).
+     * 염도 행. <b>측정값이 아니라 수위에서 역산한 파생값이다</b>({@link SalinityCalculator}).
      *
      * <p>하드웨어에 염도 센서가 없다 — {@code topics.py TELEMETRY_FIELDS} 에 salinity 가 없다.
      * 그래서 이 행만 원본 payload 에 대응하는 필드가 없고, 같은 payload 의

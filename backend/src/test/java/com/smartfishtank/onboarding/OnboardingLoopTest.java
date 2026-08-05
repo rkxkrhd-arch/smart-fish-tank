@@ -72,7 +72,7 @@ class OnboardingLoopTest extends OnboardingTestSupport {
         //    예외도 로그도 없어서 이 줄이 유일한 방어선이다.
         //    앵커: V3__seed_marine_species.sql:14 — 26.60 + (1.023-1.020)×1320 = 30.56
         assertThat(baselineSalinity(session.myTankId()))
-                .as("SG 입력을 ppt 로 환산해 저장한다 — 이 값이 1.023 이면 염분 판정이 전부 위험으로 뜬다")
+                .as("SG 입력을 ppt 로 환산해 저장한다 — 이 값이 1.023 이면 염도 판정이 전부 위험으로 뜬다")
                 .isEqualByComparingTo("30.56");
 
         // 어종·마릿수가 그대로. quantity 를 안 보낸 쪽은 1 이다.

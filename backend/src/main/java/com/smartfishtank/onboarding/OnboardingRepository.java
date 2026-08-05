@@ -112,8 +112,8 @@ public class OnboardingRepository {
     /**
      * 온보딩에서 받은 초기 염도를 어항 설정에 남긴다.
      *
-     * <p>{@code baseline_salinity} 는 원래 <b>염분 추정의 기준값</b>으로 만들어 둔 컬럼이다.
-     * 염분 센서가 없어서 수위 변화로 증발량을 계산해 추정할 계획인데,
+     * <p>{@code baseline_salinity} 는 원래 <b>염도 추정의 기준값</b>으로 만들어 둔 컬럼이다.
+     * 염도 센서가 없어서 수위 변화로 증발량을 계산해 추정할 계획인데,
      * 그 계산의 출발점이 "처음에 얼마였나" 다. 사용자가 온보딩에서 넣는 값이 정확히 그것이다.
      *
      * <p>{@code tank_setting} 의 PK 는 {@code tank_id} 하나다. 어항당 한 행뿐이라

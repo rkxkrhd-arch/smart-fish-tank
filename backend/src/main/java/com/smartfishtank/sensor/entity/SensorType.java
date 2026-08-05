@@ -10,7 +10,7 @@ package com.smartfishtank.sensor.entity;
  *
  * <h2>{@code SALINITY} 는 측정이 아니라 파생값이다</h2>
  *
- * <p>어항에 염분 센서가 없고 {@code TelemetryPayload} 에도 필드가 없다. 이 값은 수위 접점
+ * <p>어항에 염도 센서가 없고 {@code TelemetryPayload} 에도 필드가 없다. 이 값은 수위 접점
  * 두 개에서 증발 보존으로 역산한다({@code sensor.domain.SalinityCalculator}). 그래서 성격이
  * 다르다 — <b>추정치이고, 연속값이 아니라 3단 계단이다.</b> 행에는 {@code status='ESTIMATED'}
  * 가 붙어 측정과 구별된다.

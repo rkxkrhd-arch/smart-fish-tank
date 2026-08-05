@@ -109,7 +109,7 @@ class SensorJudgeTest {
      * {@code AlertMessageFactory} 는 그 문장을 {@code direction} 으로 고른다.
      */
     @Test
-    @DisplayName("증발로 염도가 올라가면 위쪽 위험이다 — 방향이 뒤집히면 '염분을 보충하라' 는 반대 안내가 나간다")
+    @DisplayName("증발로 염도가 올라가면 위쪽 위험이다 — 방향이 뒤집히면 '염도를 보충하라' 는 반대 안내가 나간다")
     void evaporationRaisesSalinityAbove() {
         Judgement j = judge.judge(reading(SensorType.SALINITY, "36.0", "ppt", "ESTIMATED"), BANDS)
                 .orElseThrow();

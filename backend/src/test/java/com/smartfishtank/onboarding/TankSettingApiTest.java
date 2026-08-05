@@ -135,7 +135,7 @@ class TankSettingApiTest extends OnboardingTestSupport {
     @Test
     @DisplayName("다른 도메인의 컬럼은 PUT 이 건드리지 않는다")
     void putKeepsOtherDomainColumns() throws Exception {
-        // 온보딩이 남긴 염도가 설정 변경으로 지워지면 염분 추정의 기준값이 사라진다.
+        // 온보딩이 남긴 염도가 설정 변경으로 지워지면 염도 추정의 기준값이 사라진다.
         Timestamp now = Timestamp.valueOf(LocalDateTime.now(ZoneOffset.UTC));
         jdbc.update("""
                 INSERT INTO tank_setting (tank_id, baseline_salinity, baseline_at, updated_at)

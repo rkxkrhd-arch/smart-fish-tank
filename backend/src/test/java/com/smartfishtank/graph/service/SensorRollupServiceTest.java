@@ -85,7 +85,7 @@ class SensorRollupServiceTest {
     @Test
     @DisplayName("원본이 비어 있으면 재집계를 건너뛴다 — 지금 DB 가 실제로 그 상태다")
     void emptySourceSkipsRebuild() {
-        // 마지막 센서 수신이 2026-07-31 16:11 이후 없다. pH·암모니아·염분은 아예 0건이다.
+        // 마지막 센서 수신이 2026-07-31 16:11 이후 없다. pH·암모니아·염도는 아예 0건이다.
         when(repository.findOldestReceivedAt()).thenReturn(null);
 
         int 결과 = service.rebuildAllFromRaw(LocalDateTime.parse("2026-08-02T11:00"));

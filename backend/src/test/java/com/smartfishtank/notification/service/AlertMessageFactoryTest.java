@@ -76,28 +76,28 @@ class AlertMessageFactoryTest {
         }
 
         @Test
-        @DisplayName("염분은 숫자를 쓰지 않는다 — 단위가 세 갈래로 갈려 있어 오해를 부른다")
+        @DisplayName("염도는 숫자를 쓰지 않는다 — 단위가 세 갈래로 갈려 있어 오해를 부른다")
         void salinityHasNoNumber() {
             AlertMessage m = AlertMessageFactory.entered(
                     SensorType.SALINITY, AlertStage.CAUTION, Direction.ABOVE,
                     new BigDecimal("34.0"), new BigDecimal("26.6"), new BigDecimal("33.2"));
 
-            assertThat(m.title()).isEqualTo("염분 상승 주의");
+            assertThat(m.title()).isEqualTo("염도 상승 주의");
             assertThat(m.body()).isEqualTo(
-                    "염분이 주의 단계입니다. 증발로 농도가 높아졌을 수 있어요."
+                    "염도가 주의 단계입니다. 증발로 농도가 높아졌을 수 있어요."
                             + " 물 보충이 필요한지 확인해 주세요.");
             assertThat(m.body()).doesNotContain("34.0").doesNotContain("26.6");
         }
 
         @Test
-        @DisplayName("염분이 낮으면 과보충을 의심한다")
+        @DisplayName("염도가 낮으면 과보충을 의심한다")
         void salinityDown() {
             AlertMessage m = AlertMessageFactory.entered(
                     SensorType.SALINITY, AlertStage.DANGER, Direction.BELOW, null, null, null);
 
-            assertThat(m.title()).isEqualTo("염분 하락 위험");
+            assertThat(m.title()).isEqualTo("염도 하락 위험");
             assertThat(m.body()).isEqualTo(
-                    "염분이 위험 단계입니다. 물이 과하게 보충됐을 수 있어요. 염도를 확인해 주세요.");
+                    "염도가 위험 단계입니다. 물이 과하게 보충됐을 수 있어요. 염도를 확인해 주세요.");
         }
 
         @Test

@@ -16,7 +16,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 class PromptUnitsTest {
 
     @Test
-    @DisplayName("🔴 염분은 ppt 로 적는다 — SensorType 의 표시 기호 psu 를 덮어쓴다")
+    @DisplayName("🔴 염도는 ppt 로 적는다 — SensorType 의 표시 기호 psu 를 덮어쓴다")
     void salinityIsPpt() {
         // 저장·계산의 정본이 ppt 다(SalinityUnits). psu 를 그대로 쓰면 모델이 다른 축으로
         // 읽고도 수치가 비슷해 티가 나지 않는다. 2026-08-03 관제탑 확정.

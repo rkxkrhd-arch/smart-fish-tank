@@ -19,7 +19,7 @@ public record OnboardingCreateRequest(
          * 비중(SG). 예: 1.023
          *
          * <p>{@code tank_setting.baseline_salinity} 에 저장한다. 그 컬럼은 원래
-         * <b>염분 추정의 기준값</b>으로 만들어 둔 자리라, 사용자가 온보딩에서 넣는
+         * <b>염도 추정의 기준값</b>으로 만들어 둔 자리라, 사용자가 온보딩에서 넣는
          * 초기 염도와 용도가 정확히 같다.
          *
          * <p>선택값이다 — FE 가 한때 범위에서 뺐다가 다시 넣었다. 안 보내도 저장은 성립한다.

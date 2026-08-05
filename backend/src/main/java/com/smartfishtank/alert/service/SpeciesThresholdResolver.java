@@ -35,7 +35,7 @@ import org.springframework.stereotype.Service;
  * <h2>염도는 다른 센서와 성격이 다르다</h2>
  *
  * <p>구간을 만드는 방식은 수온·pH 와 똑같지만, <b>들어오는 값이 측정치가 아니라 추정치</b>다.
- * 염분 센서가 없어 수위 접점 두 개에서 역산하기 때문이다({@code SalinityCalculator}).
+ * 염도 센서가 없어 수위 접점 두 개에서 역산하기 때문이다({@code SalinityCalculator}).
  * 접점이 두 개라 값이 세 개뿐이고, 그래서 <b>5구간 중 최대 3개까지만 점등된다.</b>
  * 나머지 2구간이 영영 안 켜지는 것은 버그가 아니라 희소 도달이다.
  *

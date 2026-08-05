@@ -8,7 +8,7 @@ import java.math.BigDecimal;
 import java.util.Optional;
 
 /**
- * 염분 추정의 기준값을 읽는다. {@code tank_setting.baseline_salinity} 한 컬럼만 본다.
+ * 염도 추정의 기준값을 읽는다. {@code tank_setting.baseline_salinity} 한 컬럼만 본다.
  *
  * <h2>왜 {@code TankSettingRepository} 에 넣지 않았나</h2>
  *
@@ -34,7 +34,7 @@ public class TankBaselineRepository {
     /**
      * 기준 염도(ppt). <b>행이 없거나 컬럼이 {@code NULL} 이면 {@link Optional#empty()}</b> 다.
      *
-     * <p>두 경우를 구분하지 않는 이유 — 호출자가 할 일이 같다. 어느 쪽이든 염분을 산출할 수
+     * <p>두 경우를 구분하지 않는 이유 — 호출자가 할 일이 같다. 어느 쪽이든 염도를 산출할 수
      * 없으므로 <b>SALINITY 행을 만들지 않는다.</b> 0 이나 기본값으로 채우면 그 값이
      * 판정을 타고 알림까지 나간다.
      *

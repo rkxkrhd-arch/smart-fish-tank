@@ -35,7 +35,7 @@ import org.springframework.stereotype.Component;
  *
  * <h2>염도는 값의 출처만 다르고 판정 규칙은 같다</h2>
  *
- * <p>염분 센서가 없다. {@code TelemetryPayload} 에도 필드가 없다. 그래서 이 값은 수위 접점
+ * <p>염도 센서가 없다. {@code TelemetryPayload} 에도 필드가 없다. 그래서 이 값은 수위 접점
  * 두 개에서 증발 보존으로 역산한 <b>추정치</b>다({@code sensor.domain.SalinityCalculator}).
  * 이 클래스는 그 사실을 알 필요가 없다 — 여기 도착하는 시점에는 다른 연속값과 똑같은
  * {@code SensorReading} 이다. 파생이라는 사실은 행의 {@code status='ESTIMATED'} 에 남는다.

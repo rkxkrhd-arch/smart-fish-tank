@@ -57,7 +57,7 @@ class SensorGraphRepositoryTest {
     private static final String 수온 = "TEMPERATURE";
     private static final String 암모니아 = "AMMONIA";
 
-    /** 값이 없는 것이 지금의 정상 상태다. pH·암모니아·염분이 실제로 0건이다. */
+    /** 값이 없는 것이 지금의 정상 상태다. pH·암모니아·염도가 실제로 0건이다. */
     private static final LocalDateTime 빈구간_시작 = LocalDateTime.parse("2020-01-01T00:00");
     private static final LocalDateTime 빈구간_끝 = LocalDateTime.parse("2020-01-02T00:00");
 

@@ -307,7 +307,7 @@ class TelemetryMapperTest {
     }
 
     // =====================================================================
-    // 7. 염분 파생행 (S15P11E205-248)
+    // 7. 염도 파생행 (S15P11E205-248)
     //
     //    하드웨어에 염도 센서가 없다 — topics.py TELEMETRY_FIELDS 에 salinity 가 없다.
     //    이 행만 payload 에 대응 필드가 없고, 같은 payload 의 waterLevel 과
@@ -344,7 +344,7 @@ class TelemetryMapperTest {
 
     @Test
     @DisplayName("기준값이 있으면 SALINITY 행이 생긴다 — 단위는 ppt")
-    void 염분_행_생성() throws Exception {
+    void 염도_행_생성() throws Exception {
         Map<SensorType, SensorReading> rows = byType(mapWithBaseline(정상수위, BASELINE_PPT));
 
         assertThat(rows).containsKey(SensorType.SALINITY);

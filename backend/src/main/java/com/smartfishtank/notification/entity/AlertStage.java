@@ -22,7 +22,7 @@ package com.smartfishtank.notification.entity;
  *
  * <h2>범위형 센서는 셋만 쓴다</h2>
  *
- * 수온·pH·염분은 {@code NORMAL} · {@code CAUTION} · {@code DANGER} 만 나온다.
+ * 수온·pH·염도는 {@code NORMAL} · {@code CAUTION} · {@code DANGER} 만 나온다.
  * {@code WARNING}(경고)은 등급이 넷인 암모니아에서만 쓰인다.
  */
 public enum AlertStage {
