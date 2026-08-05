@@ -32,6 +32,39 @@ export type FeedNowResult = {
 };
 
 /**
+ * 기기가 **실제로 급여했는가**. `FeedDispatchStatus` 와 다른 질문에 답한다
+ * (S15P11E205-271).
+ *
+ * ```
+ * dispatchStatus    우리가 보냈는가        서버가 안다
+ * executionResult   기기가 실제로 했는가   기기만 안다
+ * ```
+ *
+ * 🔴 **`null` 은 실패가 아니라 "아직"** 이다. 급여는 몇 초 걸리므로 명령 직후에는 항상
+ *    `null` 이고, 기기가 꺼져 있으면 **영영** 채워지지 않는다. 서버는 없는 사실을
+ *    지어내지 않는다 — 기다림을 언제 포기할지는 앱이 정한다(`useFeedNow` 의 타임아웃).
+ */
+export type FeedExecutionResult = "SUCCESS" | "FAILED";
+
+/**
+ * 급여 명령 1건의 현재 상태. **급여 모달이 이걸 폴링한다**(S15P11E205-271).
+ *
+ * 🔴 `executionResult` 가 `undefined` 로 올 수 있다 — 나중에 추가된 필드라 옛 서버에는
+ *    아예 없다. `=== null` 로만 검사하면 그 경우가 "결과가 왔다" 로 통과한다.
+ *    받는 쪽에서 `?? null` 로 눕혀 쓴다.
+ */
+export type FeedCommandStatus = {
+  commandId: number;
+  dispatchStatus: FeedDispatchStatus;
+  rejectReason: string | null;
+  executionResult: FeedExecutionResult | null;
+  /** 기기가 준 실패 사유 원문(`SCHEDULE_NOT_CONFIGURED` 등). 모르는 값이 올 수 있다. */
+  executionReason: string | null;
+  /** 결과를 받은 시각(UTC). 아직이면 `null`. */
+  resultedAt: string | null;
+};
+
+/**
  * 저장된 급여 설정.
  *
  * `feedTime`·`amountG` 는 **설정한 적 없으면 `null`** 이다. 서버가 기본값을 지어내지 않는다 —
@@ -91,6 +124,43 @@ export async function feedNow(
 
   if (!result.ok) {
     console.warn("급여 명령을 보내지 못했습니다:", result.reason);
+    return null;
+  }
+
+  return result.data;
+}
+
+/**
+ * 급여 명령 1건의 현재 상태 — `GET /tanks/{tankId}/feed/commands/{commandId}`
+ * (S15P11E205-271).
+ *
+ * <h2>왜 폴링인가</h2>
+ *
+ * 실행 결과는 기기가 **몇 초 뒤** MQTT 로 보고한다. 수동 급여는 그걸 푸시로 알리지 않는다 —
+ * 방금 자기가 누른 것을 배너로 또 알릴 이유가 없어서 백엔드가 일부러 끈다
+ * (`FeederInboundService`). 그래서 결과를 아는 길이 이 조회뿐이다.
+ *
+ * 🔴 **실패(`null`)와 "아직 결과 없음" 을 구분해야 한다.** 이 함수가 `null` 을 주는 것은
+ *    *조회 자체가 실패*했다는 뜻이고, 조회는 됐는데 결과가 아직인 경우는
+ *    `executionResult: null` 인 객체로 온다. 둘을 합치면 네트워크가 한 번 끊겼을 때
+ *    급여를 실패로 표시하게 된다.
+ *
+ * ⚠️ `timeoutMs` 가 짧다(4초). 1초 간격으로 반복 호출하는 자리라 기본값(6초)이면
+ *    느린 회선에서 요청이 서로 겹쳐 쌓인다.
+ */
+export async function getFeedCommandStatus(
+  userId: number,
+  tankId: number,
+  commandId: number,
+): Promise<FeedCommandStatus | null> {
+  const result = await apiGet<FeedCommandStatus>(
+    `/api/v1/tanks/${tankId}/feed/commands/${commandId}`,
+    { headers: { "X-User-Id": String(userId) }, timeoutMs: 4000 },
+  );
+
+  if (!result.ok) {
+    // 폴링 중 한두 번 실패하는 것은 정상이다. 경고를 남기되 호출자는 계속 시도한다.
+    console.warn("급여 결과를 확인하지 못했습니다:", result.reason);
     return null;
   }
 

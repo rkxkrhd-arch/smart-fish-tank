@@ -4,12 +4,13 @@ import {
   ActivityIndicator,
   Alert,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 
 import { ControlRow } from "@/components/manual-control/control-row";
+import { FeedResultModal } from "@/components/manual-control/feed-result-modal";
+import { NumberInputModal } from "@/components/manual-control/number-input-modal";
 import { TimePickerModal } from "@/components/manual-control/time-picker-modal";
 import { Text } from "@/components/text";
 import {
@@ -20,8 +21,8 @@ import {
   parseFeedAmount,
 } from "@/constants/manual-control";
 import { colors } from "@/constants/theme";
+import { useFeedNow } from "@/hooks/use-feed-now";
 import { FeedingSettingState } from "@/hooks/use-feeding-setting";
-import { FeedNowResult, feedNow } from "@/lib/api/feed";
 
 type Session = { userId: number; tankId: number };
 
@@ -50,9 +51,17 @@ export function FeedSection({
   const [amount, setAmount] = useState(INITIAL_FEED_AMOUNT);
   const [feedTime, setFeedTime] = useState(INITIAL_FEED_TIME);
   const [showTimePicker, setShowTimePicker] = useState(false);
+  const [showAmountInput, setShowAmountInput] = useState(false);
 
-  /** 급여 명령이 날아가 있는 동안 버튼을 잠근다. 연타로 사료가 두 번 나가는 걸 막는다. */
-  const [sending, setSending] = useState(false);
+  /**
+   * 지금 급여의 진행 상태 (S15P11E205-271).
+   *
+   * 🔴 예전에는 `sending` 이라는 불리언 하나였고, `POST` 가 돌아오면 곧바로 풀렸다.
+   *    그런데 `POST` 가 돌아온 시점은 **"명령을 보냈다"** 까지다 — 사료가 나왔는지는
+   *    몇 초 뒤 기기가 보고해야 안다. 이 훅이 그 보고를 폴링하고, 그동안 `busy` 를
+   *    유지해 버튼을 잠근다. 결과가 나오기 전에 다시 눌리면 사료가 두 번 나간다.
+   */
+  const feedNow = useFeedNow();
 
   const { setting } = feeding;
 
@@ -61,7 +70,7 @@ export function FeedSection({
    * 훅의 `busy`(종류 무관)를 쓴다 — 훅이 어차피 겹친 요청을 거부하는데,
    * 버튼이 눌리는 채로 두면 "저장하지 못했어요" 알림만 뜬다.
    */
-  const locked = session === null || sending || feeding.busy;
+  const locked = session === null || feedNow.busy || feeding.busy;
 
   /**
    * 이 카드가 **스스로** 저장 중인가.
@@ -70,7 +79,7 @@ export function FeedSection({
    *    급여 토글을 눌렀을 때 아래 급여 카드가 통째로 잠기고 저장 버튼이 스피너로 바뀐다 —
    *    누르지도 않은 곳이 리로딩되는 것처럼 보인다.
    */
-  const savingHere = sending || feeding.pending === "save";
+  const savingHere = feedNow.busy || feeding.pending === "save";
 
   // 저장된 설정을 입력칸에 반영한다.
   //
@@ -91,7 +100,13 @@ export function FeedSection({
     if (savedFeedTime !== null) setFeedTime(parseFeedTime(savedFeedTime));
   }, [savedFeedTime]);
 
-  /** 입력칸을 읽고 검사한다. 잘못된 값이면 안내하고 null 을 준다. */
+  /**
+   * 급여량을 읽고 검사한다. 잘못된 값이면 안내하고 null 을 준다.
+   *
+   * 값이 시트를 거쳐 들어오면서(`NumberInputModal` 의 `validate`) 여기까지 잘못된 값이
+   * 올라오는 길은 사실상 없다. 그래도 남겨둔다 — 서버로 나가기 직전의 마지막 관문이고,
+   * 나중에 값을 넣는 길이 하나 더 생겼을 때 조용히 통과하면 안 된다.
+   */
   function readAmount(): number | null {
     const value = parseFeedAmount(amount);
     if (value === null) {
@@ -138,26 +153,11 @@ export function FeedSection({
           : ""),
       [
         { text: "취소", style: "cancel" },
-        { text: "급여", onPress: () => runFeedNow(session) },
+        // 여기서부터는 훅이 맡는다 — 명령을 보내고, 기기 보고를 폴링하고,
+        // 그 상태를 아래 `FeedResultModal` 이 그린다.
+        { text: "급여", onPress: () => feedNow.start(session) },
       ],
     );
-  }
-
-  async function runFeedNow(current: Session) {
-    setSending(true);
-    const result = await feedNow(current.userId, current.tankId);
-    setSending(false);
-
-    if (result === null) {
-      Alert.alert(
-        "급여 요청을 보내지 못했어요",
-        "네트워크 상태를 확인하고 다시 시도해주세요.",
-      );
-      return;
-    }
-
-    const [title, message] = describeFeedResult(result);
-    Alert.alert(title, message);
   }
 
   async function handleSaveSchedule() {
@@ -202,20 +202,36 @@ export function FeedSection({
     <>
       <View style={styles.card}>
         <ControlRow icon="nutrition-outline" label="급여량">
-          <View style={styles.amountBox}>
-            <TextInput
-              style={styles.amountInput}
-              value={amount}
-              keyboardType="decimal-pad"
-              maxLength={7}
-              // 타이핑은 아무것도 쓰지 않는다. 자기 저장 중에만 막는다 —
-              // 토글 요청 때문에 입력칸이 잠기면 이유를 알 수 없다.
-              editable={!savingHere}
-              onChangeText={setAmount}
-            />
+          {/* 값은 시트에서 친다. 카드 안에서 바로 치면 키보드가 이 줄을 덮는다
+              (`NumberInputModal` 주석). 자기 저장 중에만 막는다 — 토글 요청 때문에
+              입력칸이 잠기면 이유를 알 수 없다. */}
+          <TouchableOpacity
+            style={styles.amountBox}
+            activeOpacity={0.7}
+            disabled={savingHere}
+            onPress={() => setShowAmountInput(true)}
+          >
+            <Text style={styles.amountValue}>{amount}</Text>
             <Text style={styles.amountUnit}>g</Text>
-          </View>
+            <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+          </TouchableOpacity>
         </ControlRow>
+
+        <NumberInputModal
+          visible={showAmountInput}
+          title="급여량"
+          hint={`${FEED_AMOUNT_MIN_G} ~ ${FEED_AMOUNT_MAX_G} 사이, 소수점 두 자리까지`}
+          unit="g"
+          value={amount}
+          maxLength={7}
+          validate={(text) =>
+            parseFeedAmount(text) === null
+              ? `${FEED_AMOUNT_MIN_G} ~ ${FEED_AMOUNT_MAX_G} 사이의 숫자로, 소수점 두 자리까지 입력해주세요.`
+              : null
+          }
+          onConfirm={setAmount}
+          onClose={() => setShowAmountInput(false)}
+        />
 
         <View style={styles.divider} />
 
@@ -265,13 +281,23 @@ export function FeedSection({
           disabled={locked}
           onPress={handleFeedNow}
         >
-          {sending ? (
+          {feedNow.busy ? (
             <ActivityIndicator size="small" color={colors.onBorder} />
           ) : (
             <Text style={styles.feedNowBtnText}>지금 급여</Text>
           )}
         </TouchableOpacity>
       </View>
+
+      {/* 명령을 보내는 중 → 급여 중 → 성공·실패까지를 한 화면이 이어서 보여준다.
+          🔴 수동 급여는 푸시가 오지 않으므로(백엔드가 일부러 끈다) 여기서 놓치면
+             결과를 다시 볼 곳이 알림함뿐이다. */}
+      <FeedResultModal
+        phase={feedNow.phase}
+        title={feedNow.title}
+        message={feedNow.message}
+        onClose={feedNow.dismiss}
+      />
 
       <Text style={styles.note}>
         급여량은 저장해야 기기에 반영돼요. 지금 급여와 예약이 같은 값을 씁니다.
@@ -293,43 +319,15 @@ function formatTime(date: Date) {
   return `${h}:${m}`;
 }
 
-/**
- * 급여 응답을 사용자 문구로 옮긴다.
+/*
+ * 🔴 `describeFeedResult` 가 여기 있었다. `useFeedNow` 로 옮겼다(S15P11E205-271).
  *
- * ⚠️ **"급여 완료" 라고 쓰지 않는다.** 서버가 아는 것은 "명령을 보냈는가" 까지이고
- * 사료가 실제로 나왔는지는 급여기의 결과 보고를 받아야 안다
- * (백엔드 `FeedResponse` 주석 — "dispatchStatus 는 보냈는가이지 나왔는가가 아니다").
+ * 문구가 **명령 응답(`FeedNowResult`)만으로 정해지지 않기** 때문이다. 이제는 기기가
+ * 보고한 실행 결과까지 봐야 하고, 그 둘은 시점이 다르다(즉시 / 몇 초 뒤). 화면 파일에
+ * 두면 "지금 어느 단계의 문구인가" 를 컴포넌트가 관리해야 한다.
+ *
+ * 여기 다시 만들지 마라 — 두 곳에서 문구를 만들면 같은 실패가 화면마다 다르게 읽힌다.
  */
-function describeFeedResult(result: FeedNowResult): [string, string] {
-  // 명령을 아예 만들지 못한 경우다. 서버가 이유를 문장으로 주므로 그대로 보여준다.
-  if (result.rejectReason) {
-    return ["급여하지 못했어요", result.rejectReason];
-  }
-
-  switch (result.dispatchStatus) {
-    case "SENT":
-      // 🔴 화면 입력값으로 폴백하지 않는다(S15P11E205-257). 나가는 양은 서버가 아는
-      //    저장값이고, 입력칸의 초안이 아니다. 폴백을 두면 저장하지 않은 값을
-      //    "이만큼 급여합니다" 로 보여주게 된다.
-      return [
-        "급여를 시작했어요",
-        result.amountG === null
-          ? "저장된 급여량으로 급여합니다."
-          : `${result.amountG}g 을 급여합니다.`,
-      ];
-    case "FAILED":
-      return [
-        "급여기에 연결할 수 없어요",
-        "장치 전원과 네트워크를 확인한 뒤 다시 시도해주세요.",
-      ];
-    case "PENDING":
-    default:
-      return [
-        "급여 결과를 확인하는 중이에요",
-        "명령이 전달됐는지 확인하고 있어요. 잠시 뒤 다시 눌러주세요.",
-      ];
-  }
-}
 
 const styles = StyleSheet.create({
   card: {
@@ -367,11 +365,10 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
 
-  amountInput: {
+  amountValue: {
     fontSize: 14,
     fontFamily: "Pretendard-SemiBold",
     color: colors.text,
-    padding: 0,
     minWidth: 48,
     textAlign: "right",
   },

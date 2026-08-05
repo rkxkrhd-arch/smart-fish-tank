@@ -36,7 +36,41 @@ export const DEVICE_DISPLAY: Record<
   WATER_PUMP: { icon: "water-outline", title: "수위 자동제어", device: "워터펌프" },
 };
 
+/**
+ * 염도 입력칸 기본값(비중). **서버에 기준값이 없을 때만** 보이는 값이다.
+ *
+ * 서버는 정한 적 없는 어항에 `sg: null` 을 준다 — 기본값을 지어내지 않는다.
+ * 그래야 "사용자가 잰 값" 과 "우리가 채운 값" 이 구분된다.
+ */
 export const INITIAL_SALINITY = "1.023";
+
+/**
+ * 기준 염도(비중) 허용 범위. **백엔드 검증과 같은 규칙**이다
+ * (`SalinityBaselineUpdateRequest` — `@DecimalMin("1.0")`, `@DecimalMax("1.1")`,
+ * 온보딩 입력 `OnboardingCreateRequest.salinity` 도 같은 범위다).
+ *
+ * 화면에서만 통하는 더 좁은/넓은 규칙을 새로 만들지 않는다 — 한쪽만 고쳐지는 날이 오면
+ * 화면은 통과시켰는데 서버가 400 을 주는 상태가 된다.
+ */
+export const SALINITY_SG_MIN = 1.0;
+export const SALINITY_SG_MAX = 1.1;
+
+/**
+ * 입력칸의 문자열을 비중으로 바꾼다. 규칙에 맞지 않으면 `null`.
+ *
+ * 소수 다섯 자리까지만 받는 이유는 서버가 SG 를 그 자리수로 돌려주기 때문이다
+ * (`SalinityUnits.SG_SCALE`). 더 넣어도 ppt(`DECIMAL(10,4)`)로 저장되면서 잘리는데,
+ * 그러면 입력한 값과 화면에 남는 값이 조용히 달라진다.
+ */
+export function parseSalinitySg(text: string): number | null {
+  const trimmed = text.trim();
+  if (!/^\d(\.\d{1,5})?$/.test(trimmed)) return null;
+
+  const value = Number(trimmed);
+  if (value < SALINITY_SG_MIN || value > SALINITY_SG_MAX) return null;
+
+  return value;
+}
 
 /**
  * 급여 시각 기본값. **서버가 설정을 안 준 경우에만** 화면에 보이는 값이다.
