@@ -267,9 +267,13 @@ class GraphAiSummaryServiceTest {
     private void givenHistory() {
         LocalDateTime to = LocalDateTime.of(2026, 8, 3, 5, 0);
 
-        when(graphQueryService.getHistory(eq(TANK_ID), eq(USER_ID), any(), any(), isNull(), isNull()))
+        // 🔴 size 를 명시적으로 24 로 단언한다 (S15P11E205-274). null 을 주면 서버 기본값 10칸이
+        //    쓰이는데, 프롬프트에는 "최근 24시간" 이라고 적혀 있어 모델이 <b>24시간을 봤다고
+        //    믿고 최근 10시간만 보고</b> 문장을 쓴다. 파싱도 500 도 나지 않고 새벽 사건이
+        //    조용히 빠지는 결함이라, 인자를 느슨하게 두면 회귀를 잡을 수 없다.
+        when(graphQueryService.getHistory(eq(TANK_ID), eq(USER_ID), any(), any(), isNull(), eq(24)))
                 .thenAnswer(call -> GraphHistoryResponse.of(TANK_ID, call.getArgument(2),
-                        GraphInterval.HOUR, to.minusHours(10), to, false,
+                        GraphInterval.HOUR, to.minusHours(24), to, false,
                         List.of(GraphHistoryResponse.Point.continuous(to.minusHours(1),
                                 new BigDecimal("25.4"), new BigDecimal("25.1"),
                                 new BigDecimal("25.9"), 720))));
