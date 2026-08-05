@@ -23,7 +23,8 @@ import java.time.LocalTime;
  *
  * @param feedTime 급여 시각. 설정한 적 없으면 {@code null}
  * @param amountG  급여량(그램). 설정한 적 없으면 {@code null}
- * @param active   자동 급여 사용 여부. {@code false} 면 발행 목록이 빈 배열이 되어 기기가 예약을 잊는다
+ * @param active   자동 급여 사용 여부. {@code control/config} 의 {@code feeder} 키로 나가
+ *                 <b>예약 실행만</b> 막는다. 저장된 시각·급여량은 지우지 않는다
  */
 public record FeedingSettings(LocalTime feedTime, BigDecimal amountG, boolean active) {
 
@@ -33,13 +34,23 @@ public record FeedingSettings(LocalTime feedTime, BigDecimal amountG, boolean ac
     }
 
     /**
-     * 기기에 내려보낼 수 있는 상태인가.
+     * 기기에 내려보낼 값이 갖춰졌는가 — <b>시각과 급여량이 둘 다 있는가</b>.
      *
-     * <p>{@code active} 만으로는 부족하다 — 시각이나 양이 없으면 명령을 만들 수 없다.
-     * 셋을 함께 보는 판단을 호출자마다 반복하지 않도록 여기 둔다.
+     * <h2>🔴 {@code active} 를 보지 않는다 (S15P11E205-257)</h2>
+     *
+     * <p>이전에는 {@code active &&} 가 앞에 붙어 있었고, 그래서 자동 급여를 끄면
+     * {@code config/feeder/schedules} 에 <b>빈 배열</b>이 발행됐다. 계약서 99-100행이
+     * 그것을 금지한다 — 빈 배열은 기기에 저장된 급여량까지 지우고, 그러면
+     * <b>수동 급여까지 불가능</b>해진다(수동 급여 명령에 급여량이 실리지 않으므로).
+     *
+     * <p>이제 이 판단은 "예약을 발행할 수 있는가" 이고, <b>켜져 있는가는 별개</b>다.
+     * ON/OFF 는 {@link FeederAutoFeedMessage} 가 {@code control/config} 로 따로 보낸다.
+     *
+     * <p>수동 급여도 이 값을 본다 — 기기가 저장된 급여량으로 급여하므로,
+     * 한 번도 발행된 적 없으면 기기에 급여량이 없다.
      */
     public boolean isPublishable() {
-        return active && feedTime != null && amountG != null
+        return feedTime != null && amountG != null
                 && amountG.compareTo(BigDecimal.ZERO) > 0;
     }
 }
