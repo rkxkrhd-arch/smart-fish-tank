@@ -14,14 +14,15 @@ import {
   getAmmoniaStage,
   getPhStage,
   getTempStage,
-  getSalinityStage,
   stageIconStyle,
 } from "@/constants/telemetry-status";
 import { useDeviceControl } from "@/hooks/use-device-control";
 import { useFeedingSetting } from "@/hooks/use-feeding-setting";
+import { useSensorLatest } from "@/hooks/use-sensor-latest";
 import { useTelemetry } from "@/hooks/use-telemetry";
 import { DeviceControl, DeviceType } from "@/lib/api/devices";
 import { FeedingSetting } from "@/lib/api/feed";
+import { pickSensor } from "@/lib/api/sensors";
 import { registerPushIfAllowed } from "@/lib/push-registration";
 import { markAppEntered } from "@/lib/app-entry";
 import { getSensorTankId, getUserId } from "@/lib/storage";
@@ -49,6 +50,13 @@ export default function Index() {
 
   const deviceControl = useDeviceControl(session);
   const feeding = useFeedingSetting(session);
+
+  // 염도는 MQTT 페이로드에 없다 — 서버가 수위 접점 두 개로 역산하는 파생값이라
+  // REST 로 받아야 한다. MQTT 는 "새 값이 나왔다" 는 신호로만 쓴다(5초 주기).
+  //
+  // 🔴 여기서 염도를 직접 계산하지 마라. 접점 높이·기준 염도·판정 임계값이 전부
+  //    서버에 있고, 한 벌 더 만들면 화면과 푸시가 서로 다른 등급을 말한다.
+  const sensors = useSensorLatest(session, telemetry.data?.measuredAt ?? null);
 
   // 이 화면이 그려진 뒤에 스플래시를 내린다. 그래야 중간에 빈 화면이 안 보인다.
   // 알림 탭으로 켜진 경우 이 시점 이후에 알림 화면이 올라간다(lib/app-entry.ts).
@@ -102,15 +110,30 @@ export default function Index() {
   const ph = telemetry.data?.ph ?? null;
   const ammonia = telemetry.data?.ammonia ?? null;
 
-  // 염도는 텔레메트리 페이로드에 아예 없다. 센서가 없어 수위로 역산하는 값이고
-  // 그 계산은 서버가 한다 — FE 로 내려오는 경로가 아직 없어 **항상** 모른다.
-  // 값이 생기면 여기만 바꾸면 나머지(단위·뱃지·아이콘 색)가 따라온다.
-  const salinity = null;
+  // 염도. 서버가 산출한 값과 등급을 **그대로** 쓴다.
+  //
+  // 🔴 화면 단위는 SG 다(`sg`), ppt(`value`)가 아니다. 사용자가 비중계로 읽고 온보딩·
+  //    수동 제어에 입력하는 값이 SG 라서, ppt 로 보여주면 자기가 넣은 1.023 과 화면의
+  //    30.56 이 따로 논다. 환산은 서버가 한다 — 여기서 다시 구현하면 앵커가 두 벌이 된다.
+  //
+  // 🔴 stage 도 앱에서 다시 재지 않는다. 염도 등급은 도감 범위가 아니라 수위 접점
+  //    조합에서 나오는데(TankLevelState), 도감으로 재면 수위 "주의" 구간의 염도가
+  //    "위험" 으로 나온다 — 같은 순간에 화면과 푸시가 다른 말을 하게 된다.
+  //
+  // stale 이면 값을 버린다. telemetry 가 retain=true 라 Pico 가 꺼져 있어도
+  // 브로커에 남은 옛 값이 재배달되는데, 그걸 현재값으로 그리면 죽은 어항이 정상으로 보인다.
+  // 🔴 `?? null` 이 없으면 화면이 죽는다. 위 수온·pH 와 같은 규율이고 이유도 같다 —
+  //    서버가 필드를 안 준 경우(`undefined`)와 값이 비어 있는 경우(`null`)를 화면에서
+  //    같게 다뤄야 한다. `sg` 는 나중에 추가된 필드라 옛 서버에는 아예 없고,
+  //    `=== null` 로만 검사하면 `undefined` 가 그대로 통과해 `.toFixed()` 에서 터진다.
+  const salinityRow = pickSensor(sensors.latest, "SALINITY");
+  const salinityFresh = salinityRow !== null && !salinityRow.stale;
+  const salinity = salinityFresh ? salinityRow.sg ?? null : null;
+  const salinityStage = salinityFresh ? salinityRow.stage ?? null : null;
 
   const tempStage = getTempStage(temp);
   const phStage = getPhStage(ph);
   const ammoniaStage = getAmmoniaStage(ammonia);
-  const salinityStage = getSalinityStage(salinity);
 
   const waterParams: WaterParam[] = [
     {
@@ -147,10 +170,12 @@ export default function Index() {
     {
       id: "sal",
       label: "염도",
-      // salinity 가 지금은 항상 null 이라 삼항이 죽은 가지가 된다(TS 가 never 로 좁힌다).
-      // 값이 생기면 위 수온·pH 와 같은 모양으로 되돌린다.
-      value: UNKNOWN_VALUE,
-      unit: "",
+      // 소수 셋으로 자른다. 비중계 눈금이 그 자리수이고(1.023) 사용자가 입력하는 값과
+      // 같은 모양이라 비교가 된다. 서버는 다섯째 자리까지 주지만 그건 ppt 왕복 환산의
+      // 부산물이라 표시에는 거짓 정밀도다.
+      value: salinity === null ? UNKNOWN_VALUE : salinity.toFixed(3),
+      // 값이 없으면 단위도 숨긴다 — "— SG" 는 값이 있는 것처럼 읽힌다.
+      unit: salinity === null ? "" : "SG",
       stage: salinityStage,
       icon: "layers-outline",
       ...stageIconStyle(salinityStage),

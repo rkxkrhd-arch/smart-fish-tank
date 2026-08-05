@@ -90,13 +90,26 @@ export const ALERT_TYPE_LABEL: Record<AlertType, string> = {
  *
  * 센서 고장·연결 끊김은 뺐다 — 사용자가 골라서 보는 항목이 아니고,
  * 탭이 늘어나면 자주 쓰는 수온·pH 가 화면 밖으로 밀린다. "전체" 에는 나온다.
+ *
+ * <h2>🔴 수위도 뺐다 (S15P11E205-271 · 사용자 결정 2026-08-05)</h2>
+ *
+ * 수위 알림을 더 이상 만들지 않는다. 수위와 염도는 **같은 사건의 원인과 결과**라
+ * (염도가 수위에서 역산한 파생값이다) 물이 한 번 줄 때마다 알림이 두 개 나갔고,
+ * 사용자에게는 같은 말을 두 번 하는 것이었다. 조치의 근거인 **염도만 남겼다**
+ * (백엔드 `AlertPipeline.notifiable`).
+ *
+ * 새 알림이 안 생기는데 탭을 두면 **눌러도 늘 비어 있는 탭**이 된다.
+ *
+ * ⚠️ `WATER_LEVEL` 을 {@link ALERT_TYPE_LABEL}·{@link ALERT_TYPE_ICON} 에서는 지우지 않았다.
+ *    이 결정 **이전에 쌓인 행이 DB 에 남아 있고** 그건 "전체" 탭에 계속 보인다.
+ *    라벨을 지우면 그 행들이 이름 없이 기본 아이콘으로 뜬다 — 센서 고장·연결 끊김을
+ *    탭에서만 뺀 것과 같은 처리다.
  */
 export const ALERT_FILTER_TYPES: AlertType[] = [
   "TEMPERATURE",
   "PH",
   "AMMONIA",
   "SALINITY",
-  "WATER_LEVEL",
   "FEEDING",
   "BEHAVIOR",
 ];

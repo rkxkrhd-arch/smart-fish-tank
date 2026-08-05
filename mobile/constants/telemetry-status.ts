@@ -35,11 +35,14 @@ export type AmmoniaLevel = "SAFE" | "ALERT" | "ALARM" | "TOXIC";
  *   암모니아   SAFE · ALERT · ALARM · TOXIC
  *             정상   주의    경고    위험
  *
- * 염도는 서버가 stage를 계산해서 내려준다(수위 접점 2개로 역산, 세 구간).
- * 아래 표는 서버 값이 붙기 전까지 쓰는 임시값이다.
+ * 🔴 염도는 여기 없다. **서버가 stage 를 계산해서 내려준다**(`GET /sensors/latest`).
  *
- *   염도       1.021 ─ 1.024 ─ 1.026 ─ 1.028 (SG)
- *             주의    정상    주의
+ *    등급의 출처가 다르기 때문이다 — 수온·pH 는 도감 범위 ± 여유폭이지만 염도는
+ *    수위 접점 두 개가 만드는 물리 등급이다(백엔드 `TankLevelState`). 도감으로 재면
+ *    수위 "주의" 구간의 염도가 "위험" 으로 나와, 같은 순간에 화면과 푸시가 다른 말을 한다.
+ *
+ *    예전에는 여기에 SG 밴드(1.021~1.028)가 임시로 있었다. 서버 값이 붙으면서 지웠다 —
+ *    남겨두면 누군가 다시 그걸로 재고, 그 순간 임계값이 두 벌이 된다.
  */
 
 /** 경계값을 오름차순으로 두고, 값이 속한 구간의 단계를 돌려준다. */
@@ -75,16 +78,8 @@ const TEMP_BAND: Band = { warnMin: 23, normalMin: 24, normalMax: 26, warnMax: 27
 /** 도감 7.9~8.3, 여유폭 ±0.3 */
 const PH_BAND: Band = { warnMin: 7.6, normalMin: 7.9, normalMax: 8.3, warnMax: 8.6 };
 
-/** 서버가 stage 를 내려주기 전까지 쓰는 임시값. 백엔드에 염도 밴드가 아직 없다. */
-const SALINITY_BAND: Band = {
-  warnMin: 1.021,
-  normalMin: 1.024,
-  normalMax: 1.026,
-  warnMax: 1.028,
-};
-
 /*
- * 🔴 네 함수 모두 `null` 을 받으면 `null` 을 돌려준다.
+ * 🔴 세 함수 모두 `null` 을 받으면 `null` 을 돌려준다.
  *
  * 값을 못 받았을 때 그럴듯한 기본값(25.4℃ · pH 8.1 · SAFE)을 채우면 화면이
  * "정상" 이라고 말한다. 센서가 죽어 있는 동안에도 그렇다 — 위험한 방향의 거짓말이다.
@@ -99,10 +94,6 @@ export function getPhStage(value: number | null): AlertStage | null {
   return value === null ? null : classify(value, PH_BAND);
 }
 
-export function getSalinityStage(value: number | null): AlertStage | null {
-  return value === null ? null : classify(value, SALINITY_BAND);
-}
-
 /** 암모니아만 4단계다. 경고(ALARM)가 따로 있다. */
 export function getAmmoniaStage(level: AmmoniaLevel | null): AlertStage | null {
   if (level === null) return null;
@@ -112,10 +103,20 @@ export function getAmmoniaStage(level: AmmoniaLevel | null): AlertStage | null {
   return "DANGER";
 }
 
-export function stageIconStyle(stage: AlertStage | null): {
+/**
+ * 등급 → 아이콘 배경·색.
+ *
+ * 🔴 **모르는 값이 와도 죽지 않는다.** 예전에는 `ALERT_STAGE_STYLE[stage]` 결과를 그대로
+ *    썼는데, 서버가 우리가 모르는 등급을 하나 추가하거나 필드를 빼면 `undefined` 가 나와
+ *    `style.tint` 에서 **홈 화면 전체가 하얗게 죽었다.** 배지 색 하나 때문에 화면을
+ *    잃을 이유가 없다 — 모르면 "모름" 스타일로 떨어뜨린다.
+ *
+ * @param stage `null`·`undefined`·모르는 문자열이면 전부 "모름" 으로 본다
+ */
+export function stageIconStyle(stage: AlertStage | null | undefined): {
   iconBg: string;
   iconColor: string;
 } {
-  const style = stage === null ? UNKNOWN_STAGE_STYLE : ALERT_STAGE_STYLE[stage];
+  const style = (stage != null && ALERT_STAGE_STYLE[stage]) || UNKNOWN_STAGE_STYLE;
   return { iconBg: style.tint, iconColor: style.accent };
 }
