@@ -1,17 +1,22 @@
 package com.smartfishtank.notification.infra;
 
+import com.google.firebase.messaging.AndroidConfig;
 import com.google.firebase.messaging.BatchResponse;
 import com.google.firebase.messaging.FirebaseMessaging;
 import com.google.firebase.messaging.FirebaseMessagingException;
+import com.google.firebase.messaging.Message;
 import com.google.firebase.messaging.MessagingErrorCode;
+import com.google.firebase.messaging.MulticastMessage;
 import com.google.firebase.messaging.SendResponse;
 import com.smartfishtank.notification.infra.FcmProperties;
+import java.lang.reflect.Field;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
 import org.springframework.test.util.ReflectionTestUtils;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -277,7 +282,91 @@ class FcmSenderTest {
         assertThat(result.failureCount()).isEqualTo(2);
     }
 
+    // ---------- Android 채널 지정 ----------
+
+    @Test
+    void 단건_발송에_Android_설정을_붙인다() throws Exception {
+        초기화됨();
+        when(messaging.send(any())).thenReturn("projects/smartfishtank-e205/messages/1");
+
+        sender.send("live-token", TITLE, BODY, DATA);
+
+        ArgumentCaptor<Message> captor = ArgumentCaptor.forClass(Message.class);
+        verify(messaging).send(captor.capture());
+        assertThat(안드로이드설정(captor.getValue())).isSameAs(FcmSender.ANDROID_CONFIG);
+    }
+
+    @Test
+    void 다건_발송도_같은_Android_설정을_붙인다() throws Exception {
+        // 🔴 이게 이 티켓에서 가장 중요한 단언이다.
+        //    한쪽 경로에만 붙이면 그 경로의 알림만 폴백 채널로 가는데,
+        //    증상이 똑같이 "잘 오는 것처럼" 보여 발견되지 않는다.
+        초기화됨();
+        BatchResponse 결과 = 응답(성공());   // when() 밖에서 먼저 만든다 (클래스 주석 참조)
+        when(messaging.sendEachForMulticast(any())).thenReturn(결과);
+
+        sender.sendAll(List.of("live-token"), TITLE, BODY, DATA);
+
+        ArgumentCaptor<MulticastMessage> captor = ArgumentCaptor.forClass(MulticastMessage.class);
+        verify(messaging).sendEachForMulticast(captor.capture());
+        // isSameAs — 두 경로가 '같은 값'이 아니라 '같은 인스턴스'를 쓰는지 본다.
+        // 값 비교로 두면 나중에 한쪽에서 따로 만들어 써도 통과한다.
+        assertThat(안드로이드설정(captor.getValue())).isSameAs(FcmSender.ANDROID_CONFIG);
+    }
+
+    @Test
+    void 채널_id_는_앱과_맞춘_default_다() {
+        // mobile/app.json 의 defaultChannel 과
+        // mobile/lib/notification-handler.ts 의 setNotificationChannelAsync 인자와 같아야 한다.
+        // 이 단언이 깨졌다면 세 곳 중 하나만 바꾼 것이다 — FE 쪽도 같이 바꿨는지 확인해야 한다.
+        assertThat(FcmSender.ANDROID_CHANNEL_ID).isEqualTo("default");
+
+        Object 알림설정 = 필드(FcmSender.ANDROID_CONFIG, "notification");
+        assertThat(필드(알림설정, "channelId")).isEqualTo("default");
+    }
+
+    @Test
+    void 우선순위는_HIGH_다() {
+        // 지정하지 않으면 normal 이고, 기기가 Doze 면 배달이 미뤄진다.
+        // 수질 경보는 늦게 도착하면 의미가 없다.
+        assertThat(필드(FcmSender.ANDROID_CONFIG, "priority")).isEqualTo("high");
+    }
+
     // ---------- 헬퍼 ----------
+
+    /**
+     * 메시지에 실린 {@link AndroidConfig} 를 꺼낸다.
+     *
+     * <p>firebase-admin 의 {@code Message.getAndroidConfig()} 는 package-private 이라
+     * 이 패키지에서 부를 수 없다. 그래서 필드를 직접 읽는다 — <b>이름이 아니라 타입으로</b>
+     * 찾으므로 라이브러리가 필드명을 바꿔도 견딘다. 깨져도 프로덕션이 아니라 이 테스트만 깨진다.
+     */
+    private static AndroidConfig 안드로이드설정(Object message) {
+        for (Field f : message.getClass().getDeclaredFields()) {
+            if (f.getType() == AndroidConfig.class) {
+                return (AndroidConfig) 읽기(f, message);
+            }
+        }
+        throw new AssertionError("AndroidConfig 필드가 없다: " + message.getClass());
+    }
+
+    /** 이름으로 필드를 읽는다. AndroidConfig 안에는 String 필드가 여러 개라 타입으로는 못 고른다. */
+    private static Object 필드(Object target, String name) {
+        try {
+            return 읽기(target.getClass().getDeclaredField(name), target);
+        } catch (NoSuchFieldException e) {
+            throw new AssertionError(target.getClass() + " 에 " + name + " 필드가 없다", e);
+        }
+    }
+
+    private static Object 읽기(Field f, Object target) {
+        try {
+            f.setAccessible(true);
+            return f.get(target);
+        } catch (IllegalAccessException e) {
+            throw new AssertionError(e);
+        }
+    }
 
     private static List<String> 토큰들(int count) {
         List<String> tokens = new ArrayList<>(count);

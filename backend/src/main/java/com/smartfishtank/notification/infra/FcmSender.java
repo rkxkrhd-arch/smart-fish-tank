@@ -29,6 +29,56 @@ public class FcmSender {
     /** 한 번의 multicast 요청에 넣을 수 있는 최대 토큰 수 (FCM 제한). */
     private static final int MAX_TOKENS_PER_REQUEST = 500;
 
+    /**
+     * 알림이 들어갈 Android 채널 id. <b>모바일 앱과 맞춘 문자열이다.</b>
+     *
+     * <p>같은 값이 저장소 세 곳에 흩어져 있고, 상수를 공유할 방법이 없다.
+     * <pre>
+     * mobile/app.json                      expo-notifications 플러그인의 defaultChannel
+     * mobile/lib/notification-handler.ts   setNotificationChannelAsync("default", …)
+     * 여기                                  AndroidNotification.setChannelId
+     * </pre>
+     *
+     * <p><b>바꾸려면 세 곳을 같이 바꿔야 한다.</b> 하나라도 어긋나면 앱이 만든 채널이 아니라
+     * expo 폴백 채널로 떨어진다 — 그 결과는 {@link #ANDROID_CONFIG} 주석을 볼 것.
+     */
+    static final String ANDROID_CHANNEL_ID = "default";
+
+    /**
+     * 모든 발송이 공유하는 Android 설정.
+     *
+     * <p><b>이게 없으면 알림이 조용히 죽는다.</b> 메시지에 {@code android.notification.channel_id}
+     * 가 없으면 알림은 expo 가 만들어 둔 {@code expo_notifications_fallback_notification_channel}
+     * 로 떨어진다. 그 폴백 채널의 importance 가 마침 4(HIGH)라 배너도 뜨고 진동도 울려서
+     * <b>지금은 우연히 동작한다.</b> 문제는 사용자에게 그 채널이 "Miscellaneous(기타)" 라는
+     * 이름으로 보인다는 것이다. 가장 먼저 꺼지는 이름이고, 끄는 순간
+     * <pre>
+     * 앱의 알림 설정   전부 켜짐으로 보인다  ("어항 경보" 채널은 살아 있으니까)
+     * 서버 로그        발송 성공으로 남는다  (FCM 은 정상 접수한다)
+     * 사용자          경보만 안 온다
+     * </pre>
+     * 어디를 봐도 정상인데 경보가 전부 막힌다. 재현도 추적도 되지 않는다.
+     * (FE 실측 근거 — S15P11E205-233, {@code adb shell dumpsys notification})
+     *
+     * <p><b>{@code Priority.HIGH} 인 이유</b> — 지정하지 않으면 {@code normal} 이고, 기기가 Doze
+     * 상태면 배달이 미뤄진다. 수질 경보는 늦게 도착하면 의미가 없다.
+     *
+     * <p>채널명·진동 패턴은 앱이 채널을 만들 때 정한다. 서버는 <i>어느 채널로 보낼지</i>만 지정한다.
+     *
+     * <p>🔴 <b>상수로 둔 이유</b> — {@code send}·{@code sendAll} 두 경로가 같은 인스턴스를 쓰게
+     * 강제한다. 한쪽에만 붙이면 그 경로의 알림만 폴백 채널로 가는데, 증상이 똑같이
+     * "잘 오는 것처럼" 보여 발견되지 않는다.
+     *
+     * <p>가시성이 package-private 인 이유는 같은 패키지의 테스트가 <i>두 경로가 같은 인스턴스를
+     * 쓰는지</i> 단언하기 때문이다. 테스트를 위해 public 으로 열지는 않는다.
+     */
+    static final AndroidConfig ANDROID_CONFIG = AndroidConfig.builder()
+            .setPriority(AndroidConfig.Priority.HIGH)
+            .setNotification(AndroidNotification.builder()
+                    .setChannelId(ANDROID_CHANNEL_ID)
+                    .build())
+            .build();
+
     private final FcmProperties properties;
 
     /** init() 이 채운다. 초기화에 실패하면 null 로 남고, 그게 곧 "발송 불가" 신호다. */
@@ -98,6 +148,7 @@ public class FcmSender {
                 .setToken(token)
                 .setNotification(Notification.builder().setTitle(title).setBody(body).build())
                 .putAllData(data)
+                .setAndroidConfig(ANDROID_CONFIG)   // 채널 지정. 빼면 폴백 채널로 간다 — 상수 주석 참조
                 .build();
 
         try {
@@ -144,6 +195,7 @@ public class FcmSender {
                     .addAllTokens(chunk)
                     .setNotification(notification)
                     .putAllData(data)
+                    .setAndroidConfig(ANDROID_CONFIG)   // send 와 같은 인스턴스여야 한다 — 상수 주석 참조
                     .build();
 
             try {
