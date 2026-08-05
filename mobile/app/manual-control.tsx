@@ -2,10 +2,10 @@ import { Ionicons } from "@expo/vector-icons";
 import { useRouter } from "expo-router";
 import { useEffect, useState } from "react";
 import {
+  ActivityIndicator,
   Alert,
   ScrollView,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
@@ -14,11 +14,22 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { AutoControlBlock } from "@/components/manual-control/auto-control-block";
 import { ControlRow } from "@/components/manual-control/control-row";
 import { FeedSection } from "@/components/manual-control/feed-section";
+import { NumberInputModal } from "@/components/manual-control/number-input-modal";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
-import { DEVICE_DISPLAY, INITIAL_SALINITY } from "@/constants/manual-control";
+import {
+  DEVICE_DISPLAY,
+  INITIAL_SALINITY,
+  SALINITY_SG_MAX,
+  SALINITY_SG_MIN,
+  parseSalinitySg,
+} from "@/constants/manual-control";
 import { useDeviceControl } from "@/hooks/use-device-control";
 import { useFeedingSetting } from "@/hooks/use-feeding-setting";
+import {
+  SalinityBaselineState,
+  useSalinityBaseline,
+} from "@/hooks/use-salinity-baseline";
 import { DeviceControl } from "@/lib/api/devices";
 import { getSensorTankId, getUserId } from "@/lib/storage";
 
@@ -31,11 +42,28 @@ export default function ManualControlScreen() {
     tankId: number;
   } | null>(null);
 
+  /** 입력 중인 값(초안). 저장된 값은 `salinityBaseline` 이 들고 있다. */
   const [salinity, setSalinity] = useState(INITIAL_SALINITY);
+  const [showSalinityInput, setShowSalinityInput] = useState(false);
 
   // 자동제어는 하드웨어 어항(센서 어항) 설정이다. 내 어항이 아니다.
+  // 🔴 기준 염도도 같다 — 개인 어항에 저장하면 200 이 오고 염도 추정에는 반영되지 않는다.
   const devices = useDeviceControl(session);
   const feeding = useFeedingSetting(session);
+  const salinityBaseline = useSalinityBaseline(session);
+
+  // 저장된 기준값을 입력칸에 반영한다.
+  //
+  // 🔴 의존성이 객체가 아니라 **값**이다. 객체로 두면 조회가 한 번 더 돌 때마다 이 효과가
+  //    다시 돌아 입력 중이던 값이 되돌아간다(급여량 입력칸이 같은 이유로 같은 모양이다).
+  //
+  // 🔴 `null` 이면 건드리지 않는다 — 서버가 "정한 적 없음" 을 null 로 준다.
+  //    화면 기본값(1.023)으로 덮으면 사용자가 잰 값과 구분이 사라진다.
+  const savedSg = salinityBaseline.baseline?.sg ?? null;
+
+  useEffect(() => {
+    if (savedSg !== null) setSalinity(formatSg(savedSg));
+  }, [savedSg]);
 
   useEffect(() => {
     let cancelled = false;
@@ -93,17 +121,44 @@ export default function ManualControlScreen() {
     }
   }
 
-  function handleSaveSalinity() {
-    const value = Number(salinity);
-    if (!Number.isFinite(value) || value <= 0) {
-      Alert.alert("염도를 확인해주세요", "숫자로 입력해주세요. 예: 1.023");
+  /**
+   * 기준 염도 저장.
+   *
+   * 이 값은 기기로 나가지 않는다 — 하드웨어에 염도 센서가 없고, 백엔드가 수위에서 염도를
+   * 역산할 때 쓰는 출발점이다. 그래서 확인 문구도 "기기에 반영" 이 아니라
+   * **"다음 측정부터 새 기준으로 계산된다"** 로 쓴다.
+   */
+  async function handleSaveSalinity() {
+    if (session === null || salinityBaseline.saving) return;
+
+    const value = parseSalinitySg(salinity);
+    if (value === null) {
+      Alert.alert(
+        "염도를 확인해주세요",
+        `비중(SG)을 ${SALINITY_SG_MIN} ~ ${SALINITY_SG_MAX} 사이의 숫자로 입력해주세요. 예: 1.023`,
+      );
       return;
     }
 
-    // TODO: 저장 API 가 아직 없다. tank_setting 에 target_salinity_min/max 컬럼은
-    //       있지만 이를 노출하는 엔드포인트가 백엔드에 없다(2026-08-04 확인 —
-    //       컨트롤러 전체를 훑어도 salinity PUT 이 0건이다).
-    Alert.alert("아직 저장할 수 없어요", "염도 설정 API가 준비되면 연결됩니다.");
+    const saved = await salinityBaseline.save(value);
+
+    if (saved === null) {
+      Alert.alert(
+        "저장하지 못했어요",
+        "네트워크 상태를 확인하고 다시 시도해주세요.",
+      );
+      return;
+    }
+
+    // 입력칸은 위의 useEffect 가 저장된 값으로 맞춘다 — ppt 왕복 환산 때문에
+    // 보낸 값과 마지막 자리가 다를 수 있고, 화면에 남아야 하는 값은 DB 에 있는 값이다.
+    Alert.alert(
+      "기준 염도를 저장했어요",
+      (saved.ppt === null
+        ? ""
+        : `기준 ${formatSg(saved.sg ?? value)} SG (${saved.ppt.toFixed(2)} ppt)\n\n`) +
+        "다음 측정부터 새 기준으로 염도가 계산돼요. 이전 기록은 그대로 둡니다.",
+    );
   }
 
   const deviceRows = devices.devices ?? [];
@@ -113,9 +168,10 @@ export default function ManualControlScreen() {
     <ScrollView
       style={{ backgroundColor: colors.bg }}
       contentContainerStyle={[styles.screen, { paddingTop: insets.top + 16 }]}
-      // 급여량·염도 입력 중 키보드가 떠 있으면 첫 탭이 키보드 닫기에 먹혀
-      // "저장이 안 눌린다"가 된다. handled 면 버튼이 첫 탭에 반응한다.
-      keyboardShouldPersistTaps="handled"
+      // 예전에는 `keyboardShouldPersistTaps="handled"` 가 있었다. 급여량·염도를 카드
+      // 안에서 바로 치던 시절, 키보드가 떠 있으면 첫 탭이 키보드 닫기에 먹혀
+      // "저장이 안 눌린다"가 됐기 때문이다. 이제 입력은 전부 시트에서 받아
+      // 이 화면에는 키보드가 뜨지 않는다.
     >
       <View style={styles.header}>
         <TouchableOpacity
@@ -176,33 +232,95 @@ export default function ManualControlScreen() {
       <View style={styles.card}>
         <ControlRow icon="layers-outline" label="염도">
           <View style={styles.valueRow}>
-            <View style={styles.salinityBox}>
-              <TextInput
-                style={styles.salinityInput}
-                value={salinity}
-                keyboardType="decimal-pad"
-                maxLength={6}
-                onChangeText={setSalinity}
-              />
+            {/* 값은 시트에서 친다. 카드 안에서 바로 치면 키보드가 이 줄을 덮는데,
+                염도는 화면 맨 아래라 특히 잘 가린다(`NumberInputModal` 주석). */}
+            <TouchableOpacity
+              style={styles.salinityBox}
+              activeOpacity={0.7}
+              disabled={salinityBaseline.saving}
+              onPress={() => setShowSalinityInput(true)}
+            >
+              <Text style={styles.salinityValue}>{salinity}</Text>
               <Text style={styles.salinityUnit}>SG</Text>
-            </View>
+              <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+            </TouchableOpacity>
 
             <TouchableOpacity
-              style={styles.rowSaveBtn}
+              style={[
+                styles.rowSaveBtn,
+                salinityBaseline.saving && styles.btnLocked,
+              ]}
               activeOpacity={0.7}
+              disabled={session === null || salinityBaseline.saving}
               onPress={handleSaveSalinity}
             >
-              <Text style={styles.rowSaveBtnText}>저장</Text>
+              {salinityBaseline.saving ? (
+                <ActivityIndicator size="small" color={colors.white} />
+              ) : (
+                <Text style={styles.rowSaveBtnText}>저장</Text>
+              )}
             </TouchableOpacity>
           </View>
         </ControlRow>
       </View>
 
-      <Text style={styles.autoNote}>
-        염도는 아직 저장할 수 없어요. 서버에 저장 기능이 준비되면 연결됩니다.
-      </Text>
+      <NumberInputModal
+        visible={showSalinityInput}
+        title="기준 염도"
+        hint={`비중(SG) ${SALINITY_SG_MIN} ~ ${SALINITY_SG_MAX}. 비중계로 잰 값을 그대로 입력해주세요.`}
+        unit="SG"
+        value={salinity}
+        // 서버가 SG 를 소수 다섯 자리까지 돌려준다("1.02456"). 6 이면 그 값이 잘린다.
+        maxLength={7}
+        validate={(text) =>
+          parseSalinitySg(text) === null
+            ? `${SALINITY_SG_MIN} ~ ${SALINITY_SG_MAX} 사이의 숫자로 입력해주세요. 예: 1.023`
+            : null
+        }
+        onConfirm={setSalinity}
+        onClose={() => setShowSalinityInput(false)}
+      />
+
+      <Text style={styles.autoNote}>{describeSalinity(salinityBaseline)}</Text>
     </ScrollView>
   );
+}
+
+/**
+ * 비중을 입력칸·문구용 문자열로 만든다.
+ *
+ * 🔴 **반올림하지 않는다.** 서버가 준 값을 그대로 보여준다 — 자리수를 줄이면 화면의 값과
+ *    DB 의 값이 갈리고, 그 상태로 다시 저장하면 기준이 조용히 움직인다.
+ *
+ * 서버는 SG 를 다섯 자리로 채워 보내지만(`1.02300`) JSON 숫자로 파싱되면서 꼬리의 0 이
+ * 떨어져 `1.023` 이 된다. 사용자가 비중계에서 읽는 자리수와 같아 그대로 쓸 수 있다.
+ * `toFixed` 를 끼워 넣지 마라 — 그게 위의 반올림을 되살린다.
+ */
+function formatSg(sg: number): string {
+  return String(sg);
+}
+
+/**
+ * 염도 카드 아래 안내 문구.
+ *
+ * 🔴 "값이 없다"(아직 잰 적 없음)와 "못 받아왔다"(네트워크)를 **섞지 않는다.** 섞으면
+ *    통신 실패를 본 사용자가 "기준값이 지워졌다" 고 읽고 다시 입력하게 된다.
+ */
+function describeSalinity(state: SalinityBaselineState): string {
+  if (state.loading) return "기준 염도를 불러오는 중이에요.";
+
+  if (state.loadFailed && state.baseline === null) {
+    return "기준 염도를 불러오지 못했어요. 저장은 지금도 할 수 있어요.";
+  }
+
+  const ppt = state.baseline?.ppt ?? null;
+  if (ppt === null) {
+    return "아직 기준 염도가 없어요. 비중계로 잰 값을 저장하면 염도 측정이 시작돼요.";
+  }
+
+  // ppt 를 함께 보여주는 이유 — 어종 적정 구간(marine_species)이 ppt 라
+  // 사용자가 도감 값과 나란히 비교할 수 있어야 한다.
+  return `현재 기준 ${ppt.toFixed(2)} ppt. 저장하면 다음 측정부터 새 기준으로 계산돼요.`;
 }
 
 const styles = StyleSheet.create({
@@ -279,11 +397,10 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
 
-  salinityInput: {
+  salinityValue: {
     fontSize: 14,
     fontFamily: "Pretendard-SemiBold",
     color: colors.text,
-    padding: 0,
     minWidth: 48,
     textAlign: "right",
   },
@@ -304,11 +421,20 @@ const styles = StyleSheet.create({
     borderRadius: 10,
     paddingHorizontal: 14,
     paddingVertical: 9,
+    // 저장 중 스피너로 바뀌어도 버튼 크기가 흔들리지 않게 고정한다(급여 저장 버튼과 같다).
+    minWidth: 58,
+    minHeight: 34,
+    alignItems: "center",
+    justifyContent: "center",
   },
 
   rowSaveBtnText: {
     fontSize: 13,
     fontFamily: "Pretendard-SemiBold",
     color: colors.white,
+  },
+
+  btnLocked: {
+    opacity: 0.5,
   },
 });
