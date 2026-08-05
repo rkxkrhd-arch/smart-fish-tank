@@ -146,8 +146,16 @@ export default function GraphScreen() {
           valueColor: worst === "—" ? undefined : nh3ColorFor(worst),
         },
         {
+          // 🔴 null 을 0 으로 바꾸지 않는다. 서버는 "측정을 못 했다" 를 null 로,
+          //    "측정했는데 한 번도 안 벗어났다" 를 0 으로 구분해서 준다
+          //    (`countAmmoniaRisingEdges`). `?? 0` 으로 접으면 **센서가 죽은 어항에
+          //    "정상 이탈 0회" 가 떠서 안전하다고 읽힌다** — 정확히 반대다.
           label: "정상 이탈 횟수",
-          value: summary ? `${summary.abnormalCount ?? 0}회` : "—",
+          value:
+            summary?.abnormalCount === null ||
+            summary?.abnormalCount === undefined
+              ? "—"
+              : `${summary.abnormalCount}회`,
         },
       ];
     }
