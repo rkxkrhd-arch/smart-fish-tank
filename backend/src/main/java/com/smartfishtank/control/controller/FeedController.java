@@ -1,10 +1,12 @@
 package com.smartfishtank.control.controller;
 
 import com.smartfishtank.common.response.ApiResponse;
+import com.smartfishtank.control.dto.FeedCommandStatusResponse;
 import com.smartfishtank.control.dto.FeedResponse;
 import com.smartfishtank.control.dto.FeedResult;
 import com.smartfishtank.control.service.FeederCommandService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestHeader;
@@ -62,5 +64,41 @@ public class FeedController {
 
         FeedResult result = feederCommandService.feedNow(tankId, userId);
         return ApiResponse.ok(FeedResponse.from(result));
+    }
+
+    /**
+     * 급여 명령 1건의 현재 상태 — {@code GET /feed/commands/{commandId}}
+     * ({@code S15P11E205-271}). <b>급여 버튼을 누른 모달이 이걸 폴링한다.</b>
+     *
+     * <h2>왜 폴링인가</h2>
+     *
+     * <p>실행 결과는 기기가 <b>몇 초 뒤</b> {@code commands/result} 로 알려 준다. 그때까지
+     * {@code POST /feed} 를 붙잡아 두면(롱폴링) 기기가 꺼져 있을 때 요청이 통째로 매달리고,
+     * 그 커넥션이 급여 횟수만큼 쌓인다. 앱이 1초마다 물어보는 쪽이 실패를 다루기 쉽다 —
+     * <b>언제 포기할지를 앱이 정할 수 있다.</b>
+     *
+     * <p>푸시로 알려 주는 방법도 있지만 수동 급여는 <b>일부러 푸시를 끈다</b>
+     * ({@code FeederInboundService}) — 방금 자기가 누른 것을 배너로 또 알릴 이유가 없다.
+     *
+     * <p>🔴 {@code executionResult} 가 {@code null} 인 것은 <b>실패가 아니라 "아직"</b> 이다.
+     * 기기가 꺼져 있으면 영영 채워지지 않는다 — 서버는 없는 사실을 지어내지 않고,
+     * 기다림의 한계는 앱의 폴링 타임아웃이 정한다.
+     *
+     * <p>⚠️ 발행 전에 거부된 명령({@code rejectReason} 이 있는 경우)은 기기까지 가지도
+     * 않았으므로 결과가 <b>영원히 오지 않는다.</b> 앱은 그걸 {@code POST} 응답에서 이미
+     * 알기 때문에 폴링을 시작하지 않는다.
+     *
+     * <p>⚠️ <b>{@code X-User-Id} 를 받지 않는다.</b> 위 {@code POST} 와 다른 점이다 —
+     * 그쪽은 {@code device_command.issued_by} 를 채워야 해서 필요하지만, 조회는 넣을 곳이
+     * 없다. 어항을 함께 쓰는 사람이 누른 급여의 결과도 볼 수 있어야 하므로 대조 기준은
+     * {@code tankId} 다({@code FeederCommandService.findCommandStatus}).
+     * 앱은 어차피 모든 요청에 이 헤더를 실어 보내고, 여기서는 무시된다.
+     */
+    @GetMapping("/feed/commands/{commandId}")
+    public ApiResponse<FeedCommandStatusResponse> findCommandStatus(
+            @PathVariable Long tankId,
+            @PathVariable Long commandId) {
+
+        return ApiResponse.ok(feederCommandService.findCommandStatus(tankId, commandId));
     }
 }

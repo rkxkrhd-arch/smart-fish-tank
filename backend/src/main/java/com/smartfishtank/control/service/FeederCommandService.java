@@ -2,6 +2,7 @@ package com.smartfishtank.control.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartfishtank.control.dto.FeedCommandStatusResponse;
 import com.smartfishtank.control.dto.FeedResult;
 import com.smartfishtank.control.dto.FeedingSettings;
 import com.smartfishtank.control.dto.FeederCommandMessage;
@@ -103,6 +104,31 @@ public class FeederCommandService {
         deviceCommandRepository.updateDispatchStatus(command.getCommandId(), dispatched);
 
         return FeedResult.dispatched(command.getCommandId(), dispatched, settings.amountG());
+    }
+
+    /**
+     * 급여 명령 1건의 현재 상태({@code S15P11E205-271}). <b>앱의 급여 모달이 이걸 폴링한다.</b>
+     *
+     * <p>{@code POST /feed} 가 돌려주는 것은 "보냈다" 까지다. 실제 급여 성공 여부는 몇 초 뒤
+     * {@code commands/result} 로 도착해 {@code FeederInboundService} 가 같은 행에 적는다.
+     * 그 사이 앱은 이 메서드를 반복해 부르며 {@code executionResult} 가 채워지기를 기다린다.
+     *
+     * <h2>🔴 {@code tankId} 를 대조한다</h2>
+     *
+     * <p>{@code commandId} 는 전역 시퀀스라 남의 어항 명령 번호를 찍어 볼 수 있다. 어항이
+     * 다르면 <b>없는 것으로 취급</b>한다 — 403 을 주면 "그 번호는 존재한다" 를 알려 주는 셈이다.
+     *
+     * <p>⚠️ <b>{@code issued_by} 는 보지 않는다.</b> 어항을 함께 쓰는 사람이 누른 급여의
+     * 결과도 볼 수 있어야 한다 — 알림함이 이미 그렇게 동작한다(구성원 전원에게 배달된다).
+     *
+     * @throws BusinessException 명령이 없거나 다른 어항의 것일 때
+     */
+    public FeedCommandStatusResponse findCommandStatus(Long tankId, Long commandId) {
+        DeviceCommand command = deviceCommandRepository.findById(commandId)
+                .filter(c -> tankId.equals(c.getTankId()))
+                .orElseThrow(() -> new BusinessException(ErrorCode.FEED_COMMAND_NOT_FOUND));
+
+        return FeedCommandStatusResponse.from(command);
     }
 
     /**
