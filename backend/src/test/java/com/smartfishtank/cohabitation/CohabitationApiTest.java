@@ -343,5 +343,52 @@ class CohabitationApiTest {
                     .andExpect(jsonPath("$.data.tips", org.hamcrest.Matchers.hasItem(
                             org.hamcrest.Matchers.containsString("1마리만 권장"))));
         }
+
+        /**
+         * 🔴 같은 종을 <b>두 행</b>으로 넣는다. tank_livestock 은 그것을 허용한다.
+         *
+         * <p>{@code currentStock} 이 종은 중복 없이 담고 마릿수만 합산하는지 보는 자리다.
+         * 종을 중복해서 담으면 같은 종과의 비교가 pairwise 에 두 번 나오고 감점도 두 번 된다 —
+         * 흰동가리 어항이 행을 나눠 넣었다는 이유만으로 더 위험하게 판정된다.
+         */
+        @Test
+        @DisplayName("🔴 같은 종이 여러 행이어도 1:1 비교는 한 번만 나온다")
+        void 같은_종이_여러_행() throws Exception {
+            long[] ids = insertUserWithTank(100);
+            insertLivestock(ids[1], "쏨뱅이", 1);
+            insertLivestock(ids[1], "쏨뱅이", 2);
+
+            mockMvc.perform(get("/api/v1/tanks/{tankId}/cohabitation", ids[1])
+                            .header("X-User-Id", ids[0])
+                            .param("speciesId", String.valueOf(speciesId("흰동가리"))))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.pairwise.length()").value(1))
+                    .andExpect(jsonPath("$.data.pairwise[0].targetName").value("쏨뱅이"));
+        }
+
+        /**
+         * 이미 키우는 종을 더 넣겠다는 요청. {@code max_per_tank = 1} 이라 초과가 확실하다.
+         *
+         * <p>⚠️ 이 테스트는 <b>마릿수 합산이 맞는지는 증명하지 못한다</b> — 시드의
+         * {@code max_per_tank} 가 전부 1 아니면 NULL 이라, 이미 있는 것을 1마리로 세든
+         * 5마리로 세든 상한 1은 똑같이 넘는다. 합산 자체는
+         * {@code CohabitationTagRuleTest.이미_있는_마릿수를_합산한다} 가 고정한다.
+         * 여기서 보는 것은 <b>DB 행이 판정까지 흘러가 동종 경로를 탄다</b>는 것이다.
+         */
+        @Test
+        @DisplayName("이미 키우는 종을 더 넣으면 안내한다 — 사육 행이 동종 검사까지 흘러간다")
+        void 이미_키우는_종_추가() throws Exception {
+            long[] ids = insertUserWithTank(100);
+            insertLivestock(ids[1], "배슬렛", 5);
+
+            mockMvc.perform(get("/api/v1/tanks/{tankId}/cohabitation", ids[1])
+                            .header("X-User-Id", ids[0])
+                            .param("speciesId", String.valueOf(speciesId("배슬렛")))
+                            .param("quantity", "1"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.stage").value("CAUTION"))
+                    .andExpect(jsonPath("$.data.tips", org.hamcrest.Matchers.hasItem(
+                            org.hamcrest.Matchers.containsString("이미 사육 중이라 추가를 권하지 않습니다"))));
+        }
     }
 }

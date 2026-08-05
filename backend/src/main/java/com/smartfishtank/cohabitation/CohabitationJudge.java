@@ -119,6 +119,20 @@ public final class CohabitationJudge {
     }
 
     /**
+     * 어항에 이미 몇 마리가 있는지 모르는 채로 판정한다 — 같은 종이 있으면 <b>1마리로 셈한다.</b>
+     *
+     * <p>단위 테스트가 쓰는 형태다. 운영 코드는 6인자 버전을 쓴다
+     * ({@link CohabitationService} 가 {@code tank_livestock.quantity} 를 넘겨준다).
+     */
+    public static CohabitationResult judge(MarineSpecies candidate,
+                                           List<MarineSpecies> current,
+                                           Integer tankVolumeLiter,
+                                           Map<Long, SpeciesConflict> conflicts,
+                                           int quantity) {
+        return judge(candidate, current, tankVolumeLiter, conflicts, quantity, Map.of());
+    }
+
+    /**
      * @param candidate        넣으려는 어종. {@code tags} 가 채워져 있어야 태그 규칙이 돈다
      * @param current          현재 사육 중인 어종들 (중복 없이)
      * @param tankVolumeLiter  어항 용량. 모르면 null — 용량 검사를 건너뛴다
@@ -126,13 +140,20 @@ public final class CohabitationJudge {
      * @param quantity         넣으려는 마리 수. 1 이상.
      *                         🔴 이 값이 없으면 {@code max_per_tank} 규칙이 반쪽만 돈다 —
      *                         "이미 키우고 있는가" 는 잡지만 "처음부터 3마리 넣겠다" 를 놓친다
+     * @param keptQuantities   어항에 <b>이미 있는</b> 마릿수. key = 종 번호. 없으면 빈 맵.
+     *                         🔴 이것까지 있어야 {@code max_per_tank} 가 온전히 돈다 —
+     *                         빈 맵이면 "같은 종이 있다" 를 1마리로 셈하므로,
+     *                         흰동가리 2마리를 키우는 어항에 1마리를 더하는 요청이
+     *                         합계 2마리로 계산돼 상한 2를 통과한다(실제로는 3마리다)
      */
     public static CohabitationResult judge(MarineSpecies candidate,
                                            List<MarineSpecies> current,
                                            Integer tankVolumeLiter,
                                            Map<Long, SpeciesConflict> conflicts,
-                                           int quantity) {
+                                           int quantity,
+                                           Map<Long, Integer> keptQuantities) {
         Map<Long, SpeciesConflict> known = conflicts == null ? Map.of() : conflicts;
+        Map<Long, Integer> kept = keptQuantities == null ? Map.of() : keptQuantities;
 
         List<CohabitationResult.PairwiseCompat> pairwise = new ArrayList<>();
         Set<String> tips = new LinkedHashSet<>();   // 같은 안내가 종마다 반복되지 않게
@@ -147,7 +168,7 @@ public final class CohabitationJudge {
 
         int wanted = Math.max(1, quantity);
         totalPenalty += judgeTankSize(candidate, tankVolumeLiter, tips);
-        totalPenalty += judgeConspecific(candidate, current, wanted, tips);
+        totalPenalty += judgeConspecific(candidate, current, wanted, kept, tips);
 
         addAdvisories(candidate, tips);
 
@@ -307,14 +328,15 @@ public final class CohabitationJudge {
     }
 
     /**
-     * 같은 종을 이미 키우고 있는가.
+     * 같은 종을 이미 키우고 있는가. {@code quantity} 는 <b>추가분</b>이라 이미 있는 수와 더해야
+     * {@code maxPerTank} 를 제대로 본다.
      *
-     * <p>{@code current} 는 중복 없는 종 목록이라 후보가 그 안에 있으면 "이미 있다" 는 뜻이다.
-     * 마리 수는 모른다 — {@code tank_livestock.quantity} 를 여기까지 넘기지 않았다.
-     * 그래서 {@code maxPerTank} 초과 여부는 단정하지 않고 정책만 알린다.
+     * <p>{@code current} 는 중복 없는 종 목록이라 후보가 그 안에 있으면 "이미 있다" 는 뜻이고,
+     * 몇 마리인지는 {@code keptQuantities} 가 답한다.
      */
     private static int judgeConspecific(MarineSpecies candidate, List<MarineSpecies> current,
-                                       int quantity, Set<String> tips) {
+                                       int quantity, Map<Long, Integer> keptQuantities,
+                                       Set<String> tips) {
         boolean alreadyKept = current.stream().anyMatch(s -> sameSpecies(s, candidate));
         String name = candidate.getCommonName();
         String josa = Josa.eunNeun(name);
@@ -322,8 +344,7 @@ public final class CohabitationJudge {
 
         // 🔴 마리 수를 봐야 "처음부터 여러 마리" 를 잡는다. 이미 키우고 있는지만 보면
         //    빈 어항에 1마리 제한 종을 3마리 넣겠다는 요청이 그냥 통과한다.
-        //    이미 키우는 중이면 그 마릿수를 모르니(quantity 는 추가분이다) 1마리로 셈한다.
-        int existing = alreadyKept ? 1 : 0;
+        int existing = existingCountOf(candidate, alreadyKept, keptQuantities);
         int total = existing + quantity;
 
         if (max != null && total > max) {
@@ -333,6 +354,12 @@ public final class CohabitationJudge {
                                 .formatted(name, josa)
                         : "%s%s 어항당 1마리만 권장됩니다. %d마리는 권하지 않습니다."
                                 .formatted(name, josa, quantity));
+            } else if (alreadyKept) {
+                // 🔴 "요청한 N마리" 라고 쓰지 않는다 — 사용자가 요청한 건 추가분이고
+                //    상한을 넘긴 건 합계다. 둘을 같은 숫자로 부르면 화면에서
+                //    "2마리 요청했는데 왜 3마리라고 하지" 가 된다.
+                tips.add("%s%s 어항당 %d마리까지 권장됩니다. 이미 %d마리가 있어 %d마리를 더하면 %d마리가 됩니다."
+                        .formatted(name, josa, max, existing, quantity, total));
             } else {
                 tips.add("%s%s 어항당 %d마리까지 권장됩니다. 요청한 %d마리는 그보다 많습니다."
                         .formatted(name, josa, max, total));
@@ -350,6 +377,26 @@ public final class CohabitationJudge {
                     .formatted(quantity));
         }
         return 0;
+    }
+
+    /**
+     * 어항에 이미 있는 이 종의 마릿수.
+     *
+     * <p>🔴 <b>모르면 0 이 아니라 1 이다.</b> 같은 종이 목록에 있다는 것은 이미 확인했으므로
+     * ({@code alreadyKept}) 0 으로 두면 <b>있는 개체를 없다고 셈하는 것</b>이 된다.
+     * "NULL 은 0 이 아니다" 를 여기서도 지킨다 — 모르는 쪽으로 틀리되 위험을 낮게 보지 않는다.
+     *
+     * <p>번호 없는 종({@code speciesId == null})은 단위 테스트가 만드는 형태다.
+     * 맵으로 찾을 수 없으므로 같은 폴백을 탄다.
+     */
+    private static int existingCountOf(MarineSpecies candidate, boolean alreadyKept,
+                                       Map<Long, Integer> keptQuantities) {
+        if (!alreadyKept) {
+            return 0;
+        }
+        Long id = candidate.getSpeciesId();
+        Integer counted = id == null ? null : keptQuantities.get(id);
+        return counted == null || counted < 1 ? 1 : counted;
     }
 
     /**

@@ -360,10 +360,16 @@ class CohabitationTagRuleTest {
         assertThat(r.tips()).anyMatch(t -> t.contains("이미 사육 중이라 추가를 권하지 않습니다"));
     }
 
-    @Test
-    @DisplayName("상한이 2 이상이면 합계로 판단한다")
-    void 상한이_여럿이면_합계로() {
-        MarineSpecies 두마리까지 = MarineSpecies.builder()
+    /**
+     * 어항당 2마리까지 권장되는 종.
+     *
+     * <p>⚠️ 실제 시드에는 이런 종이 없다 — {@code max_per_tank} 가 전부 1 아니면 NULL 이다
+     * ({@code V20260804_250__species_compat_data.sql}). 그래서 <b>합계 계산이 맞는지는
+     * 이 단위 테스트에서만 드러난다.</b> 상한이 1 이면 "이미 있다" 만으로 이미 초과라,
+     * 이미 있는 것을 1마리로 세든 3마리로 세든 결과가 같아 버그가 보이지 않는다.
+     */
+    private static MarineSpecies 두마리까지() {
+        return MarineSpecies.builder()
                 .speciesId(7L).commonName("로열 그라마")
                 .tempMin(new BigDecimal("24.00")).tempMax(new BigDecimal("26.00"))
                 .phMin(new BigDecimal("7.90")).phMax(new BigDecimal("8.30"))
@@ -371,12 +377,60 @@ class CohabitationTagRuleTest {
                 .maxPerTank(2)
                 .tags(Set.of())
                 .build();
+    }
+
+    @Test
+    @DisplayName("상한이 2 이상이면 합계로 판단한다")
+    void 상한이_여럿이면_합계로() {
+        MarineSpecies 두마리까지 = 두마리까지();
 
         assertThat(CohabitationJudge.judge(두마리까지, List.of(), 100, Map.of(), 2).score())
                 .isEqualTo(100);
         CohabitationResult 셋 = CohabitationJudge.judge(두마리까지, List.of(), 100, Map.of(), 3);
         assertThat(셋.stage()).isEqualTo(Stage.CAUTION);
         assertThat(셋.tips()).anyMatch(t -> t.contains("2마리까지 권장"));
+    }
+
+    @Test
+    @DisplayName("🔴 이미 키우는 마릿수를 합계에 넣는다 — 1마리로 셈하면 상한 초과가 통과한다")
+    void 이미_있는_마릿수를_합산한다() {
+        MarineSpecies 로열그라마 = 두마리까지();
+
+        // 어항에 이미 2마리가 있고 1마리를 더 넣겠다는 요청 → 합계 3마리 > 상한 2.
+        // keptQuantities 가 없던 때는 이미 있는 것을 1마리로 셈해 합계가 2마리였고,
+        // 상한 2를 통과해 아무 경고도 나가지 않았다.
+        CohabitationResult r = CohabitationJudge.judge(
+                로열그라마, List.of(로열그라마), 100, Map.of(), 1, Map.of(7L, 2));
+
+        assertThat(r.stage()).isEqualTo(Stage.CAUTION);
+        assertThat(r.tips()).anyMatch(t ->
+                t.contains("이미 2마리가 있어") && t.contains("3마리가 됩니다"));
+    }
+
+    @Test
+    @DisplayName("마릿수를 모르면 1마리로 셈한다 — 0 으로 두면 있는 개체를 없다고 보는 것이다")
+    void 마릿수를_모르면_한마리로_센다() {
+        MarineSpecies 로열그라마 = 두마리까지();
+
+        // 빈 맵 = 마릿수 미상. 목록에 있는 것은 확인했으므로 최소 1마리 + 추가 2마리 = 3마리.
+        CohabitationResult r = CohabitationJudge.judge(
+                로열그라마, List.of(로열그라마), 100, Map.of(), 2, Map.of());
+
+        assertThat(r.stage()).isEqualTo(Stage.CAUTION);
+        assertThat(r.tips()).anyMatch(t -> t.contains("이미 1마리가 있어"));
+    }
+
+    @Test
+    @DisplayName("어항에 없는 종이면 이미 있는 수를 세지 않는다 — 맵에 값이 남아 있어도 무시한다")
+    void 어항에_없으면_합산하지_않는다() {
+        MarineSpecies 로열그라마 = 두마리까지();
+
+        // current 에 없으면 0마리다. 2마리 요청은 상한과 같아 통과해야 한다.
+        CohabitationResult r = CohabitationJudge.judge(
+                로열그라마, List.of(), 100, Map.of(), 2, Map.of(7L, 5));
+
+        assertThat(r.score()).isEqualTo(100);
+        assertThat(r.tips()).noneMatch(t -> t.contains("권장됩니다"));
     }
 
     @Test

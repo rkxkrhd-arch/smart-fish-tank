@@ -71,6 +71,19 @@ public class CohabitationService {
      *                           어종이 없으면 SPECIES_NOT_FOUND(404)
      */
     public CohabitationResult judge(Long tankId, Long userId, Long speciesId, int quantity) {
+        return facts(tankId, userId, speciesId, quantity).result();
+    }
+
+    /**
+     * 판정과 <b>그 판정을 만든 재료</b>를 함께 돌려준다. LLM 해설이 쓴다.
+     *
+     * <p>🔴 {@link #judge} 가 이 메서드에 위임한다 — 두 경로가 각자 조회하면 같은 요청 안에서도
+     * 서로 다른 어항 상태를 볼 수 있다. 재료를 안 쓰는 쪽이 조금 더 만들 뿐이고, 그 비용은
+     * 이름 하나와 마릿수 목록이다(추가 쿼리가 없다).
+     *
+     * @throws BusinessException {@link #judge} 와 같다
+     */
+    public CohabitationFacts facts(Long tankId, Long userId, Long speciesId, int quantity) {
         // 🔴 존재와 권한을 따로 본다. 404 로 합치면 남의 어항이 "없는 어항" 으로 보여
         //    앱이 무한 재시도에 빠진다. 그래프 API 도 같은 이유로 403/404 를 가른다.
         if (!tankAccessRepository.tankExists(tankId)) {
@@ -80,7 +93,8 @@ public class CohabitationService {
             throw new BusinessException(ErrorCode.TANK_FORBIDDEN);
         }
 
-        List<MarineSpecies> current = currentSpecies(tankId);
+        TankStock stock = currentStock(tankId);
+        List<MarineSpecies> current = stock.species();
 
         // 후보와 사육 종의 태그를 한 번에 읽는다. tags 가 LAZY 라서 그냥 findById 로
         // 가져오면 종마다 태그 쿼리가 따로 나간다(N+1).
@@ -89,8 +103,24 @@ public class CohabitationService {
         // null 이면 용량 검사를 건너뛴다. 0 으로 바꾸면 모든 종이 용량 부족으로 걸린다.
         Integer volumeLiter = tankVolumeRepository.findVolumeLiter(tankId);
 
-        return CohabitationJudge.judge(candidate, current, volumeLiter,
-                conflictsFor(candidate, current), quantity);
+        CohabitationResult result = CohabitationJudge.judge(candidate, current, volumeLiter,
+                conflictsFor(candidate, current), quantity, stock.quantities());
+
+        return new CohabitationFacts(result, candidate.getCommonName(), quantity, volumeLiter,
+                keptNotes(stock));
+    }
+
+    /** 종 목록과 마릿수 맵을 해설이 읽을 수 있는 한 줄씩으로 붙인다. */
+    private List<CohabitationFacts.KeptSpecies> keptNotes(TankStock stock) {
+        List<CohabitationFacts.KeptSpecies> notes = new ArrayList<>(stock.species().size());
+        for (MarineSpecies species : stock.species()) {
+            // currentStock 이 두 맵을 같은 반복에서 채우므로 여기 값이 비는 일은 없다.
+            // 그래도 1을 폴백으로 둔다 — 목록에 있는 종을 0마리라고 적으면 그게 더 이상하다.
+            Integer quantity = stock.quantities().get(species.getSpeciesId());
+            notes.add(new CohabitationFacts.KeptSpecies(
+                    species.getCommonName(), quantity == null ? 1 : quantity));
+        }
+        return notes;
     }
 
     /**
@@ -137,21 +167,48 @@ public class CohabitationService {
     }
 
     /**
-     * 어항에 지금 있는 어종 목록. <b>같은 종이 여러 마리여도 한 번만</b> 담는다.
+     * 어항에 지금 있는 어종과 마릿수.
      *
-     * <p>tank_livestock 은 "흰동가리 2마리" 를 한 행으로도, 두 행으로도 넣을 수 있다.
-     * 중복을 그대로 두면 같은 종과의 비교가 pairwise 에 여러 번 나오고 감점도 중복된다.
+     * <h2>종은 중복 없이, 마릿수는 합산해서</h2>
+     *
+     * tank_livestock 은 "흰동가리 2마리" 를 한 행으로도, 두 행으로도 넣을 수 있다.
+     * 종 목록에 중복을 그대로 두면 같은 종과의 비교가 pairwise 에 여러 번 나오고 감점도
+     * 중복된다. 반대로 <b>마릿수는 행을 가로질러 더해야</b> 실제 개체 수가 된다 —
+     * "1마리 행 + 1마리 행" 을 1마리로 읽으면 상한 검사가 틀린다.
      *
      * <p>findByTankId 는 @EntityGraph 로 species 를 함께 읽어오므로 여기서 N+1 이 생기지 않는다.
+     *
+     * <p>{@code quantity} 가 NULL 인 행이 있다 — 컬럼에 NOT NULL 이 없고 오래된 행에
+     * 실제로 비어 있다. 그런 행은 <b>1마리로 센다.</b> 0 으로 두면 "있는데 없다" 가 되고,
+     * 건너뛰면 종 목록에는 있는데 마릿수만 빠져 더 헷갈린다.
      */
-    private List<MarineSpecies> currentSpecies(Long tankId) {
+    private TankStock currentStock(Long tankId) {
         Map<Long, MarineSpecies> distinct = new LinkedHashMap<>();
+        Map<Long, Integer> quantities = new LinkedHashMap<>();
+
         for (TankLivestock livestock : livestockRepository.findByTankId(tankId, BY_ID)) {
             MarineSpecies species = livestock.getSpecies();
-            if (species != null) {
-                distinct.putIfAbsent(species.getSpeciesId(), species);
+            if (species == null) {
+                continue;
             }
+            Long id = species.getSpeciesId();
+            distinct.putIfAbsent(id, species);
+
+            Integer quantity = livestock.getQuantity();
+            quantities.merge(id, quantity == null || quantity < 1 ? 1 : quantity, Integer::sum);
         }
-        return List.copyOf(distinct.values());
+
+        return new TankStock(List.copyOf(distinct.values()), Map.copyOf(quantities));
+    }
+
+    /**
+     * 어항의 현재 재고 한 벌 — 종 목록과 종별 마릿수.
+     *
+     * <p>둘을 따로 조회하지 않는 것이 요점이다. 같은 {@code tank_livestock} 을 두 번 읽으면
+     * 그 사이에 생물이 추가돼 <b>종 목록에는 있는데 마릿수에는 없는</b> 종이 생긴다.
+     *
+     * @param quantities key = 종 번호, value = 그 종의 총 마릿수. 1 이상이다
+     */
+    private record TankStock(List<MarineSpecies> species, Map<Long, Integer> quantities) {
     }
 }
