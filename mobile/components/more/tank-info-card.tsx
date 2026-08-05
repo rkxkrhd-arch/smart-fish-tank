@@ -101,7 +101,7 @@ const styles = StyleSheet.create({
 
   speciesLabel: {
     fontSize: 12,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.aiSummaryText,
     marginBottom: 10,
   },
