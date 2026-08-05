@@ -83,7 +83,7 @@ public final class AlertTitleResolver {
             //    본문은 "다시 연결되었습니다" 인데 제목은 "확인해 주세요" 가 되어 반대말을 한다.
             //    (S15P11E205-230 이 DEVICE 행의 생성 주체가 되면서 실제로 발생하는 조합이다.
             //     recoveredTitle 로 보낼 수는 없다 — 그쪽은 sensorType 을 요구한다.)
-            return typeOnlyTitle(alertType, stage);
+            return typeOnlyTitle(alertType, stage, direction);
         }
 
         if (stage == Stage.NORMAL) {
@@ -127,11 +127,13 @@ public final class AlertTitleResolver {
     /**
      * 센서가 없는 알림의 제목. {@code switch} 에 {@code default} 를 두지 않아 값이 늘면 컴파일이 깨진다.
      *
-     * <p>{@code DEVICE} 만 {@code stage} 를 본다. 기기 연결은 <b>끊김과 복구가 모두 행으로 남는</b>
-     * 유일한 무센서 알림이라서다({@code S15P11E205-230}). 누수·급여는 아직 생성 주체가 없고,
-     * 생길 때 복구 개념이 있으면 같은 방식으로 갈래를 늘리면 된다.
+     * <p>{@code DEVICE}·{@code BEHAVIOR} 만 {@code stage} 를 본다. 둘은 <b>이상과 복구가 모두
+     * 행으로 남는</b> 무센서 알림이라서다({@code S15P11E205-230} · {@code -259}).
+     * 누수·급여는 아직 생성 주체가 없고, 생길 때 복구 개념이 있으면 갈래를 늘리면 된다.
+     *
+     * <p>{@code BEHAVIOR} 는 {@code direction} 까지 본다 — 아래 설명 참조.
      */
-    private static String typeOnlyTitle(AlertType alertType, Stage stage) {
+    private static String typeOnlyTitle(AlertType alertType, Stage stage, AlertDirection direction) {
         if (alertType == null) {
             return "알림";
         }
@@ -143,6 +145,41 @@ public final class AlertTitleResolver {
                     ? "기기 연결이 복구되었습니다"
                     : "기기 연결을 확인해 주세요";
             case FEEDING -> "급여 알림";
+            case BEHAVIOR -> behaviorTitle(stage, direction);
         };
+    }
+
+    /**
+     * AI 이상 행동의 제목({@code S15P11E205-259}).
+     *
+     * <pre>
+     * NORMAL   활동이 정상으로 돌아왔습니다
+     * DOWN     활동량이 크게 줄었습니다     저활동 — 폐사·질병 의심
+     * UP       활동량이 크게 늘었습니다     과활동 — 스트레스 의심
+     * </pre>
+     *
+     * <h2>🔴 방향을 반드시 제목에 담는다</h2>
+     *
+     * 저활동과 과활동은 사용자가 할 조치가 정반대다 — 앞은 즉시 육안 확인이고 뒤는 수질·합사
+     * 점검이다. "이상 행동이 감지되었습니다" 만 보여주면 <b>알림을 받고도 무엇을 할지 모른다.</b>
+     * 방향 값을 AI 파트에 따로 요청해서 받아낸 이유가 이것이다(2026-08-05 계약).
+     *
+     * <p>{@code direction} 이 {@code null} 인 이상 알림은 지금 만들어지지 않는다 —
+     * {@code BehaviorAlertPipeline} 이 {@code LOW}/{@code HIGH} 에서 항상 방향을 채운다.
+     * 그래도 옛 행이나 계약 변경이 그런 조합을 만들 수 있어 갈래를 남긴다.
+     * <b>여기서 방향을 추측하지 않는다</b> — 모르면 모른다고 쓰는 편이, 반대로 안내해
+     * 사용자가 엉뚱한 조치를 하는 것보다 낫다.
+     */
+    private static String behaviorTitle(Stage stage, AlertDirection direction) {
+        if (stage == Stage.NORMAL) {
+            return "활동이 정상으로 돌아왔습니다";
+        }
+        if (direction == AlertDirection.DOWN) {
+            return "활동량이 크게 줄었습니다";
+        }
+        if (direction == AlertDirection.UP) {
+            return "활동량이 크게 늘었습니다";
+        }
+        return "이상 행동이 감지되었습니다";
     }
 }

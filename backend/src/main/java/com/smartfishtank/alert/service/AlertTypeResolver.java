@@ -62,10 +62,16 @@ public final class AlertTypeResolver {
         }
 
         // default 를 두지 않는다. alert_type 에 값이 늘면 컴파일이 깨져 여기를 고치도록 강제된다.
+        //
+        // 🔴 BEHAVIOR 가 이름 그대로 나가는 것이 이 티켓의 핵심이다(S15P11E205-259).
+        //    활동량 알림은 sensor_type 이 null 이라 위 분기를 건너뛰고 여기로 온다.
+        //    FE 는 type 이 정확히 "BEHAVIOR" 일 때만 상세 화면으로 보낸다
+        //    (notification-card.tsx 의 DETAIL_TYPE). 다른 값으로 접으면 LLM 해설과
+        //    활동량 그래프를 열 수 있는 경로가 사라진다.
         return switch (alertType) {
             case SENSOR -> "SENSOR_FAULT";
             case DEVICE -> "DEVICE_OFFLINE";
-            case WATER_QUALITY, LEAK, FEEDING -> alertType.name();
+            case WATER_QUALITY, LEAK, FEEDING, BEHAVIOR -> alertType.name();
         };
     }
 
@@ -151,15 +157,15 @@ public final class AlertTypeResolver {
             case "LEAK" -> alertType(AlertType.LEAK);
             case "FEEDING" -> alertType(AlertType.FEEDING);
 
-            // ⚠️ FE 탭에는 "AI 행동" 이 있지만 서버는 이 값을 영원히 만들지 않는다.
-            // BEHAVIOR 는 alert_type ENUM 에서 제거됐다(V20260730_1 · S15P11E205-107).
-            // 트리거 소스였던 vision_result.abnormal_behavior 컬럼이 사라졌기 때문이고,
-            // AlertType 자바독이 "되살리지 마라" 고 못박고 있다.
+            // 🔴 2026-08-05 이전에는 여기가 " AND 1 = 0"(언제나 빈 결과)이었다.
+            //    BEHAVIOR 가 alert_type ENUM 에서 빠져 있어 서버가 영원히 만들 수 없는
+            //    값이었기 때문이다(V20260730_1 · S15P11E205-107).
+            //    이제 만든다 — 컬럼과 ENUM 을 되살렸다(S15P11E205-259).
             //
-            // 그래서 400 이 아니라 "언제나 빈 결과" 다. 400 을 주면 사용자가 그 탭을
-            // 누르는 순간 앱이 오류 화면을 띄우는데, 실제 상태는 오류가 아니라
-            // "그 종류의 알림이 없다" 이다. 나머지 탭도 대부분 비어 있는 것이 정상이다.
-            case "BEHAVIOR" -> new AlertTypeFilter(" AND 1 = 0", List.of());
+            //    정방향 resolve 가 BEHAVIOR 를 이름 그대로 내보내므로 역방향도 실제 필터여야 한다.
+            //    한쪽만 고치면 "AI 행동 탭 목록에는 보이는데 그 탭의 전체 삭제에서는 빠지는"
+            //    상태가 된다. AlertInboxActionApiTest 의 왕복 테스트가 그걸 잡는다.
+            case "BEHAVIOR" -> alertType(AlertType.BEHAVIOR);
 
             // FRESHWATER_LEVEL 은 일부러 받지 않는다. resolve 가 내보내지 않는 값이라
             // FE 가 되돌려 보낼 일이 없다. 받아주면 응답에 없는 어휘가 요청에만 생겨

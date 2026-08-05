@@ -27,6 +27,12 @@ public final class VisionMapper {
     /** {@code model VARCHAR(50)}. 넘치면 MySQL strict 모드가 1406 으로 거절해 행이 통째로 유실된다. */
     private static final int MODEL_MAX_LENGTH = 50;
 
+    /**
+     * {@code abnormal_behavior VARCHAR(16)}. 같은 이유로 자른다 —
+     * AI 가 긴 값을 보내면 {@code activityLevel} 까지 함께 잃는다.
+     */
+    private static final int BEHAVIOR_MAX_LENGTH = 16;
+
     /** 이만큼 미래면 기기 시계 이상으로 본다. 전송 지연은 초 단위라 1분이면 넉넉하다. */
     private static final Duration CLOCK_SKEW_TOLERANCE = Duration.ofMinutes(1);
 
@@ -69,12 +75,17 @@ public final class VisionMapper {
         // activityLevel 이 null 이면 null 그대로 넣는다. 0 으로 채우면 안 된다 —
         // 실제 값이 계속 0 이라 "센서가 0 을 보냄" 과 "안 보냄" 이 구분 불가능해진다.
         // object_count 는 AI 가 보내지 않으므로 항상 null 이다.
+        //
+        // 🔴 abnormalBehavior 도 손대지 않고 원문 그대로 넣는다(길이만 자른다).
+        //    여기서 BehaviorLevel 로 파싱해 모르는 값을 버리면 "AI 가 무엇을 보냈길래
+        //    알림이 안 갔나" 를 되짚을 근거가 사라진다. 해석은 판정 경로에서만 한다.
         return Optional.of(new VisionResult(
                 null,                       // vision_id 는 AUTO_INCREMENT 라 DB 가 채운다
                 p.tankId(),
                 p.activityLevel(),
                 null,
-                truncateModel(p.model()),
+                truncate(p.abnormalBehavior(), BEHAVIOR_MAX_LENGTH, "abnormalBehavior"),
+                truncate(p.model(), MODEL_MAX_LENGTH, "model"),
                 detectedAt,
                 createdAt
         ));
@@ -97,18 +108,24 @@ public final class VisionMapper {
     }
 
     /**
-     * {@code VARCHAR(50)} 을 넘으면 잘라내고 남긴다. <b>행을 버리지 않는다.</b>
+     * 컬럼 길이를 넘으면 잘라내고 남긴다. <b>행을 버리지 않는다.</b>
      *
      * <p>MySQL strict 모드는 초과 문자열을 1406 오류로 거절한다. 즉 AI 가 모델명을 긴 이름으로
      * 바꾸는 순간 <b>비전 데이터가 5초마다 통째로 유실</b>된다. 모델명은 부가 정보일 뿐이라
      * 그것 때문에 activityLevel 까지 잃는 건 손해다. 자른 사실은 WARN 으로 남긴다.
+     *
+     * <p>{@code abnormalBehavior} 도 같은 규칙을 쓴다. 정상값은 가장 긴 것이 {@code "NORMAL"}(6자)
+     * 이라 잘릴 일이 없고, 잘린다면 그 자체가 계약이 어긋났다는 신호다 — 로그가 그걸 알린다.
+     * 잘린 값은 {@code BehaviorLevel.parse} 에서 "모르는 값" 으로 떨어져 판정되지 않는다.
+     *
+     * @param field 로그에 남길 필드 이름. 어느 값이 잘렸는지 알아야 계약을 고칠 수 있다
      */
-    private static String truncateModel(String model) {
-        if (model == null || model.length() <= MODEL_MAX_LENGTH) {
-            return model;
+    private static String truncate(String value, int maxLength, String field) {
+        if (value == null || value.length() <= maxLength) {
+            return value;
         }
-        log.warn("[vision] model 이 {}자를 넘어 잘랐다: {}", MODEL_MAX_LENGTH, model);
-        return model.substring(0, MODEL_MAX_LENGTH);
+        log.warn("[vision] {} 이(가) {}자를 넘어 잘랐다: {}", field, maxLength, value);
+        return value.substring(0, maxLength);
     }
 
     /**

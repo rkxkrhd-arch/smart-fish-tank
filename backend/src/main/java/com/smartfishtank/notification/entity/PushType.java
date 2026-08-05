@@ -58,11 +58,13 @@ public enum PushType {
     FEEDING(true),
 
     /**
-     * 이상 행동.
+     * 이상 행동. 판정 주체는 AI 파트이고 원천은 {@code vision_result.abnormal_behavior} 다.
      *
-     * <p>지금 이 값을 만드는 코드는 없다 — 판정 주체가 AI vision({@code S15P11E205-194})이고
-     * 트리거였던 {@code vision_result.abnormal_behavior} 는 제거된 상태다.
-     * FE 계약 목록에 있어서 <b>자리만 열어 둔다.</b>
+     * <p>2026-08-05 부터 실제로 만들어진다({@code S15P11E205-259}). 그 전까지는 트리거 컬럼이
+     * 제거된 상태라 <b>자리만 열려 있던 값</b>이었고, 그 덕분에 되살릴 때
+     * {@code user_notification_setting.behavior} 컬럼도 {@code NotificationSettingSql} 의
+     * {@code WHEN 'BEHAVIOR'} 절도 <b>고칠 것이 없었다.</b> FE 필터 탭("AI 행동")과
+     * 상세 진입 조건도 이미 이 값을 기다리고 있었다.
      */
     BEHAVIOR(true),
 
@@ -136,6 +138,15 @@ public enum PushType {
             // 끊김인지 복구인지는 stage 가 말한다(NORMAL 이면 복귀) — FEEDING_DONE/FAILED 와 같은 구조.
             case DEVICE_OFFLINE, DEVICE_ONLINE -> DEVICE_OFFLINE;
             case SENSOR_FAULT -> SENSOR_FAULT;
+
+            // 이상·해소가 같은 값으로 접힌다. 위 둘과 같은 구조다 —
+            // 대상은 "AI 가 본 행동" 하나이고, 이상인지 해소인지는 stage 가 말한다.
+            //
+            // 🔴 SENSOR_ABNORMAL 과 달리 null 이 아니다. 센서가 없어도 대상이 확정돼 있다 —
+            //    활동량은 애초에 센서 축이 아니라 비전 축이라 sensorType 을 물을 필요가 없다.
+            //    BEHAVIOR 는 userConfigurable=true 이므로 user_notification_setting.behavior
+            //    토글이 그대로 적용된다(NotificationSettingSql 에 이미 WHEN 절이 있다).
+            case BEHAVIOR_ABNORMAL, BEHAVIOR_RECOVERED -> BEHAVIOR;
 
             // 센서 경보인데 어느 센서인지 모른다 = 호출자의 버그다.
             // 여기서 아무 값이나 고르면 FE 가 엉뚱한 화면으로 보낸다 — 그건 조용히 틀리는 쪽이고,
