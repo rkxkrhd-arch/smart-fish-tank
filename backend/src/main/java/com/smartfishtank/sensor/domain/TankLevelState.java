@@ -30,11 +30,18 @@ package com.smartfishtank.sensor.domain;
  * 노출  잠김   FAULT      —         산출하지 않는다
  * </pre>
  *
- * <p>🔴 <b>{@code TelemetryMapper.tankWaterRow} 의 진리표를 근거로 삼지 마라.</b>
- * 그 표는 네 조합 중 둘이 뒤집혀 있다 — {@code (잠김,잠김)} 을 {@code SENSOR_FAULT} 로,
- * 물리적으로 불가능한 {@code (노출,잠김)} 을 {@code HIGH} 로 저장한다. 염도 산출이
- * payload 의 원시 불리언에서 직접 시작하는 것은 그 오류를 물려받지 않기 위해서다.
- * (매퍼 수정은 별도 티켓 — WATER_LEVEL 알림 문구와 HW 자동제어 해석까지 걸린다)
+ * <h2>이 enum 이 저장 코드(0·1·2·9)의 정본이다</h2>
+ *
+ * <p>{@code sensor_reading.value} 에 들어가는 숫자와 이 enum 을 잇는 곳은
+ * {@link #levelCode()}·{@link #ofLevelCode(java.math.BigDecimal)} 뿐이다.
+ * {@code TelemetryMapper} 가 그 변환을 자기 안에 한 벌 더 갖고 있었고, 그래서
+ * 2026-08-02 에 네 조합 중 둘이 뒤집힌 사고가 났다(S15P11E205-232). 규칙이 두 벌이면
+ * 반드시 한쪽만 고친다 — 그 사고의 재발을 막으려고 인코딩까지 여기로 모았다.
+ *
+ * <p>🔴 <b>이 왕복이 알림 전이 판정의 유일한 입력 경로다.</b> 염도 알림은 값이 아니라
+ * <b>상태</b>가 바뀔 때 나가는데({@code AlertPipeline}), 염도 행에는 상태가 안 적혀 있고
+ * 같은 telemetry 가 만든 WATER_LEVEL 행에만 코드로 남는다. 저 두 메서드를 지우거나
+ * 코드값을 바꾸면 <b>물이 넘쳤다가 마르는 전이가 조용히 사라진다.</b>
  */
 public enum TankLevelState {
 
@@ -65,5 +72,49 @@ public enum TankLevelState {
     /** 이 상태로 염도를 산출해도 되는가. 고장난 센서로 만든 값은 값이 아니다. */
     public boolean usableForSalinity() {
         return this != FAULT;
+    }
+
+    /**
+     * {@code sensor_reading.value} 에 저장하는 코드.
+     *
+     * <p>값이 <b>수위 오름차순이 아니다</b> — {@code FAULT} 가 9 다. 정렬이나 대소 비교에
+     * 쓰지 마라. 고장을 9 로 둔 것은 {@code sensor_reading} 다른 상태 코드들의 관례이고,
+     * 나중에 상태가 하나 늘어도 3 을 쓸 수 있게 자리를 비워 둔 것이다.
+     *
+     * <p>이 숫자는 <b>이미 DB 에 쌓여 있는 값</b>이라 바꿀 수 없다. 바꾸면 지난 행들이
+     * 다른 상태로 읽힌다(2026-08-05 기준 tank 1 에 923행).
+     */
+    public int levelCode() {
+        return switch (this) {
+            case LOW -> 0;
+            case NORMAL -> 1;
+            case OVERFILL -> 2;
+            case FAULT -> 9;
+        };
+    }
+
+    /**
+     * 저장된 코드 → 상태. {@link #levelCode()} 의 역이다.
+     *
+     * <p>{@code BigDecimal} 을 받는 이유는 호출자가 {@code sensor_reading.value}
+     * ({@code DECIMAL(10,4)})를 그대로 넘기기 때문이다. {@code 1.0000} 과 {@code 1} 이
+     * 같은 상태여야 하므로 스케일을 없애고 정수로 본다.
+     *
+     * @return 모르는 코드거나 {@code null} 이면 {@code null}. <b>예외를 던지지 않는다</b> —
+     *         이 값은 MQTT 콜백 스레드에서 판정 도중에 읽히고, 거기서 던지면
+     *         Paho 가 연결을 끊어 그 뒤로 아무 센서값도 들어오지 않는다.
+     *         호출자는 {@code null} 을 "상태를 모른다" 로 다룬다
+     */
+    public static TankLevelState ofLevelCode(java.math.BigDecimal value) {
+        if (value == null) {
+            return null;
+        }
+        int code = value.setScale(0, java.math.RoundingMode.HALF_UP).intValue();
+        for (TankLevelState state : values()) {
+            if (state.levelCode() == code) {
+                return state;
+            }
+        }
+        return null;
     }
 }

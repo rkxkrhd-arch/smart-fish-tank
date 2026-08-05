@@ -29,10 +29,19 @@ import java.util.List;
  *                    <p>🔴 <b>이 필드가 없으면 죽은 센서에서 무한 스와이프가 난다.</b>
  *                    커서가 시간 격자를 따라가므로 데이터가 영영 없는 지표(현재 PH·AMMONIA·ACTIVITY)에서도
  *                    빈 페이지가 끝없이 나온다. 클라이언트는 {@code nextCursor == null} 이면 멈춰야 한다.
+ * @param valueKind   이 지표를 <b>어떻게 그려야 하는가</b>(S15P11E205-258).
+ *                    {@code metric} 에서 유도할 수 있지만 그러면 FE 가 지표 이름 목록을
+ *                    하드코딩하게 되고, 지표가 하나 늘 때마다 두 곳을 고쳐야 한다.
+ *                    <pre>
+ *                    CONTINUOUS  avg 를 점으로 찍고 선으로 잇는다
+ *                    LEVEL       level 을 등급 계단으로 그린다. avg·min·max 는 null
+ *                    STEP        min·max 로 계단을 그린다. <b>avg 는 null 이고 보간하지 않는다</b>
+ *                    </pre>
  */
 public record GraphHistoryResponse(
         Long tankId,
         GraphMetric metric,
+        GraphMetric.ValueKind valueKind,
         GraphInterval interval,
         LocalDateTime from,
         LocalDateTime to,
@@ -47,7 +56,7 @@ public record GraphHistoryResponse(
             LocalDateTime from, LocalDateTime to, boolean hasMore, List<Point> points) {
 
         // nextCursor 와 hasMore 가 어긋나면 클라이언트가 멈출 수 없다. 한 곳에서 같이 정한다.
-        return new GraphHistoryResponse(tankId, metric, interval, from, to,
+        return new GraphHistoryResponse(tankId, metric, metric.valueKind(), interval, from, to,
                 hasMore ? from : null, hasMore, points.size(), points);
     }
 
@@ -55,8 +64,8 @@ public record GraphHistoryResponse(
      * 버킷 한 칸.
      *
      * <p>지표 종류에 따라 채워지는 칸이 다르다 — 연속형은 {@code avg·min·max},
-     * 등급형(암모니아)은 {@code level} 이다. {@link GraphSummaryResponse} 와 같은 이유로
-     * 안 쓰는 칸은 <b>null 을 그대로 내보낸다.</b>
+     * 등급형(암모니아)은 {@code level}, 계단형(염도)은 {@code min·max} 다.
+     * {@link GraphSummaryResponse} 와 같은 이유로 안 쓰는 칸은 <b>null 을 그대로 내보낸다.</b>
      *
      * @param bucketStart 버킷 시작 시각(UTC). {@code received_at} 을 절삭한 값이다.
      *                    ⚠️ {@code measured_at} 이 아니다 — 기기 시계가 +9시간 미래라
@@ -87,6 +96,21 @@ public record GraphHistoryResponse(
 
         public static Point level(LocalDateTime bucketStart, AmmoniaLevel level, long count) {
             return new Point(bucketStart, null, null, null, level, count);
+        }
+
+        /**
+         * 계단형(염도) 칸. <b>{@code avg} 를 채우지 않는다</b>(S15P11E205-258).
+         *
+         * <p>접점이 두 개라 값이 세 개뿐인데 그 평균은 관측된 적 없는 중간값이다 —
+         * 26.39 와 36.29 의 평균 31.34 는 어떤 수위에서도 나오지 않는다. 근거는
+         * {@code GraphMetric.ValueKind.STEP} 에 있다.
+         *
+         * <p>{@code min == max} 면 그 버킷 내내 수위 상태가 한 가지였다는 뜻이고,
+         * 다르면 그 구간에 상태가 바뀌었다는 뜻이다. 그 사실이 이 두 칸에만 남아 있다.
+         */
+        public static Point step(LocalDateTime bucketStart,
+                                 BigDecimal min, BigDecimal max, long count) {
+            return new Point(bucketStart, null, min, max, null, count);
         }
     }
 }

@@ -19,9 +19,10 @@ import java.time.LocalDateTime;
  * <pre>
  *   연속형(TEMPERATURE·PH·ACTIVITY)  max·avg·min 채움 / worstLevel·abnormalCount 는 null
  *   등급형(AMMONIA)                   worstLevel·abnormalCount 채움 / max·avg·min 은 null
+ *   계단형(SALINITY)                  max·min 채움 / <b>avg 는 null</b> / worstLevel·abnormalCount 는 null
  * </pre>
  * 한 레코드로 합친 이유 — 화면의 요약 바는 탭에 따라 항목 3개를 갈아끼우는 하나의 컴포넌트라
- * 응답도 하나여야 분기가 단순하다. {@code metric} 을 보고 어느 쪽을 읽을지 정하면 된다.
+ * 응답도 하나여야 분기가 단순하다. {@code valueKind} 를 보고 어느 쪽을 읽을지 정하면 된다.
  *
  * @param sampleCount    24시간 창에 실제로 들어온 원본 행 수. <b>0 은 정직한 값이라 0 으로 둔다</b>
  *                       (통계와 달리 "몇 건이었나" 에는 "없음" 이 아니라 "0건" 이 맞다).
@@ -33,6 +34,12 @@ import java.time.LocalDateTime;
 public record GraphSummaryResponse(
         Long tankId,
         GraphMetric metric,
+
+        /**
+         * 이 지표를 어떻게 그려야 하는가. {@code GraphHistoryResponse.valueKind} 와 같은 값이다 —
+         * 요약 바와 본문 그래프가 같은 판단을 두 곳에서 하지 않게 한다.
+         */
+        GraphMetric.ValueKind valueKind,
         String unit,
         LocalDateTime from,
         LocalDateTime to,
@@ -56,8 +63,27 @@ public record GraphSummaryResponse(
             long sampleCount, BigDecimal max, BigDecimal avg, BigDecimal min,
             LocalDateTime lastReceivedAt) {
 
-        return new GraphSummaryResponse(tankId, metric, metric.unit(), from, to,
+        return new GraphSummaryResponse(tankId, metric, metric.valueKind(), metric.unit(), from, to,
                 sampleCount, max, avg, min, null, null, lastReceivedAt);
+    }
+
+    /**
+     * 계단형(염도) 요약. <b>{@code avg} 를 채우지 않는다.</b>
+     *
+     * <p>"24시간 평균 염도 31.3 ppt" 는 <b>어떤 수위에서도 관측되지 않는 값</b>이다.
+     * 접점이 둘이라 값이 셋뿐이고, 그 셋을 시간 가중으로 섞은 숫자를 평균이라고 부르면
+     * 사용자는 그것을 측정값으로 읽는다. 근거 전문은 {@code GraphMetric.ValueKind.STEP} 에 있다.
+     *
+     * <p>{@code max}·{@code min} 은 실제로 관측된 값이라 그대로 준다 —
+     * {@code max} 는 가장 말랐던 순간, {@code min} 은 가장 넘쳤던 순간이다. 염도는
+     * <b>양쪽이 다 위험</b>하므로 암모니아처럼 최댓값 하나로 접을 수 없다.
+     */
+    public static GraphSummaryResponse step(
+            Long tankId, GraphMetric metric, LocalDateTime from, LocalDateTime to,
+            long sampleCount, BigDecimal max, BigDecimal min, LocalDateTime lastReceivedAt) {
+
+        return new GraphSummaryResponse(tankId, metric, metric.valueKind(), metric.unit(), from, to,
+                sampleCount, max, null, min, null, null, lastReceivedAt);
     }
 
     /**
@@ -73,7 +99,8 @@ public record GraphSummaryResponse(
             long sampleCount, AmmoniaLevel worstLevel, Integer abnormalCount,
             LocalDateTime lastReceivedAt) {
 
-        return new GraphSummaryResponse(tankId, GraphMetric.AMMONIA, GraphMetric.AMMONIA.unit(),
+        return new GraphSummaryResponse(tankId, GraphMetric.AMMONIA,
+                GraphMetric.AMMONIA.valueKind(), GraphMetric.AMMONIA.unit(),
                 from, to, sampleCount, null, null, null, worstLevel, abnormalCount, lastReceivedAt);
     }
 }

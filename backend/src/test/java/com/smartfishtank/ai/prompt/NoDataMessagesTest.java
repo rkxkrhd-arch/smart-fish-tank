@@ -29,4 +29,16 @@ class NoDataMessagesTest {
         assertThat(NoDataMessages.of(GraphMetric.TEMPERATURE)).contains("센서");
         assertThat(NoDataMessages.of(GraphMetric.TEMPERATURE)).doesNotContain("카메라");
     }
+
+    @Test
+    @DisplayName("🔴 염도는 '센서가 연결되면' 이라고 말하지 않는다 — 염도 센서는 원래 없다")
+    void salinityDoesNotPromiseASensor() {
+        String message = NoDataMessages.of(GraphMetric.SALINITY);
+
+        // 없는 센서를 기다리라고 하면 사용자는 영원히 기다린다. 실제로 해야 할 일은
+        // 기준 염도 입력이고, 값은 수위에서 역산된다.
+        assertThat(message).doesNotContain("센서가 연결되면");
+        assertThat(message).contains("기준 염도");
+        assertThat(message).contains("수위");
+    }
 }

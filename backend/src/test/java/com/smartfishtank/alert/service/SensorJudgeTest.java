@@ -5,6 +5,7 @@ import com.smartfishtank.alert.domain.Stage;
 import com.smartfishtank.alert.domain.ThresholdBand;
 import com.smartfishtank.notification.entity.Direction;
 import com.smartfishtank.notification.entity.Severity;
+import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.entity.SensorType;
 import java.math.BigDecimal;
@@ -138,6 +139,86 @@ class SensorJudgeTest {
     void salinityWithoutBandIsSkipped() {
         assertThat(judge.judge(reading(SensorType.SALINITY, "36.0", "ppt", "ESTIMATED"), Map.of()))
                 .isEmpty();
+    }
+
+    // ---------- 염도의 전이 축 (S15P11E205-258) ----------
+
+    @ParameterizedTest(name = "{0} → grade {0} / stage {2}")
+    @CsvSource({
+            // 상태 · 그 상태의 염도(baseline 30.56 기준) · 표시 등급
+            "LOW,      36.2900, DANGER",
+            "NORMAL,   30.5600, NORMAL",
+            "OVERFILL, 26.3927, CAUTION",
+    })
+    @DisplayName("🔴 염도의 grade 는 등급이 아니라 수위 상태다 — 전이가 사라지지 않는 축이어야 한다")
+    void salinityGradeIsLevelState(TankLevelState state, String ppt, Stage stage) {
+        Judgement j = judge.judge(reading(SensorType.SALINITY, ppt, "ppt", "DERIVED"), BANDS, state)
+                .orElseThrow();
+
+        // grade 는 Redis sev 로 들어가 전이를 재는 축이다.
+        assertThat(j.grade()).isEqualTo(state.name());
+        // 나머지 칸은 그대로 등급에서 나온다 — alert 행과 푸시 payload 모양이 바뀌지 않는다.
+        assertThat(j.stage()).isEqualTo(stage);
+        assertThat(j.measuredValue()).isEqualByComparingTo(new BigDecimal(ppt));
+        assertThat(j.band()).isNotNull();
+    }
+
+    @Test
+    @DisplayName("🔴 등급 축으로 보면 저수위와 과수위가 같은 등급이 되어 전이가 사라진다 — 이 티켓의 존재 이유")
+    void waterGradeAxisCollapsesThreeStates() {
+        // baseline 18.0 ppt 로 온보딩한 어항. SG 1.013 쯤이라 사용자가 실제로 넣을 수 있는 값이다.
+        //   LOW      18.00 × 1.1875 = 21.3750   여유폭 하한 24.60 밖 → CRITICAL
+        //   NORMAL   18.00                      여유폭 하한 24.60 밖 → CRITICAL
+        //   OVERFILL 18.00 × 0.8636 = 15.5454   여유폭 하한 24.60 밖 → CRITICAL
+        String low = "21.3750";
+        String normal = "18.0000";
+        String overfill = "15.5454";
+
+        // 등급 축(수위 상태를 안 넘긴 경우) — 세 상태가 전부 같은 문자열이다.
+        assertThat(gradeOf(low, null)).isEqualTo("CRITICAL");
+        assertThat(gradeOf(normal, null)).isEqualTo("CRITICAL");
+        assertThat(gradeOf(overfill, null)).isEqualTo("CRITICAL");
+
+        // AlertPipeline 의 전이 판정은 이 문자열의 동등성뿐이다. 즉 물이 넘쳤다가 말라도
+        // sev 가 그대로여서 알림이 한 건도 안 나간다. 그게 2일에 12건이던 알림의 정체다.
+        assertThat(gradeOf(low, null)).isEqualTo(gradeOf(overfill, null));
+
+        // 상태 축 — 같은 값인데도 셋이 갈라진다.
+        assertThat(gradeOf(low, TankLevelState.LOW)).isEqualTo("LOW");
+        assertThat(gradeOf(normal, TankLevelState.NORMAL)).isEqualTo("NORMAL");
+        assertThat(gradeOf(overfill, TankLevelState.OVERFILL)).isEqualTo("OVERFILL");
+        assertThat(gradeOf(low, TankLevelState.LOW))
+                .isNotEqualTo(gradeOf(overfill, TankLevelState.OVERFILL));
+    }
+
+    @Test
+    @DisplayName("수위 상태를 못 얻으면 등급 축으로 떨어진다 — 알림이 통째로 멈추는 것보다 낫다")
+    void salinityFallsBackToGradeAxisWithoutState() {
+        // 지금 WATER_LEVEL 알림이 0건이라 염도가 수위 이상을 알리는 유일한 창구다.
+        // 축을 못 정했다고 판정을 건너뛰면 그 창구까지 닫힌다.
+        assertThat(gradeOf("36.2900", null)).isEqualTo("CRITICAL");
+        assertThat(gradeOf("36.2900", TankLevelState.FAULT)).isEqualTo("CRITICAL");
+    }
+
+    @Test
+    @DisplayName("염도가 아닌 센서는 상태를 넘겨도 등급 축을 쓴다 — 수온에 수위 상태를 섞으면 안 된다")
+    void otherSensorsIgnoreLevelState() {
+        Judgement j = judge.judge(reading(SensorType.TEMPERATURE, "28.0", "C", "RAW"),
+                BANDS, TankLevelState.OVERFILL).orElseThrow();
+
+        assertThat(j.grade()).isEqualTo("CRITICAL");
+    }
+
+    @Test
+    @DisplayName("2-인자 오버로드는 상태 없이 판정한다 — 염도가 관심사가 아닌 호출자용이다")
+    void twoArgOverloadKeepsGradeAxis() {
+        assertThat(judge.judge(reading(SensorType.SALINITY, "36.2900", "ppt", "DERIVED"), BANDS)
+                .orElseThrow().grade()).isEqualTo("CRITICAL");
+    }
+
+    private String gradeOf(String ppt, TankLevelState state) {
+        return judge.judge(reading(SensorType.SALINITY, ppt, "ppt", "DERIVED"), BANDS, state)
+                .map(Judgement::grade).orElse(null);
     }
 
     // ---------- 암모니아 ----------

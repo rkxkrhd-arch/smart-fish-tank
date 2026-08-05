@@ -5,6 +5,7 @@ import com.smartfishtank.alert.domain.Stage;
 import com.smartfishtank.alert.domain.ThresholdBand;
 import com.smartfishtank.alert.domain.WaterGrade;
 import com.smartfishtank.notification.entity.AmmoniaGrade;
+import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.entity.AmmoniaLevel;
 import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.entity.SensorType;
@@ -46,6 +47,32 @@ import org.springframework.stereotype.Component;
  * <p>접점이 두 개라 관측 가능한 값이 셋뿐이다. 그래서 <b>5구간 중 최대 3개까지만 점등된다</b> —
  * 계약 위반이 아니라 희소 도달이다.
  *
+ * <h2>🔴 염도만 전이 축이 등급이 아니라 상태다 (S15P11E205-258)</h2>
+ *
+ * <p>{@code grade} 는 Redis {@code sev} 에 그대로 들어가고 {@code AlertPipeline} 은 그 문자열이
+ * <b>바뀌었는가</b>만 보고 알림을 낸다. 염도에 {@code WaterGrade} 를 넣으면 다음이 벌어진다.
+ *
+ * <pre>
+ * baseline 18.0 ppt · 도감 26.60~33.20 · 여유폭 2.0
+ *   LOW       21.38   CRITICAL
+ *   NORMAL    18.00   CRITICAL
+ *   OVERFILL  15.55   CRITICAL      ← 셋이 전부 같은 등급이다
+ * </pre>
+ *
+ * <p>그러면 <b>물이 넘쳤다가 말라도 {@code sev} 가 그대로라 알림이 한 건도 안 나간다.</b>
+ * 염도는 접점 두 개에서 역산한 값이라 등급이 값의 함수이고, 값은 baseline 의 함수다 —
+ * baseline 하나가 바뀌면 세 상태가 한 등급으로 접힌다. 위 표가 그 실물이다.
+ *
+ * <p>그래서 염도의 {@code grade} 에는 {@link TankLevelState} 이름({@code LOW}·{@code NORMAL}·
+ * {@code OVERFILL})을 넣는다. <b>암모니아가 {@code WaterGrade} 대신 4단계 이름을 넣는 것과
+ * 정확히 같은 이유다</b> — 전이가 사라지지 않는 축을 골라야 한다.
+ * {@code severity}·{@code stage}·{@code direction}·{@code band} 는 그대로 등급에서 나오므로
+ * {@code alert} 행과 푸시 payload 의 모양은 바뀌지 않는다.
+ *
+ * <p>⚠️ {@code TankLevelState.NORMAL} 과 {@code WaterGrade.NORMAL} 은 이름이 같다. 배포 직후
+ * 옛 축으로 쓰인 {@code sev} 를 읽을 때 그 둘이 우연히 일치해 전이가 한 번 생략될 수 있는데,
+ * <b>그 방향이 안전하다</b> — 없던 알림이 생기는 것보다 첫 전이 한 건을 미루는 쪽이 낫다.
+ *
  * <h2>{@code null} 은 여기 도달하지 않는다</h2>
  *
  * {@code TelemetryMapper} 가 센서값이 {@code null} 이면 <b>행 자체를 만들지 않는다.</b>
@@ -57,10 +84,25 @@ import org.springframework.stereotype.Component;
 public class SensorJudge {
 
     /**
-     * @param bands {@code SpeciesThresholdResolver} 가 만든 구간표
-     * @return 판정 대상이 아니거나 구간이 없으면 {@code Optional.empty()}
+     * 수위 상태 없이 판정한다. <b>염도 전이가 등급 축으로 떨어진다</b>(클래스 javadoc 참조).
+     *
+     * <p>염도가 관심사가 아닌 호출자·테스트용이다. 프로덕션 경로({@code AlertPipeline})는
+     * 3-인자 쪽을 부른다.
      */
     public Optional<Judgement> judge(SensorReading reading, Map<SensorType, ThresholdBand> bands) {
+        return judge(reading, bands, null);
+    }
+
+    /**
+     * @param bands      {@code SpeciesThresholdResolver} 가 만든 구간표
+     * @param levelState 같은 telemetry 가 만든 수위 상태. <b>염도의 전이 축이다.</b>
+     *                   {@code null} 이면 등급 축으로 떨어진다 — 염도 행이 있으면 수위 행도
+     *                   반드시 있으므로(둘의 생성 조건이 같다) 프로덕션에서 {@code null} 은
+     *                   페이로드가 어긋났다는 신호다
+     * @return 판정 대상이 아니거나 구간이 없으면 {@code Optional.empty()}
+     */
+    public Optional<Judgement> judge(SensorReading reading, Map<SensorType, ThresholdBand> bands,
+                                     TankLevelState levelState) {
         SensorType sensorType = reading.getSensorType();
         if (sensorType == null) {
             return Optional.empty();
@@ -74,15 +116,16 @@ public class SensorJudge {
         if (band == null) {
             return Optional.empty();   // 판정 대상이 아니거나 도감 범위가 없다
         }
-        return judgeRange(reading, sensorType, band);
+        return judgeRange(reading, sensorType, band, levelState);
     }
 
-    private Optional<Judgement> judgeRange(SensorReading reading, SensorType sensorType, ThresholdBand band) {
+    private Optional<Judgement> judgeRange(SensorReading reading, SensorType sensorType,
+                                           ThresholdBand band, TankLevelState levelState) {
         WaterGrade grade = band.classify(reading.getValue());
 
         return Optional.of(Judgement.builder()
                 .sensorType(sensorType)
-                .grade(grade.name())
+                .grade(transitionGrade(sensorType, grade, levelState))
                 .abnormal(grade.abnormal())
                 .severity(grade.severity())
                 // 연속값은 3 → 3 매핑이라 stage 로 옮겨도 잃는 정보가 없다.
@@ -93,6 +136,27 @@ public class SensorJudge {
                 .measuredAt(reading.getMeasuredAt())
                 .band(band)
                 .build());
+    }
+
+    /**
+     * Redis {@code sev} 에 들어갈 이름 — 곧 <b>전이를 재는 축</b>이다.
+     *
+     * <p>염도만 상태 이름이고 나머지는 등급 이름이다. 근거는 클래스 javadoc 에 있다.
+     *
+     * <p>상태를 모르면 등급 축으로 떨어진다. 그 경우 전이를 놓칠 수 있지만 <b>알림이 통째로
+     * 멈추는 것보다 낫다</b> — 지금 {@code WATER_LEVEL} 알림이 0건이라 염도가 수위 이상을
+     * 알리는 유일한 창구다(2026-08-05 실측).
+     */
+    private String transitionGrade(SensorType sensorType, WaterGrade grade, TankLevelState levelState) {
+        if (sensorType != SensorType.SALINITY) {
+            return grade.name();
+        }
+        if (levelState == null || levelState == TankLevelState.FAULT) {
+            log.warn("[alert] 염도 전이 축이 없다 — 등급으로 판정한다 (levelState={} grade={}). "
+                    + "같은 telemetry 의 WATER_LEVEL 행이 없다는 뜻이다", levelState, grade);
+            return grade.name();
+        }
+        return levelState.name();
     }
 
     /**

@@ -146,7 +146,17 @@ public class GraphPromptBuilder {
         }
 
         sb.append("- 24시간 최고: ").append(PromptUnits.withUnit(context.max(), unit)).append('\n');
-        sb.append("- 24시간 평균: ").append(PromptUnits.withUnit(context.avg(), unit)).append('\n');
+
+        // 🔴 평균이 <b>구조적으로 없는</b> 지표가 있다 — 계단형 염도
+        //    ({@code GraphMetric.ValueKind.STEP}). 접점 두 개에서 역산해 값이 셋뿐이라
+        //    그 평균은 관측된 적 없는 중간값이고, 서버가 아예 싣지 않는다.
+        //    "평균: 알 수 없음" 으로 적으면 최고·최저는 있는데 평균만 없는 모양이 되어
+        //    모델이 <b>센서 일부가 고장났다</b>고 설명한다. 줄을 통째로 뺀다 —
+        //    이 메서드의 원칙("null 인 칸을 억지로 적지 않는다")과 같은 판단이다.
+        if (context.avg() != null) {
+            sb.append("- 24시간 평균: ").append(PromptUnits.withUnit(context.avg(), unit)).append('\n');
+        }
+
         sb.append("- 24시간 최저: ").append(PromptUnits.withUnit(context.min(), unit)).append('\n');
     }
 

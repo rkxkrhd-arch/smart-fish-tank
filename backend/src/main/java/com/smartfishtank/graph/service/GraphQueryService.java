@@ -135,6 +135,9 @@ public class GraphQueryService {
         if (metric.isLevel()) {
             return ammoniaSummary(tankId, from, now);
         }
+        if (metric.isStep()) {
+            return stepSummary(tankId, metric, from, now);
+        }
         return continuousSummary(tankId, metric, from, now);
     }
 
@@ -145,6 +148,24 @@ public class GraphQueryService {
 
         return GraphSummaryResponse.continuous(tankId, metric, from, to, window.count(),
                 window.max(), window.average(), window.min(),
+                sensorGraphRepository.findLastReceivedAt(tankId, sensorType));
+    }
+
+    /**
+     * 계단형(염도) 요약. <b>집계 경로는 연속형과 똑같고 평균만 안 싣는다.</b>
+     *
+     * <p>쿼리를 따로 만들지 않는 이유 — {@link Aggregate} 가 이미 min·max·count 를 들고 있고
+     * 롤업 조각과 원본 조각을 합치는 규칙({@link #aggregateWindow})도 그대로 맞다.
+     * min·max 는 결합법칙을 만족하므로 조각을 어떤 순서로 합쳐도 정확하다.
+     * <b>버리는 것은 평균 하나뿐이고, 그 이유는 {@code GraphSummaryResponse.step} 에 있다.</b>
+     */
+    private GraphSummaryResponse stepSummary(long tankId, GraphMetric metric,
+                                             LocalDateTime from, LocalDateTime to) {
+        String sensorType = metric.sensorType().name();
+        Aggregate window = aggregateWindow(tankId, sensorType, from, to);
+
+        return GraphSummaryResponse.step(tankId, metric, from, to, window.count(),
+                window.max(), window.min(),
                 sensorGraphRepository.findLastReceivedAt(tankId, sensorType));
     }
 
@@ -270,7 +291,11 @@ public class GraphQueryService {
     }
 
     /**
-     * 연속형 칸들. 1시간 조각을 받아 <b>자바에서</b> 요청한 간격으로 접는다.
+     * 연속형·계단형 칸들. 1시간 조각을 받아 <b>자바에서</b> 요청한 간격으로 접는다.
+     *
+     * <p>둘이 같은 메서드인 이유 — <b>접는 방식이 같다.</b> 차이는 마지막에 어느 칸을 싣는지
+     * 하나뿐이다(계단형은 {@code avg} 를 버린다). 접는 코드를 복사하면 롤업 경계 규칙이
+     * 두 벌이 되고, 이음매에서 칸이 어긋나는 사고는 한쪽만 고쳐서 생긴다.
      *
      * <p>{@code TreeMap} 이라 결과가 자동으로 버킷 시각 오름차순이다 — 원본 조각과 롤업 조각이
      * 섞여 들어와도 순서가 흔들리지 않는다.
@@ -293,10 +318,15 @@ public class GraphQueryService {
 
         List<GraphHistoryResponse.Point> points = new ArrayList<>(folded.size());
         folded.forEach((bucketStart, aggregate) -> {
-            if (!aggregate.isEmpty()) {
-                points.add(GraphHistoryResponse.Point.continuous(bucketStart,
-                        aggregate.average(), aggregate.min(), aggregate.max(), aggregate.count()));
+            if (aggregate.isEmpty()) {
+                return;
             }
+            points.add(metric.isStep()
+                    // 계단형은 평균을 싣지 않는다 — 관측된 적 없는 중간값이다(Point.step).
+                    ? GraphHistoryResponse.Point.step(bucketStart,
+                            aggregate.min(), aggregate.max(), aggregate.count())
+                    : GraphHistoryResponse.Point.continuous(bucketStart,
+                            aggregate.average(), aggregate.min(), aggregate.max(), aggregate.count()));
         });
         return points;
     }

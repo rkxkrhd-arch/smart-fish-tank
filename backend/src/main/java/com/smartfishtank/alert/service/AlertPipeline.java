@@ -14,6 +14,7 @@ import com.smartfishtank.notification.entity.NotificationType;
 import com.smartfishtank.notification.entity.PushType;
 import com.smartfishtank.notification.service.AlertMessageFactory;
 import com.smartfishtank.notification.service.AlertNotifier;
+import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.entity.AmmoniaLevel;
 import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.entity.SensorType;
@@ -47,6 +48,15 @@ import org.springframework.stereotype.Service;
  *
  * <p>떨림 억제(완화만 쿨타임 · 발송 성공 시에만 갱신 · streak 카운터)는 <b>하지 않기로 했다.</b>
  * 데모 버전이라 단순화한 것이다. 되살리지 마라.
+ *
+ * <h2>염도는 전이 축과 지속 규칙이 다르다 (S15P11E205-258)</h2>
+ *
+ * <pre>
+ * 전이 축   {@code WaterGrade} 가 아니라 {@link TankLevelState} 다 — 근거는 {@code SensorJudge}
+ * 지속 알림  보내지 않는다. <b>상태가 바뀔 때만 1회</b> — 근거는 {@link #continuedAlert}
+ * </pre>
+ *
+ * 값이 아니라 상태로 재는 축이 하나뿐이라, 나머지 센서의 규칙은 글자 그대로 유지된다.
  *
  * <p><b>유실 대응</b> — 직전 상태가 없으면 이상일 때만 발송한다. 무조건 보내면
  * 앱을 재시작할 때마다 "정상으로 돌아왔습니다" 가 뜬금없이 뜬다.
@@ -120,11 +130,19 @@ public class AlertPipeline {
         try {
             Map<SensorType, ThresholdBand> bands = thresholdResolver.resolve(tankId);
 
+            // 🔴 염도의 전이 축이다. 같은 배치에서 뽑는 이유는 두 가지다 —
+            //    ① 염도 행에는 상태가 안 적혀 있다(status='DERIVED'). 값에서 되돌리려면
+            //       baseline 이 필요하고, 그러면 5초마다 tank_setting 을 한 번 더 읽는다.
+            //    ② 두 행의 생성 조건이 같다. TelemetryMapper 는 접점 두 개가 모두 있을 때만
+            //       WATER_LEVEL 행을 만들고, 염도 행은 거기에 baseline 조건이 하나 더 붙는다 —
+            //       즉 염도 행이 있으면 수위 행은 반드시 있다.
+            TankLevelState levelState = levelStateOf(rows);
+
             for (SensorReading reading : rows) {
                 // 한 센서가 터져도 나머지 센서는 판정해야 한다.
                 // 수온 판정이 실패했다고 암모니아 경보까지 사라지면 안 된다.
                 try {
-                    processOne(tankId, reading, bands);
+                    processOne(tankId, reading, bands, levelState);
                 } catch (RuntimeException e) {
                     log.error("[alert] 센서 판정 실패 (tankId={} sensor={})",
                             tankId, reading.getSensorType(), e);
@@ -135,8 +153,24 @@ public class AlertPipeline {
         }
     }
 
-    private void processOne(long tankId, SensorReading reading, Map<SensorType, ThresholdBand> bands) {
-        Optional<Judgement> judged = sensorJudge.judge(reading, bands);
+    /**
+     * 이 배치의 수위 상태. 수위 행이 없거나 코드를 못 읽으면 {@code null} 이다.
+     *
+     * <p>{@code FAULT} 도 그대로 돌려준다 — 판정 쪽에서 "상태를 모른다" 와 같게 다룬다.
+     * 어차피 {@code FAULT} 인 배치에는 염도 행이 없다({@code TelemetryMapper.addSalinity}).
+     */
+    private TankLevelState levelStateOf(List<SensorReading> rows) {
+        for (SensorReading row : rows) {
+            if (row.getSensorType() == SensorType.WATER_LEVEL) {
+                return TankLevelState.ofLevelCode(row.getValue());
+            }
+        }
+        return null;
+    }
+
+    private void processOne(long tankId, SensorReading reading, Map<SensorType, ThresholdBand> bands,
+                            TankLevelState levelState) {
+        Optional<Judgement> judged = sensorJudge.judge(reading, bands, levelState);
         if (judged.isEmpty()) {
             return;   // 판정 대상이 아니다
         }
@@ -162,7 +196,7 @@ public class AlertPipeline {
         //    정상에서 튄 것과 주의에서 올라온 것은 같은 위험이라도 다른 문장이어야 한다.
         //    Redis 에 상태가 없으면(최초·TTL 만료·장애) 처음 벗어난 것으로 다룬다 —
         //    방향까지 담은 쪽이 정보가 많아 덜 잃는다.
-        Stage prevStage = previousStage(previous, sensorType);
+        Stage prevStage = previousStage(previous, judgement);
 
         if (!isTransition(previous, judgement)) {
             continuedAlert(tankId, previous, judgement);
@@ -282,6 +316,21 @@ public class AlertPipeline {
         //    상태 연장이 발송 성공 여부에 매달리면 안 된다.
         judgeStateStore.touch(tankId);
 
+        // 🔴 염도는 여기서 끝난다 — 상태가 바뀔 때만 1회다(S15P11E205-258).
+        //
+        //    다른 센서의 "아직 위험합니다" 는 값이 계속 움직이는 연속값이라 재알림에 정보가 있다.
+        //    염도는 접점 두 개에서 역산한 3단 계단이라 <b>상태가 그대로면 값도 글자 하나까지
+        //    똑같다.</b> 창 주기마다 같은 26.3927 을 다시 보내는 것은 정보가 0 이고, 실제로
+        //    2일에 12건이 그렇게 나갔다(2026-08-05 실측).
+        //
+        //    touch 보다 뒤인 것이 중요하다. TTL 연장을 건너뛰면 1시간 뒤 키가 만료돼
+        //    다음 샘플이 "최초 발생" 으로 읽히고, 끄려던 알림이 1시간마다 되살아난다.
+        if (judgement.sensorType() == SensorType.SALINITY) {
+            log.debug("[alert] 염도 상태 유지 — 지속 알림을 보내지 않는다 (tankId={} 상태={})",
+                    tankId, judgement.grade());
+            return;
+        }
+
         Long alertId = previous.map(JudgeState::alertId).orElse(null);
 
         // 행이 없으니 행의 시각도 없다. 지금이 이 알림이 나가는 시각이다.
@@ -388,8 +437,22 @@ public class AlertPipeline {
      *
      * <p>모르는 값이면 {@code null} 을 돌려 "처음 벗어난 것" 으로 다룬다. 여기서 던지면
      * 문구 하나 때문에 경보가 통째로 사라진다.
+     *
+     * <p>🔴 <b>염도는 {@code sev} 에서 단계를 되찾을 수 없다.</b> 거기 들어 있는 것이 등급이
+     * 아니라 수위 상태 이름이라({@code SensorJudge} 참조) {@code WaterGrade.valueOf} 가 실패한다.
+     * 대신 {@link JudgeState#v} — 마지막 전이 시점의 ppt 스냅샷 — 을 <b>지금의 구간</b>으로
+     * 다시 분류한다. 구간이 그 사이에 바뀌었으면(어종 추가) 새 구간이 맞는 기준이다.
      */
-    private Stage previousStage(Optional<JudgeState> previous, SensorType sensorType) {
+    private Stage previousStage(Optional<JudgeState> previous, Judgement judgement) {
+        SensorType sensorType = judgement.sensorType();
+
+        if (sensorType == SensorType.SALINITY) {
+            ThresholdBand band = judgement.band();
+            return band == null ? null : previous.map(JudgeState::v)
+                    .map(previousPpt -> Stage.of(band.classify(previousPpt)))
+                    .orElse(null);
+        }
+
         return previous.map(JudgeState::sev)
                 .filter(sev -> sev != null && !sev.isBlank())
                 .map(sev -> {

@@ -278,12 +278,11 @@ public final class TelemetryMapper {
             log.warn("[telemetry] 수위 센서 모순 (아래 노출인데 위 잠김) — 센서 고장 의심");
         }
 
-        int value = switch (state) {
-            case LOW -> 0;
-            case NORMAL -> 1;
-            case OVERFILL -> 2;
-            case FAULT -> 9;
-        };
+        // 코드 인코딩도 TankLevelState 가 갖고 있다. 여기 switch 를 되살리지 마라 —
+        // 알림 전이 판정이 이 코드를 거꾸로 읽어 상태를 되찾으므로(TankLevelState.ofLevelCode),
+        // 두 벌이 되는 순간 저장과 판정이 서로 다른 상태를 보게 된다.
+        int value = state.levelCode();
+
         String status = switch (state) {
             case LOW -> "LOW";
             case NORMAL -> "NORMAL";
