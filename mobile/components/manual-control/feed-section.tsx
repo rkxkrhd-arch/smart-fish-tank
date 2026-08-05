@@ -1,9 +1,8 @@
-import DateTimePicker from "@react-native-community/datetimepicker";
+import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Alert,
-  Platform,
   StyleSheet,
   TextInput,
   TouchableOpacity,
@@ -11,6 +10,7 @@ import {
 } from "react-native";
 
 import { ControlRow } from "@/components/manual-control/control-row";
+import { TimePickerModal } from "@/components/manual-control/time-picker-modal";
 import { Text } from "@/components/text";
 import {
   FEED_AMOUNT_MAX_G,
@@ -228,6 +228,8 @@ export function FeedSection({
               onPress={() => setShowTimePicker(true)}
             >
               <Text style={styles.timeBtnText}>{formatTime(feedTime)}</Text>
+              {/* 눌러서 고르는 곳이라는 표시. 없으면 그냥 적혀 있는 시각으로 보인다. */}
+              <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
             </TouchableOpacity>
 
             <TouchableOpacity
@@ -245,27 +247,15 @@ export function FeedSection({
           </View>
         </ControlRow>
 
-        {showTimePicker && (
-          <DateTimePicker
-            value={feedTime}
-            mode="time"
-            display={Platform.OS === "ios" ? "spinner" : "default"}
-            onChange={(_event, selected) => {
-              if (Platform.OS !== "ios") setShowTimePicker(false);
-              if (selected) setFeedTime(selected);
-            }}
-          />
-        )}
-
-        {showTimePicker && Platform.OS === "ios" && (
-          <TouchableOpacity
-            style={styles.timeDoneBtn}
-            activeOpacity={0.7}
-            onPress={() => setShowTimePicker(false)}
-          >
-            <Text style={styles.timeDoneBtnText}>완료</Text>
-          </TouchableOpacity>
-        )}
+        {/* 고른 시각은 아직 초안이다 — 저장 버튼을 눌러야 서버로 간다.
+            여기서 바로 저장하지 않는 이유는 급여량이 같은 카드에 있어서다.
+            시각만 먼저 저장되면 화면의 급여량과 기기의 급여량이 어긋난다. */}
+        <TimePickerModal
+          visible={showTimePicker}
+          value={feedTime}
+          onConfirm={setFeedTime}
+          onClose={() => setShowTimePicker(false)}
+        />
 
         <View style={styles.divider} />
 
@@ -398,6 +388,9 @@ const styles = StyleSheet.create({
   },
 
   timeBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 6,
     borderWidth: 1,
     borderColor: colors.border,
     borderRadius: 10,
@@ -409,18 +402,6 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Pretendard-SemiBold",
     color: colors.text,
-  },
-
-  timeDoneBtn: {
-    alignItems: "center",
-    paddingVertical: 12,
-    marginBottom: 8,
-  },
-
-  timeDoneBtnText: {
-    fontSize: 14,
-    fontFamily: "Pretendard-Bold",
-    color: colors.menuIconBg,
   },
 
   saveBtn: {

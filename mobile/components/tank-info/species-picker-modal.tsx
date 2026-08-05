@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
 import { useEffect, useState } from "react";
 import { Modal, Pressable, ScrollView, StyleSheet } from "react-native";
+import { useSafeAreaInsets } from "react-native-safe-area-context";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
@@ -21,6 +22,10 @@ export function SpeciesPickerModal({
   // 어종 목록은 서버 도감을 쓴다. speciesId가 환경마다 달라 앱에 박을 수 없다.
   const [species, setSpecies] = useState<Species[]>([]);
 
+  // 안드로이드는 앱이 시스템 바 아래까지 그린다(SDK 54 부터 edge-to-edge 가 기본).
+  // 고정 여백만 두면 3버튼 내비게이션 바가 목록 마지막 줄을 덮는다.
+  const insets = useSafeAreaInsets();
+
   useEffect(() => {
     if (!visible || species.length > 0) return;
 
@@ -39,7 +44,10 @@ export function SpeciesPickerModal({
   return (
     <Modal visible={visible} transparent animationType="fade" onRequestClose={onClose}>
       <Pressable style={styles.backdrop} onPress={onClose}>
-        <Pressable style={styles.sheet} onPress={(e) => e.stopPropagation()}>
+        <Pressable
+          style={[styles.sheet, { paddingBottom: insets.bottom + 16 }]}
+          onPress={(e) => e.stopPropagation()}
+        >
           <Text style={styles.title}>어종 선택</Text>
 
           <ScrollView>
@@ -89,8 +97,8 @@ const styles = StyleSheet.create({
     borderTopRightRadius: 20,
     paddingHorizontal: 16,
     paddingTop: 16,
-    paddingBottom: 32,
     maxHeight: "70%",
+    // paddingBottom 은 시스템 바 높이에 따라 달라서 컴포넌트에서 준다.
   },
 
   title: {
