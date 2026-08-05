@@ -52,6 +52,16 @@ public record SensorLatestResponse(
      *                   이 칸이 그 거짓 정밀도의 해답이다. 숫자 대신 등급을 보여주면 정직해진다.
      *                   <p>수위 칸에는 넣지 않는다 — 그쪽은 {@code stage} 가 이미 같은 것을 말하고,
      *                   같은 사실을 두 칸에 실으면 한쪽만 바뀌는 사고가 난다.
+     * @param sg         염도 전용 — 같은 값을 <b>비중(SG)</b> 으로 환산한 것
+     *                   ({@code S15P11E205-271}). 다른 센서는 {@code null} 이다.
+     *                   <p>🔴 <b>{@code value}(ppt)와 같은 값이고 단위만 다르다.</b>
+     *                   화면은 이쪽을 쓴다 — 사용자가 비중계로 읽고 입력하는 값이 SG 라
+     *                   ppt 로 보여주면 자기가 넣은 1.023 과 화면의 30.56 이 따로 논다.
+     *                   <p>{@code value} 를 ppt 로 남겨 두는 이유는 판정 구간
+     *                   ({@code marine_species} 26.60~33.20)과 그래프가 ppt 라서다.
+     *                   {@code SalinityBaselineResponse} 가 같은 이유로 둘 다 내린다.
+     *                   <p>⚠️ ppt 를 되돌린 값이라 사용자가 입력한 SG 와 <b>마지막 자리가
+     *                   다를 수 있다</b>({@code DECIMAL(10,4)} 반올림 + 왕복 환산).
      */
     public record Item(
             SensorType sensorType,
@@ -68,7 +78,8 @@ public record SensorLatestResponse(
             Stage stage,
 
             // ── 염도 전용 ──
-            TankLevelState levelState
+            TankLevelState levelState,
+            BigDecimal sg
     ) {
     }
 }
