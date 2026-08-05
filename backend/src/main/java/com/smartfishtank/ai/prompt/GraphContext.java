@@ -54,6 +54,9 @@ import java.util.List;
  * @param profile       원본 24시간을 훑어 얻은 특징들({@code S15P11E205-274}).
  *                      {@code null} 이면 뽑지 못했고, 그때 해당 줄들이 프롬프트에서 빠진다 —
  *                      근거는 {@link Profile} javadoc
+ * @param feeding       최근 24시간 급여 기록. {@code null} 이면 <b>기록이 없다</b>는 뜻이고,
+ *                      그때 급여 절을 만들지 않는다. 🔴 "급여하지 않았다" 가 아니다 —
+ *                      근거는 {@link Feeding} javadoc
  */
 public record GraphContext(
         String schemaVersion,
@@ -76,13 +79,14 @@ public record GraphContext(
         List<TrendPoint> trend,
         List<SpeciesNote> species,
         AlertFlow alerts,
-        Profile profile
+        Profile profile,
+        Feeding feeding
 ) {
 
     /**
      * 스냅샷 규격 버전.
      *
-     * <p>{@code v2} 로 올렸다 — {@link Profile} 절이 추가되어 <b>모델이 보는
+     * <p>{@code v2} 로 올렸다 — {@link Profile}·{@link Feeding} 두 절이 추가되어 <b>모델이 보는
      * 입력의 모양이 달라졌다</b>({@code S15P11E205-274}). 지시문 버전
      * ({@code GraphPromptBuilder.VERSION})과 따로 두는 이유는 둘이 따로 바뀌기 때문이다 —
      * 같은 입력에 문구만 손보는 일과 입력 자체가 늘어나는 일은 다른 사건이다.
@@ -97,6 +101,16 @@ public record GraphContext(
     /** 이 구간에 등급 변화가 있었나. 지시문이 원인을 물을지 정하는 유일한 기준이다. */
     public boolean hasAlerts() {
         return alerts != null && alerts.total() > 0;
+    }
+
+    /**
+     * 급여 기록이 <b>실제로</b> 있었나. 지시문이 급여와의 관계를 물을지 정하는 기준이다.
+     *
+     * <p>{@link #hasAlerts()} 와 같은 규율이다 — 근거가 없으면 묻지 않는다. 급여 기록 없이
+     * "급여와의 관계를 설명해라" 하면 모델은 <b>급여 시각을 지어낸다.</b>
+     */
+    public boolean hasFeeding() {
+        return feeding != null && !feeding.events().isEmpty();
     }
 
     /** 버킷 하나. 시각은 <b>KST</b> 문자열, 값은 자리수를 고정한 문자열이다. */
@@ -190,6 +204,68 @@ public record GraphContext(
          *              방향을 추측하고, 오른 것과 내린 것은 사용자가 할 조치가 정반대다
          */
         public record Swing(String at, String delta) {
+        }
+    }
+
+    /**
+     * 최근 24시간 <b>급여 기록</b> ({@code S15P11E205-274}).
+     *
+     * <h2>이게 왜 요약을 풍부하게 하는가</h2>
+     *
+     * 급여는 <b>어항에서 사람이 일으키는 거의 유일한 사건</b>이다. 값의 움직임에 설명 가능한
+     * 원인이 생기는 자리가 여기다.
+     *
+     * <pre>
+     * 활동량   급여 전후로 활동이 오르는 것이 정상이다. 안 오르면 그것이 신호다
+     * 암모니아 사료 과다는 암모니아 상승의 대표적 원인이다
+     * </pre>
+     *
+     * <p>🔴 <b>수온·pH 에는 싣지 않는다</b>(2026-08-05 사용자 결정). 급여와 수온 사이에
+     * 인과가 없는데 절을 실으면 모델이 <b>억지 인과를 만든다</b> — 프롬프트에 있는 것은
+     * 관련 있는 것이라고 읽기 때문이다.
+     *
+     * <h2>🔴 {@code events} 가 비면 이 객체를 만들지 않는다</h2>
+     *
+     * {@code -271} 배포 이전의 급여는 <b>어디에도 기록되지 않았다</b>(푸시로 나가고 사라졌다).
+     * 그래서 "기록이 0건" 과 "급여하지 않았다" 는 구별할 수 없다. 예약 시각만 실으면
+     * 모델이 <b>"예약된 시각에 급여가 확인되지 않았습니다"</b> 라고 쓰는데, 그것은
+     * 거짓일 수 있고 사용자를 기기 점검으로 보낸다.
+     *
+     * <p>{@code AlertFlow} 를 비었을 때 {@code null} 로 두는 것과 같은 규율이다 —
+     * 근거가 없으면 절을 만들지 않는다.
+     *
+     * @param events   실제 급여 기록. <b>오래된 순</b>이다 — 시간 순서로 읽혀야 흐름이 된다
+     * @param schedule 저장된 예약 시각들({@code "09:30"}). events 가 있을 때만 <b>보조 정보</b>로
+     *                 나간다. 이것만으로는 절을 만들지 않는다
+     * @param autoOn   자동 급여가 켜져 있나. {@code null} 이면 확인하지 못했다.
+     *                 <b>꺼져 있는데 예약 시각을 보여주면</b> 모델이 그 시각에 급여가 있었다고
+     *                 읽으므로 이 값이 필요하다
+     */
+    public record Feeding(List<Event> events, List<String> schedule, Boolean autoOn) {
+
+        public Feeding {
+            events = events == null ? List.of() : List.copyOf(events);
+            schedule = schedule == null ? List.of() : List.copyOf(schedule);
+        }
+
+        /**
+         * 급여 한 건.
+         *
+         * <p>🔴 <b>급여량(g)이 없다.</b> {@code alert} 에 그 컬럼이 없다 — 문구에 시각만
+         * 들어 있다({@code AlertMessageFactory.fed}). 예약 급여량은
+         * {@code feeding_schedule.amount_g} 에 있지만 <b>그 예약이 실제로 실행된 건인지</b>
+         * 연결할 키가 없어서(예약 결과의 {@code commandId} 는 기기가 만든다) 실으면
+         * 실행되지 않은 급여량을 사실처럼 적게 된다.
+         *
+         * <p>{@code message} 를 담지 않는 것은 {@code AlertNote} 와 같은 이유다 —
+         * 알림 문구는 개편 대상이고, 문구를 입력으로 쓰면 그때 <b>조용히</b> 깨진다.
+         *
+         * @param at      급여 시각(KST). <b>백엔드 수신 시각</b>이다 — 기기 시계는 약 9시간
+         *                어긋나 있어 쓰지 않는다({@code FeederInboundService} 의 판단)
+         * @param success 성공했나. {@code Stage.NORMAL} 이 완료, {@code CAUTION} 이 실패다.
+         *                🔴 실패를 성공으로 뭉치면 모델이 <b>주지 않은 사료를 줬다고</b> 설명한다
+         */
+        public record Event(String at, boolean success) {
         }
     }
 

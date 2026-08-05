@@ -285,6 +285,6 @@ class GraphAiSummaryServiceTest {
                         "TEMPERATURE", "수온", "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                         "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
                         "24.0", "26.0", List.of(new TrendPoint("08-03 13:00", "25.4")),
-                        List.of(), null, null));
+                        List.of(), null, null, null));
     }
 }

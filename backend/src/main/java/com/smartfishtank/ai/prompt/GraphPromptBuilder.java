@@ -52,8 +52,9 @@ public class GraphPromptBuilder {
      * 나오게 됐다. 버전을 그대로 두면 나중에 "왜 문체가 바뀌었나" 를 추적할 수 없다.
      *
      * <p>{@code p3} 으로 올렸다({@code S15P11E205-274}) — 원본 24시간 특징
-     * ({@link GraphContext.Profile})이 실리면서 <b>같은 구간에 훨씬 구체적인 문장</b>이 나온다.
-     * 추이 칸도 10칸에서 24칸으로 늘었다({@code GraphAiSummaryService}).
+     * ({@link GraphContext.Profile})과 급여 기록({@link GraphContext.Feeding})이 실리면서
+     * <b>같은 구간에 훨씬 구체적인 문장</b>이 나온다. 추이 칸도 10칸에서 24칸으로 늘었다
+     * ({@code GraphAiSummaryService}). 세 변화가 한 티켓이라 버전 하나로 묶는다.
      */
     public static final String VERSION = "graph-p3";
 
@@ -88,6 +89,19 @@ public class GraphPromptBuilder {
      */
     private static final String REASON_ITEM = "- [알림] 에 적힌 것을 근거로, 값이 왜 벗어났는지\n";
 
+    /**
+     * 🔴 <b>급여 기록이 있을 때만</b> 끼운다({@code S15P11E205-274}).
+     *
+     * <p>"보이면 그것만" 이라고 못 박는 이유 — 급여 시각을 주고 관계를 물으면 모델은
+     * <b>관계가 없을 때도 만들어낸다</b>. 프롬프트에 나란히 놓인 두 사실은 관련 있는 것으로
+     * 읽히기 때문이다. 활동량이 급여와 무관하게 평탄했다면 그것도 정상이고, 그때는
+     * 급여를 아예 언급하지 않는 편이 맞다.
+     *
+     * <p>{@link #REASON_ITEM} 과 같은 구조다 — 근거가 있을 때만 묻는다.
+     */
+    private static final String FEEDING_ITEM =
+            "- [급여] 시각과 값의 움직임 사이에 관계가 보이면 그것만. 없으면 언급하지 마라\n";
+
     /** 알림이 있어도 없어도 같은 뒷부분. 추이 → 사육팁 순서다. */
     private static final String INSTRUCTION_TAIL = """
             - 이 구간에서 값이 어떻게 움직였는지
@@ -111,6 +125,22 @@ public class GraphPromptBuilder {
             "- 이 구간에 알림이 없었다. 원인을 추측하지 말고, 값의 움직임만 설명해라.\n";
 
     /**
+     * 알림은 없지만 <b>급여 기록은 있는</b> 경우의 못 ({@code S15P11E205-274}).
+     *
+     * <h2>🔴 {@link #NO_REASON_RULE} 을 그대로 쓰면 지시문이 자기모순이 된다</h2>
+     *
+     * {@link #FEEDING_ITEM} 이 "급여와 값의 관계를 말하라" 고 하는데 같은 지시문 아래에서
+     * "원인을 추측하지 말라" 고 하면, 모델은 둘 중 하나를 임의로 고른다. 실측 프롬프트에서
+     * 두 줄이 나란히 나온 것을 보고 고쳤다.
+     *
+     * <p>해결은 금지의 <b>범위를 좁히는 것</b>이다 — 급여는 실제로 근거가 있으므로 허용하고,
+     * 그 밖의 원인(계절·환수·장비)만 계속 막는다. 알림이 있을 때 {@link #REASON_ITEM} 이
+     * {@code [알림]} 절을 명시적으로 가리키는 것과 같은 구조다.
+     */
+    private static final String FEEDING_ONLY_REASON_RULE =
+            "- 이 구간에 알림이 없었다. [급여] 에 적힌 것 말고는 원인을 추측하지 마라.\n";
+
+    /**
      * 🔴 결측 구간이 있을 때만 붙는 못.
      *
      * <p>이게 없으면 모델은 12시간만 관측된 창을 <b>온전한 하루</b>로 설명한다. 평균·체류
@@ -122,15 +152,20 @@ public class GraphPromptBuilder {
 
     public String build(GraphContext context) {
         boolean hasAlerts = context.hasAlerts();
+        boolean hasFeeding = context.hasFeeding();
         boolean hasGaps = context.profile() != null && !context.profile().gaps().isEmpty();
 
         StringBuilder sb = new StringBuilder(INSTRUCTION_HEAD);
         if (hasAlerts) {
             sb.append(REASON_ITEM);
         }
+        if (hasFeeding) {
+            sb.append(FEEDING_ITEM);
+        }
         sb.append(INSTRUCTION_TAIL);
         if (!hasAlerts) {
-            sb.append(NO_REASON_RULE);
+            // 급여 기록이 있으면 그것만 예외로 둔다 — 근거는 FEEDING_ONLY_REASON_RULE javadoc.
+            sb.append(hasFeeding ? FEEDING_ONLY_REASON_RULE : NO_REASON_RULE);
         }
         if (hasGaps) {
             sb.append(GAP_RULE);
@@ -148,6 +183,7 @@ public class GraphPromptBuilder {
         appendGaps(sb, context);
         appendTrend(sb, context);
         appendSpecies(sb, context);
+        appendFeeding(sb, context);
         appendAlerts(sb, context);
 
         return sb.toString();
@@ -284,7 +320,8 @@ public class GraphPromptBuilder {
                     .append('\n');
         }
         if (!profile.escapes().isEmpty()) {
-            // 횟수는 위의 "정상 이탈 횟수" 가 말한다. 이쪽은 <b>언제</b>인지다.
+            // 횟수는 위의 "정상 이탈 횟수" 가 말한다. 이쪽은 언제인지다 —
+            // 그게 있어야 급여 시각과 나란히 놓고 읽을 수 있다.
             sb.append("- 정상을 벗어난 시각: ").append(String.join(" · ", profile.escapes()))
                     .append('\n');
         }
@@ -309,6 +346,49 @@ public class GraphPromptBuilder {
             return;
         }
         sb.append("- 수신이 끊긴 구간: ").append(String.join(" · ", profile.gaps())).append('\n');
+    }
+
+    /**
+     * 최근 24시간 급여 기록 (S15P11E205-274). <b>기록이 있을 때만</b> 절을 만든다.
+     *
+     * <h2>왜 이 절이 요약을 바꾸는가</h2>
+     *
+     * 급여는 어항에서 <b>사람이 일으키는 거의 유일한 사건</b>이다. 이 절이 없으면 활동량이
+     * 오른 이유를 설명할 근거가 아예 없어서, 지금까지 지시문은 <b>먹이를 원인으로 끌어오는
+     * 것을 금지</b>해 왔다({@link #REASON_ITEM} javadoc 의 "계절·환수·먹이"). 근거가 생겼으니
+     * 그 금지가 이 지표에서만 풀린다.
+     *
+     * <h2>🔴 예약 시각만으로는 절을 만들지 않는다</h2>
+     *
+     * {@code GraphContext.Feeding} javadoc 의 근거 그대로다 — {@code -271} 이전 급여는
+     * 기록이 없어서 "기록 0건" 과 "급여 안 함" 을 구별할 수 없다. 조립부가 그 판단을 이미
+     * 했으므로 여기서는 {@code null} 여부만 본다.
+     *
+     * <p>예약 줄이 <b>맨 아래</b>인 것은 그것이 사건이 아니라 배경이기 때문이다.
+     * 자동 급여가 꺼져 있으면 그 사실도 적는다 — 안 적으면 모델이 예약 시각에 급여가
+     * 있었다고 읽는다.
+     */
+    private void appendFeeding(StringBuilder sb, GraphContext context) {
+        if (!context.hasFeeding()) {
+            return;
+        }
+        GraphContext.Feeding feeding = context.feeding();
+
+        sb.append("\n[급여] 최근 24시간 사료 급여 기록\n");
+        for (GraphContext.Feeding.Event event : feeding.events()) {
+            sb.append("    · ").append(event.at())
+                    .append(event.success() ? " 급여 완료" : " 급여 실패")
+                    .append('\n');
+        }
+
+        if (!feeding.schedule().isEmpty()) {
+            sb.append("- 저장된 예약 시각: ").append(String.join(" · ", feeding.schedule()));
+            if (Boolean.FALSE.equals(feeding.autoOn())) {
+                // 🔴 이 괄호가 없으면 모델이 예약 시각을 실제 급여로 읽는다.
+                sb.append(" (자동 급여가 꺼져 있어 이 시각에는 급여되지 않는다)");
+            }
+            sb.append('\n');
+        }
     }
 
     /**
