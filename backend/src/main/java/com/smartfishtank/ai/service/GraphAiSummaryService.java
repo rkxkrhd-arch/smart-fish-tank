@@ -77,6 +77,36 @@ public class GraphAiSummaryService {
     private static final String FALLBACK_SUMMARY =
             "AI 요약을 지금 만들 수 없습니다. 최근 24시간 통계와 추이는 위 그래프에서 확인해 주세요.";
 
+    /**
+     * 프롬프트에 실을 추이 칸 수. {@code S15P11E205-274}.
+     *
+     * <h2>🔴 이 값을 넘기지 않으면 24시간이 10시간이 된다</h2>
+     *
+     * {@code null} 을 주면 {@code GraphQueryService.DEFAULT_SIZE}(10)이 쓰인다. 그런데
+     * 프롬프트에는 {@code "요약 구간: 최근 24시간"} 이라고 적혀 있어서, 모델은 <b>24시간
+     * 흐름을 봤다고 믿고</b> 실제로는 최근 10시간만 보고 문장을 썼다. 통계(최고·평균·최저)만
+     * 진짜 24시간이었다.
+     *
+     * <p>증상이 조용하다는 것이 이 결함의 성질이다 — 파싱이 깨지지도, 500 이 나지도 않고,
+     * <b>새벽에 있었던 사건을 그냥 언급하지 않는다.</b> "요약이 그래프보다 빈약하다" 는
+     * 인상의 1차 원인이 이것이었다.
+     *
+     * <h2>24 가 두 토글에서 다 맞는다</h2>
+     *
+     * <pre>
+     * HOUR   24칸 = 24시간   요약 창과 <b>정확히</b> 같아진다
+     * DAY    24칸 = 24일     통계는 24시간이지만 화면이 그만큼 보여준다
+     * </pre>
+     *
+     * {@code DAY} 에서 통계 창보다 넓은 것은 의도다 — 그 절의 제목이
+     * {@code "화면 구간(하루 단위) 추이"} 이고, 목적이 <b>사용자가 지금 보는 그림과 맞추는
+     * 것</b>이기 때문이다({@code GraphPromptBuilder.appendTrend}).
+     *
+     * <p>토큰은 칸당 20자 남짓이라 14칸이 늘어도 300자 수준이다. 대신
+     * {@code GraphQueryService.MAX_SIZE}(100) 안이어야 한다 — 넘기면 조용히 보정된다.
+     */
+    private static final int TREND_BUCKETS = 24;
+
     private final GraphQueryService graphQueryService;
     private final GraphAiContextFactory contextFactory;
     private final GraphPromptBuilder promptBuilder;
@@ -100,8 +130,8 @@ public class GraphAiSummaryService {
             return GraphAiSummaryResponse.noData(tankId, metric, interval, NoDataMessages.of(metric));
         }
 
-        GraphHistoryResponse history =
-                graphQueryService.getHistory(tankId, userId, metric, interval, null, null);
+        GraphHistoryResponse history = graphQueryService.getHistory(
+                tankId, userId, metric, interval, null, TREND_BUCKETS);
         GraphContext context = contextFactory.build(tankId, metric, interval, summary, history);
 
         try {

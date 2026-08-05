@@ -3,6 +3,9 @@ package com.smartfishtank.graph.repository;
 import com.smartfishtank.graph.domain.Aggregate;
 import com.smartfishtank.graph.domain.BucketAggregate;
 import com.smartfishtank.graph.domain.BucketLevel;
+import com.smartfishtank.graph.domain.OutsideDwell;
+import com.smartfishtank.graph.domain.RawProfile;
+import com.smartfishtank.graph.domain.StateDwell;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -394,6 +397,164 @@ class SensorGraphRepositoryTest {
             assertThat(graphRepository.listRawHourLevels(어항, 암모니아,
                     빈구간_시작, 빈구간_끝, 빈구간_시작.minusDays(1))).isEmpty();
             assertThat(graphRepository.listRollupHourLevels(어항, 암모니아, 빈구간_시작, 빈구간_끝)).isEmpty();
+        }
+    }
+
+    // =====================================================================
+    // 24시간 원본 특징 추출 (S15P11E205-274)
+    //
+    // 🔴 이 절이 <b>이 클래스가 존재하는 이유의 가장 강한 사례</b>다. 여기 있는 쿼리들은
+    //    윈도우 함수(LEAD · MAX OVER ()) · WINDOW 절 · INTERVAL 산술을 쓴다. 목으로는
+    //    문법이 맞는지조차 확인할 수 없고, 틀리면 런타임에 SQLSyntaxErrorException 이 난다.
+    //    그것을 GraphProfileFactory 가 삼켜 특징 줄만 조용히 사라지므로(설계된 동작이다)
+    //    프로덕션에서는 <b>아무도 눈치채지 못한다.</b> 그래서 문법 검증이 여기에 있어야 한다.
+    // =====================================================================
+
+    @Nested
+    @DisplayName("원본 특징 추출")
+    class 원본특징 {
+
+        /** 2026-08-03 00:00 UTC. 15분 격자에 정확히 걸리는 값이라 버킷 경계를 눈으로 셀 수 있다. */
+        private final LocalDateTime 기준 = LocalDateTime.parse("2026-08-03T00:00");
+
+        @Test
+        @DisplayName("표본이 없으면 EMPTY 다 — 없는 특징을 0 으로 만들지 않는다")
+        void emptyRangeGivesEmptyProfile() {
+            assertThat(graphRepository.profileRaw(어항, 수온, 빈구간_시작, 빈구간_끝,
+                    빈구간_시작.minusDays(1)).isEmpty()).isTrue();
+        }
+
+        @Test
+        @DisplayName("🔴 최고·최저가 처음 관측된 시각을 준다 — 값만으로는 \"언제\" 를 쓸 수 없다")
+        void profileGivesExtremeTimes() {
+            원본에넣는다(수온, "25.0", 기준);
+            원본에넣는다(수온, "26.5", 기준.plusMinutes(5));   // 최고. 이 시각이 나와야 한다
+            원본에넣는다(수온, "24.0", 기준.plusMinutes(10));  // 최저
+            원본에넣는다(수온, "26.5", 기준.plusMinutes(15));  // 같은 최고값이 다시 — 앞의 것이 이긴다
+
+            RawProfile 결과 = graphRepository.profileRaw(어항, 수온, 기준, 기준.plusHours(1),
+                    기준.minusDays(1));
+
+            assertThat(결과.samples()).isEqualTo(4);
+            assertThat(결과.maxAt()).isEqualTo(기준.plusMinutes(5));
+            assertThat(결과.minAt()).isEqualTo(기준.plusMinutes(10));
+            assertThat(결과.stddev()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("🔴 관측 시간은 표본 수 × 주기가 아니라 간격의 합이고, 긴 공백은 상한에 걸린다")
+        void observedSecondsCapsLongGaps() {
+            원본에넣는다(수온, "25.0", 기준);
+            원본에넣는다(수온, "25.1", 기준.plusSeconds(5));
+            // 2시간 공백. 상한(60초)이 없으면 이 구간이 관측 시간에 통째로 들어간다.
+            원본에넣는다(수온, "25.2", 기준.plusHours(2));
+
+            RawProfile 결과 = graphRepository.profileRaw(어항, 수온, 기준, 기준.plusHours(3),
+                    기준.minusDays(1));
+
+            // 5초 + 60초(상한). 마지막 행은 다음 표본이 없어 간격이 null 이다.
+            assertThat(결과.observedSeconds()).isEqualTo(65L);
+        }
+
+        @Test
+        @DisplayName("표본이 1건이면 표준편차가 null 이다 — STDDEV_POP 의 0 은 \"완벽히 안정적\" 으로 읽힌다")
+        void singleSampleHasNoStddev() {
+            원본에넣는다(수온, "25.0", 기준);
+
+            assertThat(graphRepository.profileRaw(어항, 수온, 기준, 기준.plusHours(1),
+                    기준.minusDays(1)).stddev()).isNull();
+        }
+
+        @Test
+        @DisplayName("적정 범위 밖 체류를 상한·하한으로 갈라 준다")
+        void dwellOutsideSplitsDirections() {
+            원본에넣는다(수온, "27.0", 기준);                     // 상한 초과
+            원본에넣는다(수온, "27.0", 기준.plusSeconds(10));     // 상한 초과
+            원본에넣는다(수온, "23.0", 기준.plusSeconds(20));     // 하한 미달
+            원본에넣는다(수온, "25.0", 기준.plusSeconds(30));     // 범위 안
+
+            OutsideDwell 결과 = graphRepository.dwellOutsideRaw(어항, 수온, 기준, 기준.plusHours(1),
+                    기준.minusDays(1), new BigDecimal("24.00"), new BigDecimal("26.00"));
+
+            assertThat(결과.aboveSeconds()).isEqualTo(20L);   // 10 + 10
+            assertThat(결과.belowSeconds()).isEqualTo(10L);
+            assertThat(결과.observedSeconds()).isEqualTo(30L);
+        }
+
+        @Test
+        @DisplayName("빈 구간에서도 0 이 나온다 — SUM(CASE) 의 null 을 그대로 흘리면 비율의 분모가 깨진다")
+        void dwellOutsideOnEmptyRangeIsZero() {
+            OutsideDwell 결과 = graphRepository.dwellOutsideRaw(어항, 수온, 빈구간_시작, 빈구간_끝,
+                    빈구간_시작.minusDays(1), new BigDecimal("24.00"), new BigDecimal("26.00"));
+
+            assertThat(결과.observedSeconds()).isZero();
+            assertThat(결과.measurable()).isFalse();
+        }
+
+        @Test
+        @DisplayName("15분 격자로 접는다 — 1시간 평균에는 급변이 묻힌다")
+        void quarterBucketsFloorToFifteenMinutes() {
+            원본에넣는다(수온, "25.0", 기준.plusMinutes(1));
+            원본에넣는다(수온, "25.2", 기준.plusMinutes(14));    // 같은 칸
+            원본에넣는다(수온, "26.0", 기준.plusMinutes(16));    // 다음 칸
+            원본에넣는다(수온, "26.0", 기준.plusMinutes(46));    // :45 칸
+
+            List<BucketAggregate> 칸 = graphRepository.listRawQuarterBuckets(어항, 수온,
+                    기준, 기준.plusHours(1), 기준.minusDays(1));
+
+            assertThat(칸).hasSize(3);
+            assertThat(칸.get(0).bucketStart()).isEqualTo(기준);
+            assertThat(칸.get(0).aggregate().count()).isEqualTo(2);
+            assertThat(칸.get(1).bucketStart()).isEqualTo(기준.plusMinutes(15));
+            assertThat(칸.get(2).bucketStart()).isEqualTo(기준.plusMinutes(45));
+        }
+
+        @Test
+        @DisplayName("암모니아 등급별 체류 시간을 서수 오름차순으로 준다")
+        void ammoniaLevelDwellGroupsByOrdinal() {
+            원본에넣는다(암모니아, "0", 기준);
+            원본에넣는다(암모니아, "0", 기준.plusSeconds(10));
+            원본에넣는다(암모니아, "2", 기준.plusSeconds(20));
+            원본에넣는다(암모니아, "0", 기준.plusSeconds(30));
+
+            List<StateDwell> 체류 = graphRepository.ammoniaLevelDwell(어항, 암모니아,
+                    기준, 기준.plusHours(1), 기준.minusDays(1));
+
+            assertThat(체류).hasSize(2);
+            assertThat(체류.get(0).levelOrdinal()).isZero();
+            assertThat(체류.get(0).seconds()).isEqualTo(20L);   // 0→10 과 20→30 두 간격
+            assertThat(체류.get(1).levelOrdinal()).isEqualTo(2);
+            assertThat(체류.get(1).seconds()).isEqualTo(10L);
+        }
+
+        @Test
+        @DisplayName("🔴 이탈 시각의 개수가 countAmmoniaRisingEdges 와 같다 — 두 쿼리의 판정식이 갈리면 안 된다")
+        void escapeTimesAgreeWithRisingEdgeCount() {
+            원본에넣는다(암모니아, "0", 기준);
+            원본에넣는다(암모니아, "2", 기준.plusSeconds(10));   // 이탈 1
+            원본에넣는다(암모니아, "3", 기준.plusSeconds(20));   // 이어짐 — 세지 않는다
+            원본에넣는다(암모니아, "0", 기준.plusSeconds(30));
+            원본에넣는다(암모니아, "1", 기준.plusSeconds(40));   // 이탈 2
+
+            Integer 횟수 = graphRepository.countAmmoniaRisingEdges(어항, 암모니아,
+                    기준, 기준.plusHours(1), 기준.minusDays(1));
+            List<LocalDateTime> 시각 = graphRepository.listAmmoniaEscapeTimes(어항, 암모니아,
+                    기준, 기준.plusHours(1), 기준.minusDays(1), 5);
+
+            assertThat(횟수).isEqualTo(2);
+            assertThat(시각).containsExactly(기준.plusSeconds(10), 기준.plusSeconds(40));
+        }
+
+        @Test
+        @DisplayName("이탈 시각에 상한을 씌운다 — 경계에서 떨면 하루에 수십 건이 된다")
+        void escapeTimesRespectLimit() {
+            for (int i = 0; i < 6; i++) {
+                원본에넣는다(암모니아, "0", 기준.plusSeconds(i * 20L));
+                원본에넣는다(암모니아, "2", 기준.plusSeconds(i * 20L + 10));
+            }
+
+            assertThat(graphRepository.listAmmoniaEscapeTimes(어항, 암모니아,
+                    기준, 기준.plusHours(1), 기준.minusDays(1), 3)).hasSize(3);
         }
     }
 

@@ -5,6 +5,8 @@ import com.smartfishtank.alert.domain.Alert;
 import com.smartfishtank.alert.domain.AlertDirection;
 import com.smartfishtank.alert.domain.Stage;
 import com.smartfishtank.alert.repository.AlertRepository;
+import com.smartfishtank.control.dto.FeedingSettings;
+import com.smartfishtank.control.repository.FeedingSettingRepository;
 import com.smartfishtank.graph.dto.GraphHistoryResponse;
 import com.smartfishtank.graph.dto.GraphInterval;
 import com.smartfishtank.graph.dto.GraphMetric;
@@ -18,7 +20,9 @@ import com.smartfishtank.species.Aggression;
 import com.smartfishtank.species.MarineSpecies;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
+import java.time.LocalTime;
 import java.util.List;
+import java.util.Optional;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
@@ -31,7 +35,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.entry;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
-import static org.mockito.Mockito.verifyNoInteractions;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 /**
@@ -59,6 +64,25 @@ class GraphAiContextFactoryTest {
 
     @Mock
     private AlertRepository alertRepository;
+
+    /**
+     * 급여 설정. <b>여기서는 스텁하지 않는다</b> — 급여 절은 {@code GraphPromptBuilderTest} 와
+     * {@code GraphAiContextFactoryTest.급여절} 이 따로 검증하고, 이 클래스의 나머지 테스트는
+     * 급여와 무관하다. Mockito 기본값({@code Optional.empty()})으로 충분하다.
+     */
+    @Mock
+    private FeedingSettingRepository feedingSettingRepository;
+
+    /**
+     * 원본 24시간 특징 ({@code S15P11E205-274}).
+     *
+     * <p>🔴 <b>목이라 기본값이 {@code null} 이다.</b> 이 클래스가 검증하는 것은
+     * "조회 결과를 옮겨 담는 규칙"(시각 변환·단위·어종·알림)이고, 특징 추출은
+     * {@link GraphProfileFactory} 의 몫이다. 여기서 실제 구현을 끼우면 이 테스트가
+     * 원본 스캔 쿼리까지 붙들게 되어 <b>DB 없이는 못 도는 테스트</b>가 된다.
+     */
+    @Mock
+    private GraphProfileFactory profileFactory;
 
     @InjectMocks
     private GraphAiContextFactory factory;
@@ -425,7 +449,7 @@ class GraphAiContextFactoryTest {
         }
 
         @Test
-        @DisplayName("🔴 활동량은 알림을 조회하지 않는다 — alert.sensor_type 에 대응값이 없다")
+        @DisplayName("🔴 활동량은 등급 변화 알림을 조회하지 않는다 — alert.sensor_type 에 대응값이 없다")
         void activityDoesNotQueryAlerts() {
             givenNoLivestock();
 
@@ -434,7 +458,133 @@ class GraphAiContextFactoryTest {
                     new BigDecimal("9"), new BigDecimal("4"), new BigDecimal("0"), UTC_TO);
 
             assertThat(build(GraphMetric.ACTIVITY, summary, history()).alerts()).isNull();
-            verifyNoInteractions(alertRepository);
+
+            // 🔴 verifyNoInteractions 를 쓰지 않는다 (S15P11E205-274). 활동량은 같은 저장소에서
+            //    <b>급여 기록</b>을 읽으므로 상호작용 자체는 있다. 여기서 막아야 하는 것은
+            //    센서 타입으로 등급 전이를 찾는 조회이고, 그것만 짚어야 급여 연동이 이 테스트를
+            //    깨지 않는다.
+            verify(alertRepository, never())
+                    .findTop200ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                            anyLong(), any(), any(), any());
+        }
+    }
+
+    // =================================================================
+    // 급여 (S15P11E205-274)
+    // =================================================================
+
+    @Nested
+    @DisplayName("급여 절")
+    class 급여절 {
+
+        @Test
+        @DisplayName("🔴 수온·pH 에는 싣지 않는다 — 인과가 없는데 실으면 모델이 억지 인과를 만든다")
+        void notCarriedOnUnrelatedMetrics() {
+            givenNoLivestock();
+            givenNoAlerts();
+
+            assertThat(build(GraphMetric.TEMPERATURE, continuousSummary(1440), history()).feeding())
+                    .isNull();
+            verify(alertRepository, never())
+                    .findTop50ByTankIdAndAlertTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                            anyLong(), any(), any(), any());
+        }
+
+        @Test
+        @DisplayName("암모니아·활동량은 급여를 조회한다 — 사료 과다와 활동 변화가 여기서 설명된다")
+        void carriedOnAmmoniaAndActivity() {
+            givenNoLivestock();
+            givenNoAlerts();
+            givenFeedings(fedAlert(UTC_TO.minusHours(3), true));
+
+            assertThat(build(GraphMetric.AMMONIA, ammoniaSummary(AmmoniaLevel.ALERT, 2),
+                    levelHistory()).feeding()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("🔴 기록이 없으면 null 이다 — 예약만으로 절을 만들면 없는 누락을 보고한다")
+        void noRecordsMeansNull() {
+            givenNoLivestock();
+            givenNoAlerts();
+            givenFeedings();
+
+            assertThat(build(GraphMetric.AMMONIA, ammoniaSummary(AmmoniaLevel.SAFE, 0),
+                    levelHistory()).feeding()).isNull();
+        }
+
+        @Test
+        @DisplayName("오래된 순으로 되돌리고 시각을 KST 로 준다 — 조회는 최신순이다")
+        void ordersOldestFirstInKst() {
+            givenNoLivestock();
+            givenNoAlerts();
+            // 최신순으로 넘긴다(조회 계약이 DESC 다).
+            givenFeedings(
+                    fedAlert(LocalDateTime.of(2026, 8, 3, 0, 15), true),
+                    fedAlert(LocalDateTime.of(2026, 8, 2, 19, 12), true));
+
+            GraphContext.Feeding feeding = feedingOf();
+
+            assertThat(feeding.events()).extracting(GraphContext.Feeding.Event::at)
+                    .containsExactly("08-03 04:12", "08-03 09:15");
+        }
+
+        @Test
+        @DisplayName("🔴 실패한 급여를 stage 로 가른다 — 문구로 판단하면 알림 개편에서 조용히 깨진다")
+        void failureComesFromStage() {
+            givenNoLivestock();
+            givenNoAlerts();
+            givenFeedings(fedAlert(UTC_TO.minusHours(2), false));
+
+            assertThat(feedingOf().events())
+                    .extracting(GraphContext.Feeding.Event::success)
+                    .containsExactly(false);
+        }
+
+        @Test
+        @DisplayName("예약 시각과 자동 급여 여부를 함께 준다 — 꺼져 있으면 그 시각에 급여가 없다")
+        void carriesScheduleAndAutoFlag() {
+            givenNoLivestock();
+            givenNoAlerts();
+            givenFeedings(fedAlert(UTC_TO.minusHours(2), true));
+            when(feedingSettingRepository.find(anyLong())).thenReturn(Optional.of(
+                    new FeedingSettings(LocalTime.of(9, 30), new BigDecimal("1.50"), false)));
+
+            GraphContext.Feeding feeding = feedingOf();
+
+            // 🔴 feed_time 은 한국 시간 벽시계다. 여기서 또 KST 로 옮기면 9시간 밀린다.
+            assertThat(feeding.schedule()).containsExactly("09:30");
+            assertThat(feeding.autoOn()).isFalse();
+        }
+
+        @Test
+        @DisplayName("급여 설정 행이 없으면 예약은 비고 자동 여부는 null 이다 — 꺼졌다고 단정하지 않는다")
+        void missingSettingsIsUnknown() {
+            givenNoLivestock();
+            givenNoAlerts();
+            givenFeedings(fedAlert(UTC_TO.minusHours(2), true));
+
+            GraphContext.Feeding feeding = feedingOf();
+
+            assertThat(feeding.schedule()).isEmpty();
+            assertThat(feeding.autoOn()).isNull();
+        }
+
+        @Test
+        @DisplayName("🔴 기록이 많으면 최근 것을 남긴다 — 앞쪽을 남기면 하루의 절반만 보여준다")
+        void keepsMostRecentWhenOverLimit() {
+            givenNoLivestock();
+            givenNoAlerts();
+
+            // 8건을 최신순으로 넘긴다. 상한이 6이라 가장 오래된 두 건이 잘려야 한다.
+            Alert[] many = new Alert[8];
+            for (int i = 0; i < 8; i++) {
+                many[i] = fedAlert(UTC_TO.minusHours(i + 1L), true);
+            }
+            givenFeedings(many);
+
+            assertThat(feedingOf().events()).hasSize(6)
+                    // 가장 최근(1시간 전 = 13:00 KST)이 남아 있어야 한다.
+                    .last().extracting(GraphContext.Feeding.Event::at).isEqualTo("08-03 13:00");
         }
     }
 
@@ -443,6 +593,26 @@ class GraphAiContextFactoryTest {
     private GraphContext build(GraphMetric metric, GraphSummaryResponse summary,
                               GraphHistoryResponse history) {
         return factory.build(TANK_ID, metric, GraphInterval.HOUR, summary, history);
+    }
+
+    private GraphContext.Feeding feedingOf() {
+        return build(GraphMetric.AMMONIA, ammoniaSummary(AmmoniaLevel.ALERT, 2), levelHistory())
+                .feeding();
+    }
+
+    /** 최신순으로 넘긴다 — 조회 계약이 DESC 다. 조립부가 뒤집는지 검증하려면 이 순서여야 한다. */
+    private void givenFeedings(Alert... alerts) {
+        when(alertRepository.findTop50ByTankIdAndAlertTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                anyLong(), any(), any(), any())).thenReturn(List.of(alerts));
+    }
+
+    /** {@code FeederInboundService} 가 만드는 것과 같은 모양의 급여 알림. */
+    private static Alert fedAlert(LocalDateTime triggeredAt, boolean success) {
+        return Alert.feeding(TANK_ID,
+                success ? Severity.INFO : Severity.WARNING,
+                success ? Stage.NORMAL : Stage.CAUTION,
+                success ? "사료를 급여했어요." : "급여가 정상적으로 끝나지 않았어요.",
+                triggeredAt);
     }
 
     private void givenNoLivestock() {

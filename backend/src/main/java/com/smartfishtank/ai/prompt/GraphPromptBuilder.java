@@ -2,6 +2,7 @@ package com.smartfishtank.ai.prompt;
 
 import com.smartfishtank.ai.prompt.GraphContext.AlertFlow;
 import com.smartfishtank.ai.prompt.GraphContext.AlertNote;
+import com.smartfishtank.ai.prompt.GraphContext.Profile;
 import com.smartfishtank.ai.prompt.GraphContext.SpeciesNote;
 import org.springframework.stereotype.Component;
 
@@ -49,10 +50,23 @@ public class GraphPromptBuilder {
      *
      * <p>{@code p2} 로 올렸다 — 조건부 원인 절과 어종 절 축약으로 <b>같은 입력에 다른 문장</b>이
      * 나오게 됐다. 버전을 그대로 두면 나중에 "왜 문체가 바뀌었나" 를 추적할 수 없다.
+     *
+     * <p>{@code p3} 으로 올렸다({@code S15P11E205-274}) — 원본 24시간 특징
+     * ({@link GraphContext.Profile})과 급여 기록({@link GraphContext.Feeding})이 실리면서
+     * <b>같은 구간에 훨씬 구체적인 문장</b>이 나온다. 추이 칸도 10칸에서 24칸으로 늘었다
+     * ({@code GraphAiSummaryService}). 세 변화가 한 티켓이라 버전 하나로 묶는다.
      */
-    public static final String VERSION = "graph-p2";
+    public static final String VERSION = "graph-p3";
 
     private static final String UNKNOWN = "확인 안 됨";
+
+    /**
+     * 등급형의 "이상 없음" 등급 이름.
+     *
+     * <p>{@code GraphAiContextFactory.levelLabel} 이 {@code AmmoniaLevel.SAFE} 에 붙이는 글자와
+     * <b>같아야 한다.</b> 두 곳이 갈리면 이 비교가 조용히 실패해 "정상" 에도 시각이 붙는다.
+     */
+    private static final String NORMAL_LEVEL = "정상";
 
     /** 알림이 있어도 없어도 같은 앞부분. 마지막 항목이 "상태" 다. */
     private static final String INSTRUCTION_HEAD = """
@@ -75,6 +89,19 @@ public class GraphPromptBuilder {
      */
     private static final String REASON_ITEM = "- [알림] 에 적힌 것을 근거로, 값이 왜 벗어났는지\n";
 
+    /**
+     * 🔴 <b>급여 기록이 있을 때만</b> 끼운다({@code S15P11E205-274}).
+     *
+     * <p>"보이면 그것만" 이라고 못 박는 이유 — 급여 시각을 주고 관계를 물으면 모델은
+     * <b>관계가 없을 때도 만들어낸다</b>. 프롬프트에 나란히 놓인 두 사실은 관련 있는 것으로
+     * 읽히기 때문이다. 활동량이 급여와 무관하게 평탄했다면 그것도 정상이고, 그때는
+     * 급여를 아예 언급하지 않는 편이 맞다.
+     *
+     * <p>{@link #REASON_ITEM} 과 같은 구조다 — 근거가 있을 때만 묻는다.
+     */
+    private static final String FEEDING_ITEM =
+            "- [급여] 시각과 값의 움직임 사이에 관계가 보이면 그것만. 없으면 언급하지 마라\n";
+
     /** 알림이 있어도 없어도 같은 뒷부분. 추이 → 사육팁 순서다. */
     private static final String INSTRUCTION_TAIL = """
             - 이 구간에서 값이 어떻게 움직였는지
@@ -87,6 +114,8 @@ public class GraphPromptBuilder {
             - 값이 정상 범위 안이면 그렇다고 말해라. 없는 이상을 만들지 마라.
             - "확인 안 됨" 이라고 적힌 값은 없는 값이다. 정상이라고 단정하지 마라.
             - 모든 시각은 한국 시각이다. 시간대를 바꿔 말하지 마라.
+            - 괄호 안의 시각은 그 값이 관측된 시각이다. 다른 값의 시각으로 옮겨 쓰지 마라.
+            - 체류 시간·변동폭·변화량은 이미 계산된 값이다. 다시 계산하거나 단위를 바꾸지 마라.
             - 마지막 수신이 오래됐으면 지금 상태가 아니라 그때까지의 기록이라고 밝혀라.
             - 화면에 그대로 나가는 문장이다. 인사말·머리말·마크다운·코드블록을 붙이지 마라.
             """;
@@ -95,16 +124,51 @@ public class GraphPromptBuilder {
     private static final String NO_REASON_RULE =
             "- 이 구간에 알림이 없었다. 원인을 추측하지 말고, 값의 움직임만 설명해라.\n";
 
+    /**
+     * 알림은 없지만 <b>급여 기록은 있는</b> 경우의 못 ({@code S15P11E205-274}).
+     *
+     * <h2>🔴 {@link #NO_REASON_RULE} 을 그대로 쓰면 지시문이 자기모순이 된다</h2>
+     *
+     * {@link #FEEDING_ITEM} 이 "급여와 값의 관계를 말하라" 고 하는데 같은 지시문 아래에서
+     * "원인을 추측하지 말라" 고 하면, 모델은 둘 중 하나를 임의로 고른다. 실측 프롬프트에서
+     * 두 줄이 나란히 나온 것을 보고 고쳤다.
+     *
+     * <p>해결은 금지의 <b>범위를 좁히는 것</b>이다 — 급여는 실제로 근거가 있으므로 허용하고,
+     * 그 밖의 원인(계절·환수·장비)만 계속 막는다. 알림이 있을 때 {@link #REASON_ITEM} 이
+     * {@code [알림]} 절을 명시적으로 가리키는 것과 같은 구조다.
+     */
+    private static final String FEEDING_ONLY_REASON_RULE =
+            "- 이 구간에 알림이 없었다. [급여] 에 적힌 것 말고는 원인을 추측하지 마라.\n";
+
+    /**
+     * 🔴 결측 구간이 있을 때만 붙는 못.
+     *
+     * <p>이게 없으면 모델은 12시간만 관측된 창을 <b>온전한 하루</b>로 설명한다. 평균·체류
+     * 시간의 분모가 24시간이 아니라는 사실은 "수신이 끊긴 구간" 줄에 있지만, 그 줄을 보고도
+     * 통계를 그대로 하루의 것으로 쓰는 일이 잦다 — 그래서 규칙으로 한 번 더 못 박는다.
+     */
+    private static final String GAP_RULE =
+            "- 수신이 끊긴 구간이 있다. 통계는 그 시간을 뺀 관측분이니 24시간 전체로 단정하지 마라.\n";
+
     public String build(GraphContext context) {
         boolean hasAlerts = context.hasAlerts();
+        boolean hasFeeding = context.hasFeeding();
+        boolean hasGaps = context.profile() != null && !context.profile().gaps().isEmpty();
 
         StringBuilder sb = new StringBuilder(INSTRUCTION_HEAD);
         if (hasAlerts) {
             sb.append(REASON_ITEM);
         }
+        if (hasFeeding) {
+            sb.append(FEEDING_ITEM);
+        }
         sb.append(INSTRUCTION_TAIL);
         if (!hasAlerts) {
-            sb.append(NO_REASON_RULE);
+            // 급여 기록이 있으면 그것만 예외로 둔다 — 근거는 FEEDING_ONLY_REASON_RULE javadoc.
+            sb.append(hasFeeding ? FEEDING_ONLY_REASON_RULE : NO_REASON_RULE);
+        }
+        if (hasGaps) {
+            sb.append(GAP_RULE);
         }
 
         sb.append("\n[입력]\n");
@@ -114,9 +178,12 @@ public class GraphPromptBuilder {
 
         appendStats(sb, context);
         appendNormalRange(sb, context);
+        appendProfile(sb, context);
         appendLastReceivedAt(sb, context);
+        appendGaps(sb, context);
         appendTrend(sb, context);
         appendSpecies(sb, context);
+        appendFeeding(sb, context);
         appendAlerts(sb, context);
 
         return sb.toString();
@@ -133,9 +200,20 @@ public class GraphPromptBuilder {
      */
     private void appendStats(StringBuilder sb, GraphContext context) {
         String unit = context.unit();
+        Profile profile = context.profile();
 
         if (context.worstLevel() != null) {
-            sb.append("- 24시간 최고 등급: ").append(context.worstLevel()).append('\n');
+            sb.append("- 24시간 최고 등급: ").append(context.worstLevel());
+            // 최고 등급이 <b>처음</b> 나온 시각. 등급형에는 "최저" 가 없어 이 한쪽만 붙는다.
+            //
+            // 🔴 최고 등급이 "정상" 이면 시각을 붙이지 않는다. 그때 그 값은 <b>창의 첫 표본
+            //    시각</b>일 뿐인데("가장 큰 값이 처음 나온 때" = 0이 처음 나온 때), 괄호에 넣으면
+            //    모델이 그것을 사건으로 읽어 "00:00에 정상 등급이 관측되었습니다" 같은
+            //    아무 의미 없는 문장을 쓴다. 나빠진 적이 없다는 사실에는 시각이 없다.
+            if (!NORMAL_LEVEL.equals(context.worstLevel())) {
+                appendAt(sb, profile == null ? null : profile.maxAt());
+            }
+            sb.append('\n');
             // 🔴 이탈 횟수는 데이터가 없을 때 0 이 아니라 null 이다. 그 구분을 문장에서도 지킨다.
             //    0 이라고 적으면 모델이 "한 번도 벗어나지 않았습니다" 라고 안심시키는데,
             //    실제로는 측정 자체가 없었던 것일 수 있다.
@@ -145,7 +223,12 @@ public class GraphPromptBuilder {
             return;
         }
 
-        sb.append("- 24시간 최고: ").append(PromptUnits.withUnit(context.max(), unit)).append('\n');
+        // 🔴 값 뒤에 관측 시각을 괄호로 붙인다 (S15P11E205-274). 이것이 없으면 모델은
+        //    "26.4℃까지 올랐다" 까지만 쓸 수 있고, 사용자가 그래프에서 찾는 정보는
+        //    "그게 언제였나" 다. 요약이 늘 그래프보다 빈약했던 이유가 이 한 조각이었다.
+        sb.append("- 24시간 최고: ").append(PromptUnits.withUnit(context.max(), unit));
+        appendAt(sb, profile == null ? null : profile.maxAt());
+        sb.append('\n');
 
         // 🔴 평균이 <b>구조적으로 없는</b> 지표가 있다 — 계단형 염도
         //    ({@code GraphMetric.ValueKind.STEP}). 접점 두 개에서 역산해 값이 셋뿐이라
@@ -157,7 +240,23 @@ public class GraphPromptBuilder {
             sb.append("- 24시간 평균: ").append(PromptUnits.withUnit(context.avg(), unit)).append('\n');
         }
 
-        sb.append("- 24시간 최저: ").append(PromptUnits.withUnit(context.min(), unit)).append('\n');
+        sb.append("- 24시간 최저: ").append(PromptUnits.withUnit(context.min(), unit));
+        appendAt(sb, profile == null ? null : profile.minAt());
+        sb.append('\n');
+    }
+
+    /**
+     * {@code " (08-05 14:32)"}. 시각이 없으면 아무것도 붙이지 않는다.
+     *
+     * <p>🔴 <b>{@code "(확인 안 됨)"} 으로 적지 않는다.</b> 값은 있는데 시각만 모르는 상태는
+     * 없다 — 특징 추출이 실패했거나 그 지표에 그 시각이 의미가 없는 경우뿐이고, 둘 다
+     * 모델에게 알릴 일이 아니다. 괄호에 "확인 안 됨" 이 들어가면 모델이 <b>측정이 불완전했다</b>고
+     * 설명한다.
+     */
+    private void appendAt(StringBuilder sb, String at) {
+        if (at != null && !at.isBlank()) {
+            sb.append(" (").append(at).append(')');
+        }
     }
 
     /**
@@ -177,6 +276,119 @@ public class GraphPromptBuilder {
                 .append(PromptUnits.withUnit(context.normalMin() + " ~ " + context.normalMax(),
                         context.unit()))
                 .append('\n');
+    }
+
+    /**
+     * 원본 24시간에서 뽑은 <b>파생 특징</b>들 (S15P11E205-274).
+     *
+     * <p>사용자 요구는 "{@code sensor_reading} 24시간을 다 들고 가서 분석" 이었다. 원본을
+     * 그대로 실을 수 없는 이유(17,280행 ≈ 26만 토큰)는 {@code RawProfile} javadoc 에 있고,
+     * <b>이 절이 그 요구의 실현</b>이다 — 읽은 범위는 24시간 전부이고 센 주체가 SQL 이다.
+     *
+     * <h2>없는 칸은 줄을 만들지 않는다</h2>
+     *
+     * {@link #appendNormalRange} 와 같은 규율이다. 특히 체류 시간은 <b>0 을 적으면 안 된다</b> —
+     * {@code "상한 초과 0분"} 을 보면 모델이 그 문구를 인용하는데, 벗어난 적이 없다는 사실은
+     * 통계와 적정 범위 줄에서 이미 읽힌다.
+     *
+     * <p>순서는 <b>덜 흔한 것이 뒤</b>다. 상태별 체류·이탈 시각·야간 대비는 특정 지표에만
+     * 나오므로 앞에 두면 지표마다 줄 위치가 흔들리고, 그러면 프롬프트를 눈으로 비교하기 어렵다.
+     */
+    private void appendProfile(StringBuilder sb, GraphContext context) {
+        Profile profile = context.profile();
+        if (profile == null) {
+            return;
+        }
+        String unit = context.unit();
+
+        if (profile.aboveBand() != null) {
+            sb.append("- 적정 상한을 넘어 있던 시간: ").append(profile.aboveBand()).append('\n');
+        }
+        if (profile.belowBand() != null) {
+            sb.append("- 적정 하한에 못 미친 시간: ").append(profile.belowBand()).append('\n');
+        }
+        if (profile.steepest() != null) {
+            sb.append("- 가장 급했던 변화(15분): ").append(profile.steepest().at()).append(' ')
+                    .append(PromptUnits.withUnit(profile.steepest().delta(), unit)).append('\n');
+        }
+        if (profile.spread() != null) {
+            sb.append("- 변동폭(표준편차): ")
+                    .append(PromptUnits.withUnit(profile.spread(), unit)).append('\n');
+        }
+        if (!profile.stateDwell().isEmpty()) {
+            sb.append("- 상태별 체류 시간: ").append(String.join(" · ", profile.stateDwell()))
+                    .append('\n');
+        }
+        if (!profile.escapes().isEmpty()) {
+            // 횟수는 위의 "정상 이탈 횟수" 가 말한다. 이쪽은 언제인지다 —
+            // 그게 있어야 급여 시각과 나란히 놓고 읽을 수 있다.
+            sb.append("- 정상을 벗어난 시각: ").append(String.join(" · ", profile.escapes()))
+                    .append('\n');
+        }
+        if (profile.dayNight() != null) {
+            sb.append("- ").append(profile.dayNight()).append('\n');
+        }
+    }
+
+    /**
+     * 수신이 끊겼던 구간들.
+     *
+     * <p>🔴 <b>마지막 수신 시각 바로 다음에 둔다.</b> 둘은 같은 종류의 사실이고
+     * ("데이터가 온전한가"), 떨어뜨려 놓으면 모델이 하나만 반영한다.
+     *
+     * <p>{@link #appendLastReceivedAt} 이 <b>창의 끝</b>에서 끊긴 것을 말하고, 이 줄은
+     * <b>중간에 뚫린 구멍</b>을 말한다. 전자만으로는 12시간 비었다가 방금 돌아온 어항과
+     * 24시간 온전한 어항이 구별되지 않는다.
+     */
+    private void appendGaps(StringBuilder sb, GraphContext context) {
+        Profile profile = context.profile();
+        if (profile == null || profile.gaps().isEmpty()) {
+            return;
+        }
+        sb.append("- 수신이 끊긴 구간: ").append(String.join(" · ", profile.gaps())).append('\n');
+    }
+
+    /**
+     * 최근 24시간 급여 기록 (S15P11E205-274). <b>기록이 있을 때만</b> 절을 만든다.
+     *
+     * <h2>왜 이 절이 요약을 바꾸는가</h2>
+     *
+     * 급여는 어항에서 <b>사람이 일으키는 거의 유일한 사건</b>이다. 이 절이 없으면 활동량이
+     * 오른 이유를 설명할 근거가 아예 없어서, 지금까지 지시문은 <b>먹이를 원인으로 끌어오는
+     * 것을 금지</b>해 왔다({@link #REASON_ITEM} javadoc 의 "계절·환수·먹이"). 근거가 생겼으니
+     * 그 금지가 이 지표에서만 풀린다.
+     *
+     * <h2>🔴 예약 시각만으로는 절을 만들지 않는다</h2>
+     *
+     * {@code GraphContext.Feeding} javadoc 의 근거 그대로다 — {@code -271} 이전 급여는
+     * 기록이 없어서 "기록 0건" 과 "급여 안 함" 을 구별할 수 없다. 조립부가 그 판단을 이미
+     * 했으므로 여기서는 {@code null} 여부만 본다.
+     *
+     * <p>예약 줄이 <b>맨 아래</b>인 것은 그것이 사건이 아니라 배경이기 때문이다.
+     * 자동 급여가 꺼져 있으면 그 사실도 적는다 — 안 적으면 모델이 예약 시각에 급여가
+     * 있었다고 읽는다.
+     */
+    private void appendFeeding(StringBuilder sb, GraphContext context) {
+        if (!context.hasFeeding()) {
+            return;
+        }
+        GraphContext.Feeding feeding = context.feeding();
+
+        sb.append("\n[급여] 최근 24시간 사료 급여 기록\n");
+        for (GraphContext.Feeding.Event event : feeding.events()) {
+            sb.append("    · ").append(event.at())
+                    .append(event.success() ? " 급여 완료" : " 급여 실패")
+                    .append('\n');
+        }
+
+        if (!feeding.schedule().isEmpty()) {
+            sb.append("- 저장된 예약 시각: ").append(String.join(" · ", feeding.schedule()));
+            if (Boolean.FALSE.equals(feeding.autoOn())) {
+                // 🔴 이 괄호가 없으면 모델이 예약 시각을 실제 급여로 읽는다.
+                sb.append(" (자동 급여가 꺼져 있어 이 시각에는 급여되지 않는다)");
+            }
+            sb.append('\n');
+        }
     }
 
     /**

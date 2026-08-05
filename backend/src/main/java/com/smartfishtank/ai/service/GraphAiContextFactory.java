@@ -3,13 +3,18 @@ package com.smartfishtank.ai.service;
 import com.smartfishtank.ai.prompt.GraphContext;
 import com.smartfishtank.ai.prompt.GraphContext.AlertFlow;
 import com.smartfishtank.ai.prompt.GraphContext.AlertNote;
+import com.smartfishtank.ai.prompt.GraphContext.Feeding;
+import com.smartfishtank.ai.prompt.GraphContext.Profile;
 import com.smartfishtank.ai.prompt.GraphContext.SpeciesNote;
 import com.smartfishtank.ai.prompt.GraphContext.TrendPoint;
 import com.smartfishtank.ai.prompt.PromptUnits;
 import com.smartfishtank.alert.domain.Alert;
 import com.smartfishtank.alert.domain.AlertDirection;
+import com.smartfishtank.alert.domain.AlertType;
 import com.smartfishtank.alert.domain.Stage;
 import com.smartfishtank.alert.repository.AlertRepository;
+import com.smartfishtank.control.dto.FeedingSettings;
+import com.smartfishtank.control.repository.FeedingSettingRepository;
 import com.smartfishtank.graph.dto.GraphHistoryResponse;
 import com.smartfishtank.graph.dto.GraphInterval;
 import com.smartfishtank.graph.dto.GraphMetric;
@@ -28,6 +33,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Optional;
+import java.util.Set;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.data.domain.Sort;
@@ -69,6 +76,12 @@ public class GraphAiContextFactory {
      */
     private static final DateTimeFormatter KST_FORMAT = DateTimeFormatter.ofPattern("MM-dd HH:mm");
 
+    /**
+     * 예약 급여 시각의 형식. <b>날짜가 없다</b> — 매일 같은 시각이라 날짜를 붙이면 모델이
+     * 그날 하루의 사건으로 읽는다.
+     */
+    private static final DateTimeFormatter FEED_TIME_FORMAT = DateTimeFormatter.ofPattern("HH:mm");
+
     /** 한국은 서머타임이 없어 고정 오프셋이면 충분하다({@code GraphInterval} 과 같은 판단). */
     private static final ZoneOffset KST = ZoneOffset.ofHours(9);
 
@@ -109,8 +122,42 @@ public class GraphAiContextFactory {
      */
     private static final int RECENT_ALERT_LIMIT = 3;
 
+    /**
+     * 프롬프트에 실을 급여 기록 수 상한.
+     *
+     * <p>하루 급여는 많아도 몇 번이다. 이 상한에 닿는 것은 기기가 결과를 반복 발행하는
+     * 이상 상황이고, 그때 목록으로 프롬프트를 채우지 않는다.
+     */
+    private static final int FEEDING_LIMIT = 6;
+
+    /**
+     * 급여 기록을 <b>실어 주는 지표</b> (2026-08-05 사용자 결정).
+     *
+     * <pre>
+     * 활동량    급여 전후로 활동이 오르는 것이 정상이다. 안 오르면 그것이 신호다
+     * 암모니아  사료 과다는 암모니아 상승의 대표적 원인이다
+     * </pre>
+     *
+     * <p>🔴 <b>수온·pH·염도에는 싣지 않는다.</b> 급여와 인과가 없는데 절을 실으면 모델이
+     * <b>억지 인과를 만든다</b> — 프롬프트에 있는 것은 관련 있는 것이라고 읽기 때문이다.
+     * {@code GraphPromptBuilder} 가 알림 없는 구간에서 원인을 아예 묻지 않는 것과 같은 규율이다.
+     *
+     * <p>{@code Set} 인 이유는 <b>지표가 늘어도 여기만 고치면 되게</b> 하려는 것이다.
+     * {@code switch} 로 쓰면 새 지표마다 컴파일이 막히는데, 급여 연동은 "빠뜨리면 기능이
+     * 조용히 없는" 쪽이 아니라 "넣으면 거짓이 생기는" 쪽이라 기본값이 <b>제외</b> 여야 한다.
+     */
+    private static final Set<GraphMetric> FEEDING_METRICS =
+            Set.of(GraphMetric.ACTIVITY, GraphMetric.AMMONIA);
+
     private final TankLivestockRepository livestockRepository;
     private final AlertRepository alertRepository;
+    private final FeedingSettingRepository feedingSettingRepository;
+
+    /**
+     * 원본 24시간 특징. <b>이 클래스가 유일하게 "새 SQL" 을 부르는 자리</b>이고, 그래서
+     * 별 클래스에 가둬 뒀다 — 근거는 {@link GraphProfileFactory} javadoc.
+     */
+    private final GraphProfileFactory profileFactory;
 
     /**
      * @param summary {@code GraphQueryService.getSummary} 결과. 창은 언제나 24시간이다
@@ -126,7 +173,7 @@ public class GraphAiContextFactory {
         //    각자 조회하게 두면 조회 하나가 세 번이 된다 — @EntityGraph 로 species 를 JOIN 해
         //    오는 쿼리라 값이 싸지 않다.
         List<TankLivestock> livestock = livestockRepository.findByTankId(tankId, Sort.unsorted());
-        Band band = Band.of(metric, sensorType, livestock);
+        Band band = Band.of(metric, livestock);
 
         return new GraphContext(
                 GraphContext.SCHEMA_VERSION,
@@ -144,11 +191,16 @@ public class GraphAiContextFactory {
                 levelLabel(summary.worstLevel()),
                 summary.abnormalCount(),
                 kst(summary.lastReceivedAt()),
-                band.min(),
-                band.max(),
+                PromptUnits.number(band.min(), sensorType),
+                PromptUnits.number(band.max(), sensorType),
                 trendOf(history, metric, sensorType),
                 speciesOf(livestock),
-                alertsOf(tankId, metric, sensorType, summary.to()));
+                alertsOf(tankId, metric, sensorType, summary.to()),
+                // 🔴 창을 요약과 <b>똑같이</b> 넘긴다. 여기서 now() 를 다시 부르면 통계에 없는
+                //    급변이 프롬프트에 실려, 모델이 화면에 없는 사건을 설명한다.
+                profileFactory.build(tankId, metric, sensorType,
+                        summary.from(), summary.to(), band.min(), band.max()),
+                feedingOf(tankId, metric, summary.to()));
     }
 
     // ================================================================= 지표 표기
@@ -391,7 +443,7 @@ public class GraphAiContextFactory {
      * 하한과 상한을 따로 구하면 어종 목록을 두 번 훑고, 무엇보다 교집합이 비었을 때
      * 한쪽만 {@code null} 이 되는 어긋난 상태를 만들 수 있다.
      */
-    private record Band(String min, String max) {
+    private record Band(BigDecimal min, BigDecimal max) {
 
         private static final Band NONE = new Band(null, null);
 
@@ -399,7 +451,7 @@ public class GraphAiContextFactory {
          * @return 교집합이 성립하지 않거나 도감에 범위가 없으면 양쪽이 {@code null}.
          *         <b>"확인 안 됨" 으로 적지 않는다</b> — 기준이 비어 있는 것을 모델이 이상 신호로 읽는다
          */
-        static Band of(GraphMetric metric, SensorType sensorType, List<TankLivestock> tankLivestock) {
+        static Band of(GraphMetric metric, List<TankLivestock> tankLivestock) {
             // 암모니아는 어종과 무관하게 독성이 고정이고({@code AmmoniaLevel} javadoc),
             // 활동량은 도감 항목이 아니다. 둘 다 도감 범위가 없다.
             if (metric != GraphMetric.TEMPERATURE && metric != GraphMetric.PH) {
@@ -432,8 +484,11 @@ public class GraphAiContextFactory {
                 // "적정 범위 26.0 ~ 24.0" 을 읽고 아무 값이나 이상이라고 말한다.
                 return NONE;
             }
-            return new Band(PromptUnits.number(strictMin, sensorType),
-                    PromptUnits.number(strictMax, sensorType));
+            // 🔴 원값을 그대로 담는다. 여기서 문자열로 만들면 GraphProfileFactory 가 체류 시간을
+            //    계산할 때 그것을 다시 파싱해야 하고, 자리수를 줄인 값이 임계값으로 쓰여
+            //    26.00 을 26.0 으로 반올림한 경계에서 체류 시간이 조용히 어긋난다.
+            //    표기는 프롬프트에 실을 때 한 번만 한다.
+            return new Band(strictMin, strictMax);
         }
     }
 
@@ -548,5 +603,83 @@ public class GraphAiContextFactory {
             return null;
         }
         return number(alert.getMeasuredValue(), metric, sensorType);
+    }
+
+    // ================================================================= 급여
+
+    /**
+     * 최근 24시간 급여 기록 (S15P11E205-274). 근거는 {@link Feeding} javadoc.
+     *
+     * <h2>🔴 이력의 정본은 {@code alert} 다 — {@code actuator_event} 가 아니다</h2>
+     *
+     * {@code actuator_event} 는 스키마에 남아 있지만 <b>기록하는 코드가 없다</b>
+     * (2026-08-04 "급여 이력이 필요 없다" 결정으로 제거됐다 —
+     * {@code FeederInboundService} javadoc). 그쪽을 보면 영원히 0행이고, 그러면 급여 절이
+     * <b>영영 안 나가는데 화면에서는 "급여가 없었다" 와 구별되지 않는다.</b>
+     *
+     * <p>2026-08-05({@code -271})부터 {@code FeederInboundService.notifyFeedResult} 가
+     * {@code Alert.feeding} 을 만든다. 수동·예약 <b>둘 다</b> 남는다.
+     *
+     * <h2>절을 만드는 조건이 <b>실제 기록</b>이다</h2>
+     *
+     * 🔴 예약 시각만으로 절을 만들면 안 된다. {@code -271} 이전 급여는 <b>어디에도 남지
+     * 않았고</b> 그 구간에서는 "예약이 있는데 기록이 없는" 모양이 되는데, 모델은 그것을
+     * <b>"예약된 시각에 급여가 확인되지 않았습니다"</b> 로 쓴다 — 거짓일 수 있고 사용자를
+     * 기기 점검으로 보낸다. {@link AlertFlow} 를 비었을 때 {@code null} 로 두는 것과 같은 규율이다.
+     *
+     * @param to 요약 창의 상한. {@code alertsOf} 와 <b>같은 값</b>을 받는다 — 두 절의 창이
+     *           다르면 "알림에는 있는데 급여에는 없는" 시각이 생겨 모델이 흐름을 잘못 잇는다
+     * @return 이 지표에 급여를 싣지 않거나 기록이 없으면 {@code null}
+     */
+    private Feeding feedingOf(long tankId, GraphMetric metric, LocalDateTime to) {
+        if (!FEEDING_METRICS.contains(metric)) {
+            return null;
+        }
+
+        List<Alert> fed = new ArrayList<>(alertRepository
+                .findTop50ByTankIdAndAlertTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+                        tankId, AlertType.FEEDING, to.minusHours(SUMMARY_WINDOW_HOURS), to));
+        if (fed.isEmpty()) {
+            return null;
+        }
+
+        // 최신순으로 받아 오래된 순으로 되돌린다 — alertsOf 와 같은 이유다.
+        Collections.reverse(fed);
+        if (fed.size() > FEEDING_LIMIT) {
+            // 🔴 오래된 쪽을 버린다. 급여는 "지금 상태" 가 아니라 "언제 줬나" 라서
+            //    앞쪽을 남기면 하루의 절반만 보여주게 된다 — 최근 것을 남긴다.
+            fed = fed.subList(fed.size() - FEEDING_LIMIT, fed.size());
+        }
+
+        List<Feeding.Event> events = new ArrayList<>(fed.size());
+        for (Alert alert : fed) {
+            events.add(new Feeding.Event(kst(alert.getTriggeredAt()), fedSuccessfully(alert)));
+        }
+
+        Optional<FeedingSettings> settings = feedingSettingRepository.find(tankId);
+
+        return new Feeding(
+                events,
+                // 🔴 feed_time 은 한국 시간 벽시계다. KST 로 변환하지 마라 —
+                //    변환하면 9시간 밀린 예약 시각이 프롬프트에 나간다
+                //    ({@code FeederScheduleMessage.time} 이 그 계약을 못 박았다).
+                settings.map(FeedingSettings::feedTime)
+                        .map(time -> List.of(time.format(FEED_TIME_FORMAT)))
+                        .orElse(List.of()),
+                settings.map(FeedingSettings::active).orElse(null));
+    }
+
+    /**
+     * 이 급여가 성공했나.
+     *
+     * <p>{@code FeederInboundService} 가 성공을 {@code Stage.NORMAL}, 실패를
+     * {@code Stage.CAUTION} 으로 만든다. 🔴 <b>{@code message} 를 읽어 판단하지 않는다</b> —
+     * 알림 문구는 개편 대상이고({@code AlertNote} javadoc) 문구로 판정하면 그때 조용히 깨진다.
+     *
+     * <p>등급이 없는 행은 <b>실패로 보지 않는다.</b> 옛 행일 수 있고, 실패로 단정하면
+     * 모델이 "급여가 실패했습니다" 라고 쓴다 — 일어나지 않은 일이다.
+     */
+    private static boolean fedSuccessfully(Alert alert) {
+        return alert.getStage() == null || alert.getStage() == Stage.NORMAL;
     }
 }

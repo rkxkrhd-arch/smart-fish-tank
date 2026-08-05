@@ -2,6 +2,8 @@ package com.smartfishtank.graph.repository;
 
 import com.smartfishtank.graph.domain.Aggregate;
 import com.smartfishtank.graph.domain.BucketAggregate;
+import com.smartfishtank.graph.domain.RawProfile;
+import com.smartfishtank.graph.domain.StateDwell;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Nested;
@@ -338,6 +340,102 @@ class VisionActivityRepositoryTest {
         }
     }
 
+    // =====================================================================
+    // 24시간 특징 추출 (S15P11E205-274)
+    // =====================================================================
+
+    @Nested
+    @DisplayName("특징 추출")
+    class 특징추출 {
+
+        private final LocalDateTime 기준 = LocalDateTime.parse("2026-08-03T00:00");
+
+        @Test
+        @DisplayName("표본이 없으면 EMPTY 다 — vision_result 가 0행인 것이 지금의 정상 상태다")
+        void emptyRangeGivesEmptyProfile() {
+            assertThat(visionRepository.profile(어항, 빈구간_시작, 빈구간_끝).isEmpty()).isTrue();
+        }
+
+        @Test
+        @DisplayName("🔴 activity_level 이 NULL 인 행은 최저값으로 잡히지 않는다 — 그 시각이 minAt 이 된다")
+        void nullActivityIsNotTheMinimum() {
+            비전에넣는다(null, 기준);                  // 이 행이 최저로 잡히면 안 된다
+            비전에넣는다(40, 기준.plusSeconds(5));
+            비전에넣는다(12, 기준.plusSeconds(10));    // 실제 최저
+            비전에넣는다(88, 기준.plusSeconds(15));    // 실제 최고
+
+            RawProfile 결과 = visionRepository.profile(어항, 기준, 기준.plusHours(1));
+
+            assertThat(결과.samples()).isEqualTo(3);
+            assertThat(결과.minAt()).isEqualTo(기준.plusSeconds(10));
+            assertThat(결과.maxAt()).isEqualTo(기준.plusSeconds(15));
+        }
+
+        @Test
+        @DisplayName("15분 격자로 접고 표본이 없는 칸은 만들지 않는다")
+        void quarterBucketsSkipEmptySlots() {
+            비전에넣는다(20, 기준.plusMinutes(2));
+            비전에넣는다(30, 기준.plusMinutes(13));
+            비전에넣는다(null, 기준.plusMinutes(20));   // 이 칸은 표본이 0이라 행이 없어야 한다
+            비전에넣는다(58, 기준.plusMinutes(35));
+
+            List<BucketAggregate> 칸 = visionRepository.listQuarterBuckets(어항, 기준,
+                    기준.plusHours(1));
+
+            assertThat(칸).hasSize(2);
+            assertThat(칸.get(0).bucketStart()).isEqualTo(기준);
+            assertThat(칸.get(0).aggregate().count()).isEqualTo(2);
+            assertThat(칸.get(1).bucketStart()).isEqualTo(기준.plusMinutes(30));
+        }
+
+        @Test
+        @DisplayName("행동 판정별 체류 시간을 원문 그대로 준다 — 해석은 BehaviorLevel.parse 한 곳에서만 한다")
+        void behaviorDwellKeepsRawStrings() {
+            판정을넣는다("NORMAL", 기준);
+            판정을넣는다("NORMAL", 기준.plusSeconds(10));
+            판정을넣는다("HIGH", 기준.plusSeconds(20));
+            판정을넣는다(null, 기준.plusSeconds(30));
+
+            List<StateDwell> 체류 = visionRepository.behaviorDwell(어항, 기준, 기준.plusHours(1));
+
+            // 체류 시간 내림차순이다. NORMAL 이 두 간격(0→10, 10→20)을 갖는다.
+            assertThat(체류.get(0).key()).isEqualTo("NORMAL");
+            assertThat(체류.get(0).seconds()).isEqualTo(20L);
+            // 🔴 판정이 안 온 시간도 칸으로 나온다 — 조립부가 그것을 "이상 없음" 으로 접지 않는다.
+            assertThat(체류).extracting(StateDwell::key).contains("HIGH", (String) null);
+        }
+
+        @Test
+        @DisplayName("🔴 판정만 오고 수치가 없는 행도 체류 시간에 넣는다 — 그 판정은 유효하다")
+        void behaviorDwellCountsRowsWithoutActivityLevel() {
+            jdbc.update("""
+                    INSERT INTO vision_result
+                           (tank_id, activity_level, abnormal_behavior, model, detected_at, created_at)
+                    VALUES (?, NULL, 'LOW', 'yolo26n-test', ?, ?)
+                    """, 어항, 기준, 기준);
+            jdbc.update("""
+                    INSERT INTO vision_result
+                           (tank_id, activity_level, abnormal_behavior, model, detected_at, created_at)
+                    VALUES (?, NULL, 'LOW', 'yolo26n-test', ?, ?)
+                    """, 어항, 기준.plusSeconds(10), 기준.plusSeconds(10));
+
+            assertThat(visionRepository.behaviorDwell(어항, 기준, 기준.plusHours(1)))
+                    .singleElement()
+                    .satisfies(체류 -> {
+                        assertThat(체류.key()).isEqualTo("LOW");
+                        assertThat(체류.seconds()).isEqualTo(10L);
+                    });
+        }
+
+        private void 판정을넣는다(String behavior, LocalDateTime detectedAt) {
+            jdbc.update("""
+                    INSERT INTO vision_result
+                           (tank_id, activity_level, abnormal_behavior, model, detected_at, created_at)
+                    VALUES (?, 40, ?, 'yolo26n-test', ?, ?)
+                    """, 어항, behavior, detectedAt, detectedAt);
+        }
+    }
+
     /**
      * SQL 의 <b>모양</b>을 못박는다. 값이 아니라 조건의 존재·부재를 지킨다.
      * DB 를 타지 않는다 — 검사 대상이 결과가 아니라 SQL 문자열이다.
@@ -371,6 +469,10 @@ class VisionActivityRepositoryTest {
             레포.listHourBuckets(어항, 빈구간_시작, 빈구간_끝);
             레포.findLastDetectedAt(어항);
             레포.existsOlderThan(어항, 빈구간_끝);
+            // S15P11E205-274 — 여기 빠뜨리면 아래 규약 검사가 새 쿼리를 그냥 지나친다.
+            레포.profile(어항, 빈구간_시작, 빈구간_끝);
+            레포.listQuarterBuckets(어항, 빈구간_시작, 빈구간_끝);
+            레포.behaviorDwell(어항, 빈구간_시작, 빈구간_끝);
         }
 
         @Test
@@ -379,7 +481,7 @@ class VisionActivityRepositoryTest {
             전부호출한다();
 
             assertThat(실행된SQL())
-                    .hasSize(4)
+                    .hasSize(7)
                     .allSatisfy(sql -> assertThat(한줄로(sql))
                             .as("sensor_reading 의 프루닝 조건을 습관으로 베껴 오면 없는 컬럼을 참조해 즉시 깨진다")
                             .doesNotContain("measured_at"));

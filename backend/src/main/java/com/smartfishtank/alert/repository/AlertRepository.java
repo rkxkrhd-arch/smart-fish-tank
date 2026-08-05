@@ -1,6 +1,7 @@
 package com.smartfishtank.alert.repository;
 
 import com.smartfishtank.alert.domain.Alert;
+import com.smartfishtank.alert.domain.AlertType;
 import com.smartfishtank.notification.entity.SensorType;
 import java.time.LocalDateTime;
 import java.util.List;
@@ -69,4 +70,50 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
      */
     List<Alert> findTop200ByTankIdAndSensorTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
             Long tankId, SensorType sensorType, LocalDateTime from, LocalDateTime to);
+
+    /**
+     * 최근 24시간 <b>급여 기록</b> (S15P11E205-274).
+     *
+     * <h2>🔴 급여 이력의 정본이 이 테이블이다 — {@code actuator_event} 를 보지 마라</h2>
+     *
+     * {@code actuator_event} 는 스키마에 남아 있지만 <b>아무도 쓰지 않는다.</b>
+     * 2026-08-04 "급여 이력이 필요 없다" 결정으로 기록 경로가 제거됐다
+     * ({@code FeederInboundService} javadoc). 거기서 찾으면 영원히 0행이고,
+     * 그러면 프롬프트에 급여 절이 <b>영영 나가지 않는데 아무도 눈치채지 못한다</b> —
+     * 절이 없는 것은 "급여가 없었다" 와 화면에서 구별되지 않는다.
+     *
+     * <p>2026-08-05({@code -271})부터 급여 결과가 {@code alert} 에 남는다.
+     * {@code FeederInboundService.notifyFeedResult} 가 {@code Alert.feeding} 을 만든다.
+     *
+     * <pre>
+     * 수동 급여   남는다 (푸시만 안 보낸다 — 화면이 결과를 직접 보여준다)
+     * 예약 급여   남는다 (푸시까지 보낸다)
+     * 성공/실패   stage 로 갈린다. NORMAL = 완료 · CAUTION = 실패
+     * </pre>
+     *
+     * <p>⚠️ <b>-271 배포 이전의 급여는 기록이 없다.</b> 그때는 푸시로 나가고 사라졌다.
+     * 그 구간을 조회하면 "급여 0건" 이 나오는데 실제로는 급여가 있었을 수 있다 —
+     * 그래서 조립부는 <b>기록이 있을 때만</b> 절을 만들고, 없을 때 "급여하지 않았다" 고
+     * 적지 않는다.
+     *
+     * <h2>{@code sensorType} 조건을 쓸 수 없다</h2>
+     *
+     * 급여 알림은 센서에서 나온 것이 아니라 {@code sensor_type} 이 {@code NULL} 이다
+     * ({@code Alert.feeding} 이 {@code null} 을 넣는다). 그래서 위의 조회에 걸리지 않고
+     * {@code alert_type} 으로 따로 찾아야 한다.
+     *
+     * <h2>{@code Top50} 인 이유</h2>
+     *
+     * 급여는 사람이 누르거나 예약이 돌 때만 생긴다 — 하루 수십 건이 될 수 없는 사건이라
+     * 전이 알림과 달리 상한이 넉넉하다. 이 상한에 닿는다면 그 자체가 이상 신호다
+     * (기기가 결과를 반복 발행하는 상황).
+     *
+     * @param alertType {@code AlertType.FEEDING}. 파라미터로 받는 것은 파생 쿼리의 형식일 뿐
+     *                  호출부가 다른 값을 넣을 자리가 아니다
+     * @param from      포함 하한, {@code to} 포함 상한. 둘 다 <b>서버 시각(UTC)</b> 이다 —
+     *                  {@code triggeredAt} 이 백엔드 수신 시각이고 기기 시계를 쓰지 않는다
+     *                  ({@code FeederInboundService.notifyFeedResult} 가 그 이유를 적어 뒀다)
+     */
+    List<Alert> findTop50ByTankIdAndAlertTypeAndTriggeredAtBetweenOrderByTriggeredAtDesc(
+            Long tankId, AlertType alertType, LocalDateTime from, LocalDateTime to);
 }

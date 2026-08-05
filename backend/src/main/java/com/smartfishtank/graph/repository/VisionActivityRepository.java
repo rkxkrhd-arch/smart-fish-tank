@@ -2,11 +2,14 @@ package com.smartfishtank.graph.repository;
 
 import com.smartfishtank.graph.domain.Aggregate;
 import com.smartfishtank.graph.domain.BucketAggregate;
+import com.smartfishtank.graph.domain.RawProfile;
+import com.smartfishtank.graph.domain.StateDwell;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
+import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -123,6 +126,139 @@ public class VisionActivityRepository {
                 HAVING samples > 0
                  ORDER BY bucket_start
                 """, BUCKET_MAPPER, tankId, from, toExclusive);
+    }
+
+    // =====================================================================
+    // 24시간 원본 특징 추출 (S15P11E205-274)
+    //
+    // {@link SensorGraphRepository} 쪽과 짝을 이룬다. 규칙 차이는 클래스 javadoc 그대로다 —
+    // 시간축이 detected_at 이고 measured_at 프루닝이 없다.
+    //
+    // 🔴 activity_level 이 NULL 인 행을 특징 계산에서 뺀다. 값이 안 온 행을 표본에 넣으면
+    //    평균·표준편차가 조용히 낮아지고, 무엇보다 "최저 활동량이 0 이었다" 가 된다.
+    //    반대로 결측 구간을 볼 때는 그 행도 세야 한다(findLastDetectedAt 와 같은 판단) —
+    //    그건 "기기가 살아 있었나" 라는 다른 질문이다.
+    // =====================================================================
+
+    /**
+     * 표본 사이 간격을 체류 시간으로 인정하는 상한(초).
+     * Jetson 도 5초 주기라 {@code SensorGraphRepository.GAP_CAP_SECONDS} 와 같은 값이다.
+     *
+     * <p>두 상수를 공유하지 않는 것은 의도다 — 두 소스의 발행 주기는 서로 다른 팀이 정하고,
+     * 한쪽이 바뀌었다는 이유로 다른 쪽 계산이 함께 흔들리면 원인을 찾을 수 없다.
+     */
+    private static final int GAP_CAP_SECONDS = 60;
+
+    private static final RowMapper<RawProfile> PROFILE_MAPPER = (rs, rowNum) -> {
+        long samples = rs.getLong("samples");
+        if (samples <= 0) {
+            return RawProfile.EMPTY;
+        }
+        Long observed = rs.getObject("observed_secs") == null ? null : rs.getLong("observed_secs");
+        return new RawProfile(samples, localDateTime(rs.getTimestamp("max_at")),
+                localDateTime(rs.getTimestamp("min_at")), rs.getBigDecimal("sd"), observed);
+    };
+
+    private static LocalDateTime localDateTime(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toLocalDateTime();
+    }
+
+    /**
+     * 활동량 24시간의 특징. 구조와 근거는 {@code SensorGraphRepository.profileRaw} 와 같다.
+     *
+     * <p>{@code WHERE activity_level IS NOT NULL} 이 붙는 것이 유일한 차이다. 그 조건이
+     * 없으면 {@code MIN(activity_level) OVER ()} 가 NULL 을 최솟값으로 잡아
+     * <b>{@code min_at} 이 값이 안 온 행의 시각</b>을 가리킨다.
+     */
+    public RawProfile profile(Long tankId, LocalDateTime from, LocalDateTime toExclusive) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)                                AS samples,
+                       MIN(CASE WHEN t.v = t.hi THEN t.at END) AS max_at,
+                       MIN(CASE WHEN t.v = t.lo THEN t.at END) AS min_at,
+                       STDDEV_SAMP(t.v)                        AS sd,
+                       SUM(t.gap)                              AS observed_secs
+                  FROM (SELECT v.activity_level             AS v,
+                               v.detected_at                AS at,
+                               MAX(v.activity_level) OVER () AS hi,
+                               MIN(v.activity_level) OVER () AS lo,
+                               LEAST(TIMESTAMPDIFF(SECOND, v.detected_at,
+                                                   LEAD(v.detected_at) OVER w), ?) AS gap
+                          FROM vision_result v
+                         WHERE v.tank_id        = ?
+                           AND v.detected_at   >= ?
+                           AND v.detected_at   <  ?
+                           AND v.activity_level IS NOT NULL
+                        WINDOW w AS (ORDER BY v.detected_at)) t
+                """, PROFILE_MAPPER, GAP_CAP_SECONDS, tankId, from, toExclusive);
+    }
+
+    /**
+     * 15분 버킷 목록. 파생 규칙은 {@code SensorGraphRepository.listRawQuarterBuckets} 와 같다.
+     *
+     * <p>{@code HAVING samples > 0} 이 붙는 이유는 {@link #listHourBuckets} 와 같다 —
+     * {@code activity_level} 이 전부 NULL 인 칸은 그룹만 만들어지고 표본이 0이다.
+     */
+    public List<BucketAggregate> listQuarterBuckets(Long tankId, LocalDateTime from,
+                                                    LocalDateTime toExclusive) {
+        return jdbcTemplate.query("""
+                SELECT CAST(DATE_FORMAT(v.detected_at, '%Y-%m-%d %H:00:00') AS DATETIME)
+                         + INTERVAL (FLOOR(MINUTE(v.detected_at) / 15) * 15) MINUTE AS bucket_start,
+                       SUM(v.activity_level)   AS total,
+                       COUNT(v.activity_level) AS samples,
+                       MIN(v.activity_level)   AS lowest,
+                       MAX(v.activity_level)   AS highest
+                  FROM vision_result v
+                 WHERE v.tank_id     = ?
+                   AND v.detected_at >= ?
+                   AND v.detected_at <  ?
+                 GROUP BY bucket_start
+                HAVING samples > 0
+                 ORDER BY bucket_start
+                """, BUCKET_MAPPER, tankId, from, toExclusive);
+    }
+
+    /**
+     * <b>행동 판정별 체류 시간</b>. 사용자가 말하는 활동량의 "정상 · 주의 · 위험" 축이다.
+     *
+     * <h2>🔴 이 값을 {@code activity_level} 로 계산하지 않는다</h2>
+     *
+     * {@code abnormal_behavior} 를 그대로 그룹핑한다. {@code BehaviorLevel} javadoc 이
+     * 못 박은 규칙이다 — <b>판정 주체는 Jetson</b>이고 기준선("이 어항의 평소")이 그 안에 있어
+     * 우리는 볼 수 없다. 수치로 다시 계산하면 기준선이 두 개가 되고, Jetson 은 {@code LOW}
+     * 라는데 우리 계산은 정상인 상황에서 무엇을 믿을지 정할 방법이 없다.
+     *
+     * <p>그래서 {@code activity_level} 은 <b>추이 그래프</b>가 쓰고, 등급은 이 값이 쓴다.
+     * 둘이 어긋나 보이는 것은 버그가 아니다 — 활동량이 평범해도 자세·궤적이 이상하면
+     * AI 는 {@code HIGH} 를 낼 수 있다.
+     *
+     * <p>{@code state} 는 원문 그대로다({@code "LOW"}·{@code "NORMAL"}·{@code "HIGH"},
+     * 표기가 어긋난 값도 그대로). 해석은 {@code BehaviorLevel.parse} 한 곳에서만 한다 —
+     * 모르는 값을 {@code NORMAL} 로 접으면 <b>"정상입니다" 가 거짓이 된다.</b>
+     *
+     * <p>🔴 여기서는 {@code activity_level IS NOT NULL} 을 걸지 <b>않는다.</b> 판정은 왔는데
+     * 수치가 안 온 행이 있을 수 있고, 그 행의 판정은 유효하다.
+     *
+     * @return 체류 시간 내림차순. 표본이 없으면 빈 리스트.
+     *         {@code state} 가 {@code null} 인 칸이 섞일 수 있다 — 판정이 안 온 시간이다
+     */
+    public List<StateDwell> behaviorDwell(Long tankId, LocalDateTime from,
+                                          LocalDateTime toExclusive) {
+        return jdbcTemplate.query("""
+                SELECT t.b                     AS state,
+                       COALESCE(SUM(t.gap), 0) AS secs
+                  FROM (SELECT v.abnormal_behavior AS b,
+                               LEAST(TIMESTAMPDIFF(SECOND, v.detected_at,
+                                                   LEAD(v.detected_at) OVER w), ?) AS gap
+                          FROM vision_result v
+                         WHERE v.tank_id     = ?
+                           AND v.detected_at >= ?
+                           AND v.detected_at <  ?
+                        WINDOW w AS (ORDER BY v.detected_at)) t
+                 GROUP BY t.b
+                 ORDER BY secs DESC
+                """,
+                (rs, rowNum) -> new StateDwell(rs.getString("state"), rs.getLong("secs")),
+                GAP_CAP_SECONDS, tankId, from, toExclusive);
     }
 
     /**
