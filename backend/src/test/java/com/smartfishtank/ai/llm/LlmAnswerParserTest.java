@@ -227,4 +227,38 @@ class LlmAnswerParserTest {
         assertThat(parser.parseSummary("{\"summary\": \"" + long500 + "\"}"))
                 .hasSize(401).endsWith("…");
     }
+
+    // ---------------------------------------------------------------- 합사 해설
+
+    @Test
+    @DisplayName("합사 해설은 explanation 필드를 읽는다 — 앞의 둘과 또 다른 이름이다")
+    void parsesExplanation() {
+        assertThat(parser.parseExplanation("{\"explanation\": \"영역 다툼이 생길 수 있습니다.\"}"))
+                .isEqualTo("영역 다툼이 생길 수 있습니다.");
+    }
+
+    @Test
+    @DisplayName("합사 해설도 코드펜스와 앞뒤 잡소리를 걷어낸다")
+    void parsesExplanationInCodeFence() {
+        assertThat(parser.parseExplanation(
+                "여기 있습니다:\n```json\n{\"explanation\": \"주의가 필요합니다.\"}\n```"))
+                .isEqualTo("주의가 필요합니다.");
+    }
+
+    @Test
+    @DisplayName("🔴 explanation 이 비면 실패다 — summary 나 analysis 로 대신 읽지 않는다")
+    void blankExplanationFails() {
+        assertThatThrownBy(() -> parser.parseExplanation("{\"summary\": \"주의가 필요합니다.\"}"))
+                .isInstanceOf(LlmException.class)
+                .hasMessageContaining("explanation");
+    }
+
+    @Test
+    @DisplayName("합사 해설은 600자에서 자른다 — 지시문의 250자는 지켜지지 않을 수 있다")
+    void truncatesLongExplanation() {
+        String long700 = "나".repeat(700);
+
+        assertThat(parser.parseExplanation("{\"explanation\": \"" + long700 + "\"}"))
+                .hasSize(601).endsWith("…");
+    }
 }

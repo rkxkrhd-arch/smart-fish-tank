@@ -57,6 +57,15 @@ public class LlmAnswerParser {
      */
     private static final int SUMMARY_MAX = 400;
 
+    /**
+     * 합사 해설의 최대 길이.
+     *
+     * <p>지시문이 250자를 넘기지 말라고 하지만 <b>지시는 지켜지지 않는다는 전제</b>가
+     * 이 클래스 전체의 설계다. 요약(400)보다 길게 잡은 것은 해설이 원인·영향·조치 셋을
+     * 담기 때문이고, 그래도 카드 하나가 화면을 다 먹지 않을 선에서 자른다.
+     */
+    private static final int EXPLANATION_MAX = 600;
+
     /** 문장 앞에 붙어 오는 불릿 기호들. 표시 형식은 FE 소유라 값에 섞이면 안 된다. */
     private static final String BULLETS = "·-*•–—";
 
@@ -103,6 +112,30 @@ public class LlmAnswerParser {
             throw LlmException.permanent("LLM 응답에 summary 가 없다");
         }
         return truncate(summary, SUMMARY_MAX);
+    }
+
+    /**
+     * 합사 해설 응답을 읽는다. 필드는 {@code explanation} 이다.
+     *
+     * <h2>왜 {@link #parseSummary} 를 재사용하지 않는가</h2>
+     *
+     * 필드 이름이 다르기 때문이고, 그것이 <b>이 클래스가 지시문마다 메서드를 나누는 이유</b>다
+     * ({@link com.smartfishtank.ai.llm.LlmClient} javadoc). 필드명을 인자로 받는 범용 메서드
+     * 하나로 합치면 짧아지지만, 어느 지시문이 어느 필드를 쓰는지가 <b>호출부에 흩어져</b>
+     * 지시문을 고칠 때 따라 고쳐야 할 곳을 찾을 수 없게 된다.
+     *
+     * @throws LlmException {@code explanation} 이 없거나 공백. 빈 카드가 나가는 것을 막는다
+     */
+    public String parseExplanation(String raw) {
+        if (raw == null || raw.isBlank()) {
+            throw LlmException.permanent("LLM 응답 본문이 비어 있다");
+        }
+
+        String explanation = text(readJson(unwrap(raw)), "explanation");
+        if (explanation.isBlank()) {
+            throw LlmException.permanent("LLM 응답에 explanation 이 없다");
+        }
+        return truncate(explanation, EXPLANATION_MAX);
     }
 
     // ---------------------------------------------------------------- 내부
