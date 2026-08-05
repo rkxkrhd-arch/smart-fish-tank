@@ -29,8 +29,20 @@ import static lombok.AccessLevel.PROTECTED;
  * validation_result ENUM('ACCEPTED','REJECTED') NOT NULL
  * reject_reason     VARCHAR(255)
  * dispatch_status   ENUM('SENT','FAILED','PENDING') NOT NULL
+ * execution_result  ENUM('SUCCESS','FAILED')           -- nullable. V20260809_271
+ * execution_reason  VARCHAR(255)                       -- nullable
+ * resulted_at       DATETIME(3)                        -- nullable
  * created_at        DATETIME(3) NOT NULL
  * </pre>
+ *
+ * <h2>🔴 뒤쪽 세 칸은 이 클래스가 채우지 않는다 (S15P11E205-271)</h2>
+ *
+ * <p>{@code commands/result} 가 도착해야 알 수 있는 값이라 <b>행이 만들어지는 시점에는
+ * 반드시 {@code null}</b> 이다. 채우는 것은 {@code DeviceCommandRepository.updateExecutionResult}
+ * 하나뿐이고, 아래 두 팩터리는 셋을 모두 {@code null} 로 둔다.
+ *
+ * <p>세터를 만들거나 팩터리에 인자로 받게 만들지 마라 — 그러면 "실행되지 않은 명령을
+ * 실행됐다고 저장" 하는 경로가 생긴다.
  *
  * <p><b>{@code payload} 컬럼을 매핑하지 않았다.</b> 읽지도 쓰지도 않기 때문이다.
  * Hibernate 6 의 {@code @JdbcTypeCode(SqlTypes.JSON)} 이 필요한데 저장소에 전례가 0건이라
@@ -74,6 +86,29 @@ public class DeviceCommand {
     @Column(name = "dispatch_status")
     private DispatchStatus dispatchStatus;
 
+    /**
+     * 기기가 실제로 실행했는가. {@code null} 이면 <b>아직 답이 오지 않았다</b>
+     * ({@code S15P11E205-271}). {@link ExecutionResult} 의 javadoc 이
+     * {@link #dispatchStatus} 와의 차이를 설명한다.
+     */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "execution_result")
+    private ExecutionResult executionResult;
+
+    /** 실패 사유. 기기가 준 {@code reason} 원문이다({@code SCHEDULE_NOT_CONFIGURED} 등). */
+    @Column(name = "execution_reason")
+    private String executionReason;
+
+    /**
+     * 결과를 <b>백엔드가 받은</b> 시각(UTC).
+     *
+     * <p>payload 의 {@code finishedAt} 이 아니다 — 기기 시계가 약 9시간 어긋나 있어서
+     * 그 값을 쓰면 "수신이 실행보다 빠름" 같은 유령 데이터가 된다
+     * ({@code FeederInboundService} 가 같은 이유로 같은 선택을 한다).
+     */
+    @Column(name = "resulted_at")
+    private LocalDateTime resultedAt;
+
     @Column(name = "created_at")
     private LocalDateTime createdAt;
 
@@ -89,7 +124,8 @@ public class DeviceCommand {
      */
     public static DeviceCommand pendingFeed(Long tankId, Long actuatorId, Long issuedBy, LocalDateTime now) {
         return new DeviceCommand(null, tankId, actuatorId, issuedBy, CommandType.FEED_NOW,
-                ValidationResult.ACCEPTED, null, DispatchStatus.PENDING, now);
+                ValidationResult.ACCEPTED, null, DispatchStatus.PENDING,
+                null, null, null, now);
     }
 
     /**
@@ -101,6 +137,7 @@ public class DeviceCommand {
     public static DeviceCommand rejectedFeed(Long tankId, Long actuatorId, Long issuedBy,
                                              String reason, LocalDateTime now) {
         return new DeviceCommand(null, tankId, actuatorId, issuedBy, CommandType.FEED_NOW,
-                ValidationResult.REJECTED, reason, DispatchStatus.FAILED, now);
+                ValidationResult.REJECTED, reason, DispatchStatus.FAILED,
+                null, null, null, now);
     }
 }
