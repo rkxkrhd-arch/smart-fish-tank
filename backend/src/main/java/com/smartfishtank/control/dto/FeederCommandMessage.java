@@ -43,8 +43,20 @@ public record FeederCommandMessage(
 ) {
     public static final String ACTION_FEED = "FEED";
 
-    /** 수동 급여 명령의 {@code commandId} 접두사. 사람이 로그에서 알아보기 위한 것이다. */
-    private static final String COMMAND_ID_PREFIX = "feed-";
+    /**
+     * 수동 급여 명령의 {@code commandId} 접두사.
+     *
+     * <h2>🔴 로그용 장식이 아니다 — 수동/예약을 가르는 유일한 표식이다 (S15P11E205-271)</h2>
+     *
+     * <p>기기는 결과({@code commands/result})에 이 값을 그대로 되돌려 준다. 예약 급여는
+     * 기기가 스스로 만든 {@code commandId} 를 쓰므로 이 접두사가 붙지 않고,
+     * {@code FeederInboundService.manualCommandIdOf} 가 그 차이로 출처를 판정한다.
+     *
+     * <p>그래서 {@code public} 이다 — 붙이는 쪽과 떼는 쪽이 <b>같은 상수</b>를 봐야 한다.
+     * 판정하는 쪽에 {@code "feed-"} 를 복사해 두면 접두사를 바꾸는 날 한쪽만 바뀐다.
+     * 그 상태의 증상은 "수동 급여가 예약으로 분류된다" 이고, 컴파일은 통과한다.
+     */
+    public static final String COMMAND_ID_PREFIX = "feed-";
 
     public static FeederCommandMessage feedNow(Long commandId) {
         return new FeederCommandMessage(COMMAND_ID_PREFIX + commandId, ACTION_FEED);

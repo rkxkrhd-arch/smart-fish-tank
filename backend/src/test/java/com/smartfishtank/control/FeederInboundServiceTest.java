@@ -8,7 +8,9 @@ import com.smartfishtank.alert.service.AlertRecorder;
 import com.smartfishtank.control.entity.Actuator;
 import com.smartfishtank.control.entity.ActuatorState;
 import com.smartfishtank.control.entity.ActuatorType;
+import com.smartfishtank.control.entity.ExecutionResult;
 import com.smartfishtank.control.repository.ActuatorRepository;
+import com.smartfishtank.control.repository.DeviceCommandRepository;
 import com.smartfishtank.control.service.FeederInboundService;
 import com.smartfishtank.notification.dto.AlertNotification;
 import com.smartfishtank.notification.entity.NotificationType;
@@ -29,7 +31,10 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
@@ -47,10 +52,37 @@ import static org.mockito.Mockito.when;
  * {@code actuator_event} 저장과 {@code FeederResultMapper} 를 제거했고, 대신
  * <b>급여 결과를 푸시로 알린다.</b> 그래서 옛 테스트의 "저장했나" 검증이
  * "알림을 보냈나" 로 바뀌었다.
+ *
+ * <h2>🔴 payload 를 아무거나 쓰면 안 된다 (S15P11E205-271)</h2>
+ *
+ * <p>{@code commandId} 가 <b>수동/예약을 가른다.</b> 그래서 테스트가 무엇을 검증하느냐에 따라
+ * 써야 할 payload 가 정해져 있다 — 아무거나 쓰면 검증하려던 경로를 타지 않는다.
+ *
+ * <pre>
+ * {@link #MANUAL}      "feed-12"    수동 — 결과를 device_command 에 적고 <b>푸시는 안 보낸다</b>
+ * {@link #SCHEDULED}   "sched-0930" 예약 — 적을 명령 행이 없고 <b>푸시를 보낸다</b>
+ * </pre>
+ *
+ * <p>즉 <b>{@code notifyDelivered} 를 검증하는 테스트는 {@code SCHEDULED} 를 써야 한다.</b>
+ * 수동으로 두면 푸시가 애초에 나가지 않아 "발송을 검증하는 테스트가 발송이 없어서 실패" 한다.
  */
 class FeederInboundServiceTest {
 
+    /**
+     * 수동 급여 결과. 백엔드가 보낸 {@code "feed-{command_id}"} 가 그대로 돌아온 모양이다.
+     * 뒤의 {@code 12} 가 {@code device_command.command_id} 이고, 서비스는 그 행에 결과를 적는다.
+     */
+    private static final String MANUAL = "feed-12";
+    private static final long MANUAL_COMMAND_ID = 12L;
+
+    /**
+     * 예약 급여 결과. 기기가 스스로 만든 {@code commandId} 라 {@code feed-} 로 시작하지 않는다.
+     * 뒤 형식은 자유다 — 서비스는 접두사만 본다.
+     */
+    private static final String SCHEDULED = "sched-0930";
+
     private ActuatorRepository actuatorRepository;
+    private DeviceCommandRepository deviceCommandRepository;
     private AlertNotifier alertNotifier;
 
     /**
@@ -65,8 +97,15 @@ class FeederInboundServiceTest {
     @BeforeEach
     void setUp() {
         actuatorRepository = mock(ActuatorRepository.class);
+        deviceCommandRepository = mock(DeviceCommandRepository.class);
         alertNotifier = mock(AlertNotifier.class);
         alertRecorder = mock(AlertRecorder.class);
+
+        // 🔴 1 을 돌려주도록 명시한다. int 의 Mockito 기본값은 0 이고, 0 은 "이미 기록된
+        //    결과(중복 배달)" 라는 뜻이라 서비스가 조기 반환한다 — 스텁을 빠뜨리면
+        //    수동 경로의 모든 테스트가 "알림이 안 만들어졌다" 로 실패한다.
+        when(deviceCommandRepository.updateExecutionResult(anyLong(), any(), any(), any()))
+                .thenReturn(1);
 
         // record 는 저장된 행을 돌려준다 — alertId 가 채워져 있어야 발송이 대상을 뽑는다.
         when(alertRecorder.record(any(Alert.class), any())).thenAnswer(call -> {
@@ -80,8 +119,13 @@ class FeederInboundServiceTest {
         //    스프링 컨텍스트 없이도 "실제 주입되는 매퍼와 같은 설정" 이 된다
         //    (ai/JetsonPayloadParsingTest 가 같은 이유로 같은 방식을 쓴다).
         ObjectMapper bootMapper = Jackson2ObjectMapperBuilder.json().build();
-        service = new FeederInboundService(
-                bootMapper, actuatorRepository, alertNotifier, alertRecorder);
+        service = new FeederInboundService(bootMapper, actuatorRepository,
+                deviceCommandRepository, alertNotifier, alertRecorder);
+    }
+
+    /** {@code {"commandId":"…","success":…}} 한 줄. 테스트마다 JSON 을 손으로 쓰면 오타가 난다. */
+    private static String result(String commandId, boolean success) {
+        return "{\"commandId\":\"" + commandId + "\",\"success\":" + success + "}";
     }
 
     private Actuator feeder() {
@@ -136,7 +180,7 @@ class FeederInboundServiceTest {
         doThrow(new RuntimeException("FCM down"))
                 .when(alertNotifier).notifyDelivered(any());
 
-        assertThatCode(() -> service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}"))
+        assertThatCode(() -> service.handleResult(result(SCHEDULED, true)))
                 .doesNotThrowAnyException();
 
         // 알림이 실패해도 상태 갱신은 계속돼야 한다.
@@ -149,7 +193,7 @@ class FeederInboundServiceTest {
         givenFeederExists();
 
         assertThatCode(() -> service.handleResult(
-                "{\"commandId\":\"feed-12\",\"success\":true,\"somethingNew\":true}"))
+                "{\"commandId\":\"" + SCHEDULED + "\",\"success\":true,\"somethingNew\":true}"))
                 .doesNotThrowAnyException();
 
         assertThat(captureNotification().type()).isEqualTo(NotificationType.FEEDING_DONE);
@@ -157,6 +201,8 @@ class FeederInboundServiceTest {
 
     // =====================================================================
     // 2. 급여 결과 → 푸시 (S15P11E205-249)
+    //
+    //   🔴 예약 급여만 푸시한다(S15P11E205-271). 수동은 3절을 보라.
     // =====================================================================
 
     @Test
@@ -164,7 +210,7 @@ class FeederInboundServiceTest {
     void successSendsFeedingDone() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
+        service.handleResult(result(SCHEDULED, true));
 
         AlertNotification sent = captureNotification();
         assertThat(sent.type()).isEqualTo(NotificationType.FEEDING_DONE);
@@ -178,8 +224,8 @@ class FeederInboundServiceTest {
     void failureSendsFeedingFailed() {
         givenFeederExists();
 
-        service.handleResult(
-                "{\"commandId\":\"feed-12\",\"success\":false,\"reason\":\"SCHEDULE_NOT_CONFIGURED\"}");
+        service.handleResult("{\"commandId\":\"" + SCHEDULED
+                + "\",\"success\":false,\"reason\":\"SCHEDULE_NOT_CONFIGURED\"}");
 
         AlertNotification sent = captureNotification();
         assertThat(sent.type()).isEqualTo(NotificationType.FEEDING_FAILED);
@@ -194,7 +240,7 @@ class FeederInboundServiceTest {
         // 계약서 5장은 success 를 필수로 규정하지만 커밋된 펌웨어는 status 문자열을 보낸다
         // (main.py:479-491). 모르는 모양을 성공으로 오인하면 "급여 완료" 알림이 헛나가고
         // 사용자는 사료가 나왔다고 믿는다.
-        service.handleResult("{\"commandId\":\"feed-12\",\"status\":\"SUCCESS\"}");
+        service.handleResult("{\"commandId\":\"" + SCHEDULED + "\",\"status\":\"SUCCESS\"}");
 
         assertThat(captureNotification().type()).isEqualTo(NotificationType.FEEDING_FAILED);
     }
@@ -215,7 +261,7 @@ class FeederInboundServiceTest {
     void feedResultIsRecorded() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
+        service.handleResult(result(MANUAL, true));
 
         Alert saved = captureAlert();
         assertThat(saved.getAlertType()).isEqualTo(AlertType.FEEDING);
@@ -230,7 +276,7 @@ class FeederInboundServiceTest {
     void failureIsRecordedToo() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":\"feed-12\",\"success\":false}");
+        service.handleResult(result(MANUAL, false));
 
         Alert saved = captureAlert();
         assertThat(saved.getAlertType()).isEqualTo(AlertType.FEEDING);
@@ -247,7 +293,7 @@ class FeederInboundServiceTest {
     void feedingAlertHasNoSensorAxis() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
+        service.handleResult(result(MANUAL, true));
 
         Alert saved = captureAlert();
         assertThat(saved.getSensorType()).isNull();
@@ -264,7 +310,7 @@ class FeederInboundServiceTest {
     void deliversWithFeedingPushType() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
+        service.handleResult(result(MANUAL, true));
 
         verify(alertRecorder).record(any(Alert.class), eq(PushType.FEEDING));
     }
@@ -278,7 +324,7 @@ class FeederInboundServiceTest {
     void recordsBeforeSending() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
+        service.handleResult(result(SCHEDULED, true));
 
         InOrder order = inOrder(alertRecorder, alertNotifier);
         order.verify(alertRecorder).record(any(Alert.class), any());
@@ -290,7 +336,7 @@ class FeederInboundServiceTest {
     void notificationCarriesAlertId() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
+        service.handleResult(result(SCHEDULED, true));
 
         assertThat(captureNotification().alertId()).isEqualTo(42L);
     }
@@ -307,14 +353,160 @@ class FeederInboundServiceTest {
         doThrow(new RuntimeException("DB down"))
                 .when(alertRecorder).record(any(Alert.class), any());
 
-        assertThatCode(() -> service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}"))
+        assertThatCode(() -> service.handleResult(result(SCHEDULED, true)))
                 .doesNotThrowAnyException();
 
         verify(actuatorRepository).save(any(Actuator.class));
     }
 
     // =====================================================================
-    // 3. 장치 상태
+    // 3. 수동 / 예약 구분 (S15P11E205-271)
+    //
+    //   기기가 예약 실행에도 결과를 보내기 시작하면서 이 토픽에 두 종류가 섞인다.
+    //   가르는 근거는 commandId 하나뿐이다.
+    // =====================================================================
+
+    /**
+     * 🔴 이 테스트가 "내가 방금 누른 급여를 배너로 또 알리는" 중복의 방어선이다.
+     *
+     * <p>사용자는 급여 버튼을 누른 화면에서 결과를 본다({@code feed-section.tsx} 가
+     * {@code GET /feed/commands/{id}} 를 폴링한다). 같은 사실을 푸시로 한 번 더 보낼 이유가 없다.
+     */
+    @Test
+    @DisplayName("🔴 수동 급여는 푸시를 보내지 않는다 — 누른 화면이 결과를 직접 보여 준다")
+    void manualFeedDoesNotPush() {
+        givenFeederExists();
+
+        service.handleResult(result(MANUAL, true));
+
+        verify(alertNotifier, never()).notifyDelivered(any());
+    }
+
+    /**
+     * 🔴 푸시를 끄는 것과 목록에서 빼는 것은 다르다. {@code record} 까지 건너뛰면
+     * 알림함의 급여 탭에 <b>예약 급여만</b> 남아 하루의 절반만 보인다(사용자 결정 2026-08-05).
+     */
+    @Test
+    @DisplayName("🔴 수동 급여도 알림함에는 남는다 — 끄는 것은 발송뿐이다")
+    void manualFeedStillRecorded() {
+        givenFeederExists();
+
+        service.handleResult(result(MANUAL, true));
+
+        assertThat(captureAlert().getAlertType()).isEqualTo(AlertType.FEEDING);
+    }
+
+    @Test
+    @DisplayName("예약 급여는 푸시를 보낸다 — 화면이 없으니 알릴 방법이 이것뿐이다")
+    void scheduledFeedPushes() {
+        givenFeederExists();
+
+        service.handleResult(result(SCHEDULED, true));
+
+        assertThat(captureNotification().type()).isEqualTo(NotificationType.FEEDING_DONE);
+    }
+
+    @Test
+    @DisplayName("🔴 수동 급여 결과가 device_command 에 기록된다 — 모달이 폴링하는 값이다")
+    void manualResultIsPersisted() {
+        givenFeederExists();
+
+        service.handleResult(result(MANUAL, true));
+
+        verify(deviceCommandRepository).updateExecutionResult(
+                eq(MANUAL_COMMAND_ID), eq(ExecutionResult.SUCCESS), isNull(), any());
+    }
+
+    @Test
+    @DisplayName("실패는 사유와 함께 기록된다 — 앱이 그 문자열로 문구를 고른다")
+    void manualFailureKeepsReason() {
+        givenFeederExists();
+
+        service.handleResult("{\"commandId\":\"" + MANUAL
+                + "\",\"success\":false,\"reason\":\"SCHEDULE_NOT_CONFIGURED\"}");
+
+        verify(deviceCommandRepository).updateExecutionResult(
+                eq(MANUAL_COMMAND_ID), eq(ExecutionResult.FAILED),
+                eq("SCHEDULE_NOT_CONFIGURED"), any());
+    }
+
+    /**
+     * 🔴 {@code commands/result} 는 QoS 1 이라 <b>같은 결과가 두 번 올 수 있다.</b>
+     * 두 번째에도 알림을 만들면 알림함에 같은 급여가 두 줄 쌓인다.
+     *
+     * <p>0 은 리포지토리의 {@code execution_result IS NULL} 조건이 걸러 냈다는 뜻이다.
+     */
+    @Test
+    @DisplayName("🔴 중복 배달(갱신 0건)이면 알림을 만들지 않는다 — QoS 1 은 두 번 온다")
+    void duplicateDeliveryMakesNoAlert() {
+        givenFeederExists();
+        when(deviceCommandRepository.updateExecutionResult(anyLong(), any(), any(), any()))
+                .thenReturn(0);
+
+        service.handleResult(result(MANUAL, true));
+
+        verify(alertRecorder, never()).record(any(), any());
+        verify(alertNotifier, never()).notifyDelivered(any());
+    }
+
+    /**
+     * 알림을 접더라도 장치 상태는 되돌려야 한다. 두 번째 배달이라고 급여기가
+     * {@code ON} 으로 남아 있어도 되는 것은 아니다.
+     */
+    @Test
+    @DisplayName("중복 배달이어도 급여기는 OFF 로 돌린다")
+    void duplicateDeliveryStillTurnsFeederOff() {
+        givenFeederExists();
+        when(deviceCommandRepository.updateExecutionResult(anyLong(), any(), any(), any()))
+                .thenReturn(0);
+
+        service.handleResult(result(MANUAL, true));
+
+        verify(actuatorRepository).save(any(Actuator.class));
+    }
+
+    @Test
+    @DisplayName("예약 급여는 device_command 를 건드리지 않는다 — 적을 명령 행이 없다")
+    void scheduledResultTouchesNoCommand() {
+        givenFeederExists();
+
+        service.handleResult(result(SCHEDULED, true));
+
+        verify(deviceCommandRepository, never())
+                .updateExecutionResult(anyLong(), any(), any(), any());
+    }
+
+    /**
+     * 계약 위반이다. 수동으로 우기면 숫자 파싱이 터지거나 엉뚱한 행을 찾는다 —
+     * 예약으로 보는 쪽이 안전하다. 증상은 "푸시가 하나 더 온다" 이고, 그건 관측된다.
+     */
+    @Test
+    @DisplayName("🔴 feed- 로 시작해도 뒤가 숫자가 아니면 예약으로 본다")
+    void nonNumericManualIdFallsBackToScheduled() {
+        givenFeederExists();
+
+        assertThatCode(() -> service.handleResult(result("feed-auto", true)))
+                .doesNotThrowAnyException();
+
+        verify(deviceCommandRepository, never())
+                .updateExecutionResult(anyLong(), any(), any(), any());
+        assertThat(captureNotification().type()).isEqualTo(NotificationType.FEEDING_DONE);
+    }
+
+    @Test
+    @DisplayName("commandId 가 없어도 예약으로 보고 넘어간다 — 예외가 나면 수신이 멈춘다")
+    void missingCommandIdIsScheduled() {
+        givenFeederExists();
+
+        assertThatCode(() -> service.handleResult("{\"success\":true}"))
+                .doesNotThrowAnyException();
+
+        verify(deviceCommandRepository, never())
+                .updateExecutionResult(anyLong(), any(), any(), any());
+    }
+
+    // =====================================================================
+    // 4. 장치 상태
     // =====================================================================
 
     @Test
@@ -322,7 +514,7 @@ class FeederInboundServiceTest {
     void turnsFeederOffAfterResult() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
+        service.handleResult(result(MANUAL, true));
 
         ArgumentCaptor<Actuator> saved = ArgumentCaptor.forClass(Actuator.class);
         verify(actuatorRepository).save(saved.capture());
@@ -335,7 +527,7 @@ class FeederInboundServiceTest {
         when(actuatorRepository.findByTankIdAndType(1L, ActuatorType.FEEDER))
                 .thenReturn(Optional.empty());
 
-        assertThatCode(() -> service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}"))
+        assertThatCode(() -> service.handleResult(result(SCHEDULED, true)))
                 .doesNotThrowAnyException();
 
         // 급여는 실제로 일어났다. actuator 행이 없는 것은 우리 시드 문제이고
