@@ -11,71 +11,6 @@
 >
 > HW 에 ACL 갱신을 요청해 둔 상태다. 갱신 전까지 **v2.0 신규 토픽은 로컬 `mqtt-local` 에서만 통하고 EC2 에서는 조용히 버려진다.**
 > EC2 aclfile 은 HW 팀 소유다 — 직접 수정하지 않는다.
->
-> 🔴 **위 표의 `2026-07-24 / v1` 은 그 시점의 기록이다. EC2 aclfile 은 그 뒤 갱신되었다** —
-> 2026-08-05 에 실브로커 `acl` 을 직접 읽은 결과를 [§EC2 실브로커 ACL 실측](#ec2-실브로커-acl-실측-2026-08-05) 에 남겼다. 아래 토픽 표의 `EC2 ACL` 열보다 그 절이 최신이다.
-
-## EC2 실브로커 ACL 실측 (2026-08-05)
-
-> **출처** — 2026-08-05, EC2 배포서버에서 실브로커가 읽는 aclfile
-> `/home/ubuntu/smart-fishtank/mosquitto/config/acl` (HW 스택 소유) 을 **직접 확인**.
-> `S15P11E205-257` 의 `MQTT_CONTROL_CONFIG_ENABLED=true` 적용 건을 처리하면서 측정했다.
->
-> 🔴 **이 값은 2026-08-05 시점의 스냅샷이다. 지시가 아니다.**
-> aclfile 은 HW 팀 소유라 우리 통보 없이 바뀔 수 있다. 켜기 전에는 **다시 읽어라.**
-
-측정 범위는 **`backend_e205` 계정 한 개**다. 다른 계정(`raspi_e205` · `jetson_e205` · `frontend_e205_ro`)의 항목은 이번에 기록하지 않았다.
-
-```
-user backend_e205
-  topic read  smartfishtank/e205/telemetry
-  topic read  smartfishtank/e205/device/cooler
-  topic read  smartfishtank/e205/device/air
-  topic read  smartfishtank/e205/device/water-pump
-  topic write smartfishtank/e205/commands/feeder
-  topic write smartfishtank/e205/control/config          ← 있다
-  topic write smartfishtank/e205/config/feeder/schedules
-  topic read  smartfishtank/e205/commands/result
-  topic read  smartfishtank/e205/status/feeder
-  topic read  smartfishtank/e205/ai
-  topic read  smartfishtank/e205/heartbeat
-```
-
-브로커 로그의 **ACL 거부 0건**도 같이 확인했다.
-
-읽어낸 사실 셋:
-
-| | 실측 | 이 문서의 기존 서술과의 관계 |
-|---|---|---|
-| `control/config` write | **있다** | 이 문서 토픽 표가 옛 이름 `config/runtime` + `❌ 대기` 로 남아 있어 실측과 반대였다 → 이 MR 에서 행을 고쳤다 |
-| `device/cooler` · `device/air` · `device/water-pump` read | **셋 다 있다** | 장치 **상태** 축이다. 이 문서 표의 `commands/device/*`(BE→Pico 수동 제어)와 **다른 토픽**이다. 상태 축 계약은 [`../S15P11E205-231-actuator-status-design.md`](../S15P11E205-231-actuator-status-design.md) |
-| `state` · `status/connection` · `ack` · `commands/device/*` · `commands/emergency-stop` | **backend_e205 항목에 없었다** | 표의 `❌ 대기` 와 일치한다 |
-
-그래서 `MQTT_CONTROL_CONFIG_ENABLED=true` 는 **EC2 에서 안전하다** — 브로커가 발행을 받아들인다(write 권한 있음 · 거부 0건).
-2026-08-05 에 EC2 `.env` 를 `true` 로 바꾸고 재기동한 뒤 `PUT /api/v1/tanks/1/devices` 로 발행까지 확인했다.
-스위치 자체 설명은 `.env.example` 의 `MQTT_CONTROL_CONFIG_ENABLED` 주석에 있다.
-
-🔴 **이 측정으로 확인된 것은 브로커 단계까지다.** "발행이 성공했다" 를 "기기가 반영했다" 로 읽지 마라 —
-이 토픽에서 그 혼동이 정확히 이 플래그를 만든 이유다.
-
-펌웨어 쪽 관문(`TankSettingPublisher` javadoc ②)은 **저장소 코드 기준으로는 해소되어 있다** —
-`smartFishTank_HW/topics.py:13,19`(구독 목록에 `CONTROL_CONFIG` QoS 1) · `main.py:303`(구독) ·
-`main.py:796`(분기) · `main.py:744`(`_handle_control_config`). 단 **실기기에 그 빌드가 올라갔는지는
-이번에 확인하지 않았다** — 저장소 코드와 플래시된 펌웨어는 다를 수 있다.
-
-### 저장소 사본 `infra/mosquitto/acl` 과의 관계
-
-그 파일은 **브로커가 읽는 파일이 아니다** — 로컬 재현용이고 문서 역할만 한다.
-`S15P11E205-257`(`6c8fd1d`)이 `control/config` 의 read·write 두 줄을 더해 **실측과 맞췄다.**
-
-남은 불일치 둘은 그 파일 소유 티켓에서 정리한다 (이 문서에 기록만 해 둔다):
-
-| 사본의 서술 | 2026-08-05 실측 |
-|---|---|
-| `# EC2 aclfile 의 backend_e205 에는 device/* 항목이 **아예 없다.**` | **틀렸다.** `device/cooler` · `device/air` · `device/water-pump` read 가 셋 다 있다 |
-| `🔴 [EC2 요청 필요] control/config 발행` | **이미 적용돼 있다.** `backend_e205` 의 write 가 있고 거부 0건이다 |
-
-옛 이름 `config/runtime` 행도 read·write 양쪽에 남아 있다. 실브로커에는 그 이름이 없었다.
 
 ## 브로커
 - **실서버:** `i15e205.p.ssafy.io:1883` (HW 운영), `allow_anonymous false` + ACL 강제.
@@ -98,7 +33,7 @@ user backend_e205
 | `smartfishtank/e205/telemetry` | **1** ⚠️ | **✓** ⚠️ | O | ✅ 있음 | 센서값. **QoS 1 · retain=true 확정** (07-31). 코드·와이어 양쪽 검증 완료. DUP 재전송이 없어 QoS 를 낮출 실익이 없어 **재요청하지 않는다** |
 | `smartfishtank/e205/state` | 1 | ✓ | O | ❌ 대기 | 출력·기능·자동제어 상태 |
 | `smartfishtank/e205/status/connection` | 1 | ✓ | O | ❌ 대기 | Pico ONLINE/OFFLINE, **LWT**(후순위) |
-| `smartfishtank/e205/status/feeder` | 1 | ✓ | O | ✅ 있음 | 급여기 상태 |
+| `smartfishtank/e205/status/feeder` | 1 | ✓ | O | ✅ 있음 | 🔴 **죽은 토픽. 구독하지 마라** — 펌웨어 `topics.py` 에서 `FEEDER_STATUS` 가 삭제됐고 BE 구독도 제거됐다(`S15P11E205-257`). 브로커에 남은 `dryRun:true`·`pca9685Connected:false` 는 **이전 펌웨어 retained 잔재**다 |
 | `smartfishtank/e205/ack` | 1 | ✗ | X | ❌ 대기 | 일반 명령·설정 처리 결과 |
 | `smartfishtank/e205/commands/result` | 1 | ✗ | X | ✅ 있음 | 급여 명령 최종 결과 |
 
@@ -111,7 +46,7 @@ user backend_e205
 | `smartfishtank/e205/commands/device/cooler` | 1 | ✗ | ❌ 대기 | 쿨러 수동 제어 |
 | `smartfishtank/e205/commands/emergency-stop` | 1 | ✗ | ❌ 대기 | 전체 출력 긴급정지·해제 |
 | `smartfishtank/e205/config/feeder/schedules` | 1 | ✓ | ✅ 있음 | 급여 예약 **전체 목록** |
-| `smartfishtank/e205/control/config` | 1 | ✓ | ✅ 있음 | 자동제어 4축 + 자동급여 ON/OFF. **옛 이름 `config/runtime`** (`S15P11E205-246` 에서 개명, 펌웨어 `topics.py:13` 이 정본). ACL 은 [2026-08-05 실측](#ec2-실브로커-acl-실측-2026-08-05) 확인 |
+| `smartfishtank/e205/control/config` | 1 | ✓ | ✅ 있음 | 자동제어 ON/OFF + 자동급여 ON/OFF. **옛 이름 `config/runtime`** (`S15P11E205-246` 개명, 펌웨어 `topics.py` 가 정본). 🔴 **임계값은 보내지 않는다** — 아래 [자동제어 분담](#자동제어-분담) |
 
 - ACL 은 `commands/device/#` 와일드카드 한 줄로 3종을 커버한다. **단 `#` 는 ACL 전용 표현이다 — 발행은 언제나 구체 토픽으로 한다.**
 - **히터는 제거됐다.** 수동 제어 대상은 air / water / cooler 3종.
@@ -136,21 +71,73 @@ user backend_e205
 
 ## 자동제어 분담
 
-**HW 주도.** 백엔드가 `control/config`(옛 이름 `config/runtime`)로 **어종별 임계값**을 내려보내면 HW 가 제어한다.
+**HW 주도.** 백엔드는 `control/config` 로 **자동제어 ON/OFF 만** 내려보내고, 판정과 제어는 HW 가 한다.
+
+🔴 **임계값을 보내지 않는다.** 예전 서술("어종별 임계값을 내려보낸다")은 틀렸다 —
+임계값은 펌웨어 로컬 상수이고 그것이 의도된 설계다. `control_config.py` 원문:
+
+> Thresholds remain local firmware constants so a malformed message cannot change safety limits.
+
+잘못된 메시지 하나가 안전 한계를 못 바꾸게 하려는 것이다. 임계값을 보내면 모르는 키로
+취급돼 **메시지 전체가 폐기된다.**
+
+### 페이로드 — 두 어휘를 모두 받는다 (`control_config.py:150` 실측)
+
+```python
+CONTROL_KEYS = ("temperature","ph","ammonia","waterLevel","feeder")   # 센서 어휘(legacy)
+PAYLOAD_KEYS = ("water","cooler","air","feeder")                      # 장치 어휘
+supported    = set(CONTROL_KEYS) | set(PAYLOAD_KEYS)
+```
+
+🔴 **거부되는 것은 "섞는 것" 뿐이다** — 한 페이로드에 `cooler` 와 `temperature` 를 같이 넣으면
+`"device and legacy auto-control keys cannot be mixed"` 로 `ValueError` 다.
+부분 발행은 지원된다 — `{"feeder": true}` 단독도 유효하고 기기가 병합해 플래시에 저장한다.
+
+### 발행자가 둘이다 (`S15P11E205-257`)
+
+| 발행자 | 페이로드 | 계기 |
+|---|---|---|
+| `TankSettingPublisher` | `{"autoControl":{temperature,ph,ammonia,waterLevel}}` | `PUT /tanks/{id}/devices` · `/settings` |
+| `FeedingSchedulePublisher` | `{"feeder": true\|false}` | `PUT /tanks/{id}/feeding` |
+
+둘 다 `retain=true` 로 같은 토픽에 쓴다. 각 메시지는 독립 파싱되므로 동작하지만
+**retained 값은 나중 발행 것이라 부분 상태다.**
+
+⚠️ 펌웨어 기본값이 **전부 켜짐**이다(`control_config.py:44-53`
+`"Hardware integration default: every supported policy is enabled"`).
+예전 "Safe first boot — 전부 꺼짐" 서술은 낡았다.
+
+⚠️ 발행 스위치 `MQTT_CONTROL_CONFIG_ENABLED` 가 `false` 면 저장은 되고 발행만 생략된다.
+EC2 는 2026-08-05 에 `true` 로 켰고 실브로커 ACL 에 `backend_e205` 의
+`control/config` write 가 있는 것을 직접 확인했다(거부 0건).
+
+
 백엔드는 **모니터링·알림** 담당.
 
 ## 급여량 단위
 
-**서보 모터 회전 시간(초)으로 발행한다.**
+**그램으로 발행한다.** 🔴 `S15P11E205-257` 에서 뒤집혔다 — 예전에는 백엔드가 초로 환산해 보냈다.
 
 ```
-사용자 입력 5g → feeding_schedule.amount_g (DB 는 그램)
-              ÷ actuator.feed_g_per_sec (백엔드가 실측·소유)
-              → durationSec → MQTT 발행
+사용자 입력 → tank_setting.feed_amount_g (DB 는 그램)
+           → targetGrams 로 그대로 MQTT 발행
+           → Pico 가 장치에 저장된 gramsPerSecond 로 ms 를 계산한다
 ```
-- **g↔초 변환은 백엔드 담당.** Pico 는 받은 초만큼 돌린다.
+- **g↔초 변환은 Pico 담당.** 백엔드는 그램만 넘긴다.
+- `actuator.feed_g_per_sec` 와 `FeedAmountConverter` 는 **쓰이지 않는다**(후자는 삭제됐다).
+  그 게이트가 계수 미입력을 이유로 수동 급여를 100% 거부하고 있었다.
 - 양쪽이 모두 보정하면 사료가 몇 배로 나온다. `config/calibration` 을 쓰지 않는 이유이기도 하다.
-- 계수를 바꾸면 **`config/feeder/schedules` 를 재발행해야 한다** — retained 목록은 옛 계수로 계산된 초 그대로 남아 있다.
+
+### 🔴 targetGrams 상한이 계약에 없다 — 벗어나면 조용히 전량 거부된다
+
+```
+API 검증   @DecimalMin("0.01") + @Digits(integer=4, fraction=2)  →  최대 9999.99 g 허용
+펌웨어     targetGrams ÷ gramsPerSecond(기본 0.20) → ms, 100~10000ms 강제
+           → 기본 보정값 기준 안전 구간은 0.02 g ~ 2.0 g
+```
+
+벗어나면 예외가 `scheduler.update()` 밖으로 나가 **항목 하나가 아니라 payload 전체가 거부된다.**
+이 토픽에는 ack 축이 없어 백엔드가 실패를 알 방법이 **전혀 없다** — REST 는 200, 기기는 옛 예약 유지다.
 
 ## ⚠️ 코드 주의 (BE)
 
@@ -181,7 +168,7 @@ frontend_e205_ro → commands/result 구독 → SUBACK 0  ← 허가
 2. 로컬 `mqtt-local` 왕복 테스트 — 발행 후 **실제로 도착하는지** 확인. ACL 누락을 사전 검출하는 **유일한** 방법
 
 ### 3. retain 규칙
-- **명령은 `retain=false`** — retain 을 걸면 재접속한 기기가 옛 `FEED_NOW` 를 다시 받아 **유령 급여**가 난다.
+- **명령은 `retain=false`** — retain 을 걸면 재접속한 기기가 옛 `{"action":"FEED"}` 를 다시 받아 **유령 급여**가 난다.
 - **예약·설정은 `retain=true` + 전체 목록** — 기기가 오프라인이었어도 재접속 시 최신 상태로 복원된다. 증분(diff)을 보내면 놓친 구간이 영영 어긋난다.
 
 ### 4. 발행 QoS 를 측정하려면 구독 QoS 를 1 로 줘야 한다
@@ -198,16 +185,42 @@ mosquitto_sub ... -q 1 -F "qos=%q retain=%r"   # ← -q 1 필수
 ### 5. QoS1 은 중복 수신된다
 멱등 처리 필수. **Publish 성공 ≠ 실행 성공** — 최종 판정은 `commands/result` 로만.
 
-## ⚠️ 미확정 (HW 회신 대기, 2026-07-29)
+## ✅ 급여 계약은 확정됐다 (2026-08-05, HW)
 
-- **payload 실물** — `commands/result` · `ack` · `state`, telemetry 의 `power[]` · `errors[]` · `connectivity{}`. **HW 가 정리 중.**
-- **`control/config` payload 스키마** — 백엔드가 어종별 임계값을 어떤 구조로 내려보낼지. 자동제어 4축 부분은 `ControlConfigMessage` 로 구현됐다(`S15P11E205-256` 이 형식 소유).
-- **`commands/result` 의 `status` 값 전체 집합** — DB ENUM 을 이걸로 정의하므로 추측 금지.
-- **예약 급여 결과 경로** — Pico 자체 실행분의 결과가 어느 토픽으로 오는지, `commandId` 자리에 무엇이 들어오는지.
-- **명령 중복 수신 방어 주체** — QoS1 재전송 시 Pico 가 `commandId` 로 거르는지. 안 거르면 사료가 두 번 나간다.
+정본은 `smartFishTank_HW/FEEDER_MQTT_CONTRACT.md` 다. 예전 미확정 항목이 어떻게 답을 받았는지
+대조해 둔다 — **되묻지 마라.**
+
+| 예전 질문 | 답 |
+|---|---|
+| `control/config` payload 스키마 | 임계값은 보내지 않는다. 두 어휘를 모두 받고 섞는 것만 거부한다 → [자동제어 분담](#자동제어-분담) |
+| `commands/result` 의 `status` 값 집합 | 🔴 `status` 가 아니다. `{"commandId": <문자열>, "success": <boolean>, "reason": <문자열>}` |
+| 예약 급여 결과 경로 | 🔴 **오지 않는다.** 결과는 수동 `FEED`·`STOP` 에만 발행된다. 예약 급여에는 확인 축이 없다 |
+| 명령 중복 수신 방어 주체 | Pico 가 `commandId` 로 거른다. 중복이면 `reason: COMMAND_ID_ALREADY_PROCESSED` |
+| `commandId` 타입 | 🔴 정수가 아니라 **문자열**이다. 지금 `feed-{DB id}` 로 발행한다 |
+| `ai` vs `vision` | `ai` 로 확정. 실측 payload 는 `{tankId, detectedAt, activityLevel, abnormalBehavior, model, correlationId}` |
+
+### 🔴 `abnormalBehavior` 는 boolean 이 아니다 (2026-08-05 AI 파트 합의)
+
+```
+'LOW'     저활동 — 폐사·질병 의심
+'HIGH'    과활동 — 스트레스 의심
+'NORMAL'  이상 없음
+ null     모른다
+```
+
+`ai/` 저장소 코드(`schemas.py` 의 `abnormal_behavior: bool`)는 아직 갱신되지 않았다 —
+**코드가 합의를 따라오지 못한 상태이므로 그 코드를 정본으로 삼지 마라.**
+
+## ⚠️ 아직 미확정
+
+- **payload 실물** — `ack` · `state`, telemetry 의 `power[]` · `errors[]` · `connectivity{}`.
+  단 이 토픽들은 ACL 에도 없어 지금 쓸 수 없다.
 - **retained 예약 재수신 시 지나간 예약 재실행 여부.**
-- **`ai` vs `vision`**: ACL 은 `smartfishtank/e205/ai`. Jetson 실제 발행 토픽 확인 필요. `ai`/`heartbeat` 의 QoS·retain 도 미명시.
-- **식별자 `e205`**: 팀 코드인지 어항 식별자인지. payload 의 `aquariumId` 도 `"e205"` 라 개념이 겹친다. 멀티 어항 확장 시 재합의.
+- **수위 접점 두 개의 실측 높이(cm)** — 염도를 이 높이로 역산하는데 우리 임시값(위 16.5 · 아래 12.0)이다.
+  접점 **의미**는 확정됐다 — `tankNormal`(GP8)이 위, `tankAbnormal`(GP9)이 아래, `true` 가 물에 닿음.
+- **식별자 `e205`**: 팀 코드인지 어항 식별자인지. payload 의 `aquariumId` 도 `"e205"` 라 개념이 겹친다.
+  🔴 토픽에 어항 식별자가 없어 **어항이 2대가 되면 마지막 저장이 전체를 덮어쓴다**
+  (`config/feeder/schedules`·`control/config` 둘 다).
 
 ## 로컬 ACL 재현
 `infra/mosquitto/setup-local-broker.sh` 실행 → `acl` + 로컬 더미 비번으로 `mqtt-local` 기동.
