@@ -56,6 +56,9 @@ const styles = StyleSheet.create({
 
   label: {
     fontSize: 10,
+    // 장치 이름이 이 칸의 핵심이다. 10px 로 작은 자리라 Regular 로는 ON/OFF(Bold)
+    // 보다 뒤로 물러나 보였다 — 무엇을 켜고 끄는지가 먼저 읽혀야 한다.
+    fontFamily: "Pretendard-Bold",
   },
 
   sub: {
