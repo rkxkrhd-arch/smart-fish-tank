@@ -2,6 +2,9 @@ package com.smartfishtank.control.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartfishtank.alert.domain.Alert;
+import com.smartfishtank.alert.domain.Stage;
+import com.smartfishtank.alert.service.AlertRecorder;
 import com.smartfishtank.control.dto.CommandResultPayload;
 import com.smartfishtank.control.entity.Actuator;
 import com.smartfishtank.control.entity.ActuatorState;
@@ -10,6 +13,7 @@ import com.smartfishtank.control.repository.ActuatorRepository;
 import com.smartfishtank.notification.dto.AlertMessage;
 import com.smartfishtank.notification.dto.AlertNotification;
 import com.smartfishtank.notification.entity.NotificationType;
+import com.smartfishtank.notification.entity.PushType;
 import com.smartfishtank.notification.entity.Severity;
 import com.smartfishtank.notification.service.AlertMessageFactory;
 import com.smartfishtank.notification.service.AlertNotifier;
@@ -23,6 +27,7 @@ import java.time.ZoneId;
 import java.time.ZoneOffset;
 import java.time.ZonedDateTime;
 import java.time.format.DateTimeFormatter;
+import java.time.temporal.ChronoUnit;
 import java.util.Optional;
 
 /**
@@ -74,6 +79,15 @@ public class FeederInboundService {
     private final AlertNotifier alertNotifier;
 
     /**
+     * {@code alert} 행과 배달 행을 만든다. <b>알림함에 남기는 유일한 경로다</b>
+     * ({@code S15P11E205-271}).
+     *
+     * <p>트랜잭션 경계가 이 빈 안쪽에 있어서, 이 클래스가 무트랜잭션인 채로도
+     * "저장과 배달이 함께 커밋" 이 지켜진다({@code AlertRecorder} javadoc).
+     */
+    private final AlertRecorder alertRecorder;
+
+    /**
      * {@code commands/result} — 급여 실행 결과 1건. <b>사용자에게 푸시하고 장치 상태를 되돌린다.</b>
      *
      * <h2>🔴 이력을 적재하지 않는다 (S15P11E205-249)</h2>
@@ -123,18 +137,39 @@ public class FeederInboundService {
     }
 
     /**
-     * 급여 결과를 어항 구성원에게 푸시한다.
+     * 급여 결과를 <b>알림함에 남기고</b> 어항 구성원에게 푸시한다.
      *
-     * <p>부품은 전부 이미 있었고 <b>부르는 코드만 없었다</b>({@code S15P11E205-249} 확인) —
-     * {@code AlertMessageFactory.fed}·{@code NotificationType.FEEDING_DONE}/{@code FEEDING_FAILED}·
-     * {@code PushType.FEEDING}·{@code user_notification_setting.feeding} 컬럼·
-     * {@code AlertNotifier.notifyTankMembers} 가 모두 준비돼 있었다.
+     * <h2>🔴 2026-08-05 — 여태 알림함에 안 남았다 (S15P11E205-271)</h2>
      *
-     * <p>{@code alertId} 는 {@code null} 이다 — 급여는 {@code alert} 행을 만들지 않는다.
-     * 앱이 알림을 탭했을 때 상세로 갈 대상이 없으므로 FE 는 이 경우 알림함으로 보내야 한다.
+     * <p>{@code notifyTankMembers} 로 <b>푸시만</b> 보내고 {@code alert} 행을 만들지 않았다.
+     * 그래서 배너는 뜨는데 <b>알림함의 급여 탭이 늘 비어 있었고</b>, 배너를 탭하면 목록으로
+     * 가는데 거기 아무것도 없었다. 목록·배지·필터탭이 전부 {@code alert} 테이블에서 온다.
      *
-     * <p>시각은 <b>백엔드 수신 시각(KST)</b>을 쓴다. {@code payload.finishedAt()} 을 쓰지 않는 이유는
+     * <p>{@code AlertType.FEEDING} 과 {@code AlertTypeResolver} 의 양방향 매핑은 처음부터
+     * 있었다. 만드는 코드만 없었다 — {@link Alert#feeding} 이 그 자리다.
+     *
+     * <h2>부작용의 순서를 지킨다</h2>
+     *
+     * <pre>
+     * ① 기록 + 배달   alertRecorder.record — 한 트랜잭션
+     * ② 발송          notifyDelivered.  <b>①이 커밋된 뒤</b>여야 대상이 잡힌다
+     * </pre>
+     *
+     * <p>🔴 {@code notifyTankMembers} 가 아니라 {@code notifyDelivered} 를 쓴다. 대상을 배달
+     * 행에서 뽑아야 <b>목록에 보이는 사람과 푸시를 받는 사람이 같아진다</b> — 두 경로가 각자
+     * 설정을 해석하면 "푸시는 왔는데 목록에 없다" 가 생긴다({@code AlertPipeline} 과 같은 규율).
+     *
+     * <p>🔴 <b>이 클래스에 {@code @Transactional} 을 붙이면 안 된다</b>(클래스 javadoc).
+     * 트랜잭션 경계는 {@code AlertRecorder.record} 안쪽에 있고, 그래서 여기서 예외를 삼켜도
+     * 콜백 스레드로 새어 나가지 않는다.
+     *
+     * <p>시각은 <b>백엔드 수신 시각</b>을 쓴다. {@code payload.finishedAt()} 을 쓰지 않는 이유는
      * 기기 시계가 약 9시간 어긋나 있기 때문이다({@code MqttTopics#telemetry} 실측 기록).
+     * 문구에 넣는 시각만 KST 이고 저장은 UTC 다 — 다른 테이블과 기준을 맞춘다.
+     *
+     * <p>⚠️ 밀리초로 자른다. {@code alert.triggered_at} 이 {@code DATETIME(3)} 이라
+     * 자르지 않으면 payload 에는 나노초가 나가고 DB 는 반올림해 두 값이 어긋난다
+     * ({@code AlertPipeline} 이 같은 이유로 같은 처리를 한다).
      */
     private void notifyFeedResult(boolean success, CommandResultPayload payload) {
         try {
@@ -143,8 +178,22 @@ public class FeederInboundService {
                     ? AlertMessageFactory.fed(timeText)
                     : new AlertMessage("급여 실패", timeText + " 급여가 정상적으로 끝나지 않았어요.");
 
-            alertNotifier.notifyTankMembers(AlertNotification.builder()
+            LocalDateTime triggeredAt = LocalDateTime.now(ZoneOffset.UTC)
+                    .truncatedTo(ChronoUnit.MILLIS);
+
+            // ① 기록 + 배달. 급여 알림을 끈 사람에게는 배달 행이 생기지 않고,
+            //    그래서 목록에도 배지에도 안 잡힌다(PushType.FEEDING 은 userConfigurable 이다).
+            Alert saved = alertRecorder.record(Alert.feeding(
+                    TANK_ID,
+                    success ? Severity.INFO : Severity.WARNING,
+                    success ? Stage.NORMAL : Stage.CAUTION,
+                    message.body(),
+                    triggeredAt), PushType.FEEDING);
+
+            // ② 발송. alertId 를 실어야 앱이 알림을 탭했을 때 그 건으로 갈 수 있다.
+            alertNotifier.notifyDelivered(AlertNotification.builder()
                     .tankId(TANK_ID)
+                    .alertId(saved.getAlertId())
                     .type(success ? NotificationType.FEEDING_DONE : NotificationType.FEEDING_FAILED)
                     .severity(success ? Severity.INFO : Severity.WARNING)
                     .triggeredAt(Instant.now())
