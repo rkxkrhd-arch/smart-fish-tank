@@ -4,12 +4,12 @@ import {
   ActivityIndicator,
   Alert,
   StyleSheet,
-  TextInput,
   TouchableOpacity,
   View,
 } from "react-native";
 
 import { ControlRow } from "@/components/manual-control/control-row";
+import { NumberInputModal } from "@/components/manual-control/number-input-modal";
 import { TimePickerModal } from "@/components/manual-control/time-picker-modal";
 import { Text } from "@/components/text";
 import {
@@ -50,6 +50,7 @@ export function FeedSection({
   const [amount, setAmount] = useState(INITIAL_FEED_AMOUNT);
   const [feedTime, setFeedTime] = useState(INITIAL_FEED_TIME);
   const [showTimePicker, setShowTimePicker] = useState(false);
+  const [showAmountInput, setShowAmountInput] = useState(false);
 
   /** 급여 명령이 날아가 있는 동안 버튼을 잠근다. 연타로 사료가 두 번 나가는 걸 막는다. */
   const [sending, setSending] = useState(false);
@@ -91,7 +92,13 @@ export function FeedSection({
     if (savedFeedTime !== null) setFeedTime(parseFeedTime(savedFeedTime));
   }, [savedFeedTime]);
 
-  /** 입력칸을 읽고 검사한다. 잘못된 값이면 안내하고 null 을 준다. */
+  /**
+   * 급여량을 읽고 검사한다. 잘못된 값이면 안내하고 null 을 준다.
+   *
+   * 값이 시트를 거쳐 들어오면서(`NumberInputModal` 의 `validate`) 여기까지 잘못된 값이
+   * 올라오는 길은 사실상 없다. 그래도 남겨둔다 — 서버로 나가기 직전의 마지막 관문이고,
+   * 나중에 값을 넣는 길이 하나 더 생겼을 때 조용히 통과하면 안 된다.
+   */
   function readAmount(): number | null {
     const value = parseFeedAmount(amount);
     if (value === null) {
@@ -202,20 +209,36 @@ export function FeedSection({
     <>
       <View style={styles.card}>
         <ControlRow icon="nutrition-outline" label="급여량">
-          <View style={styles.amountBox}>
-            <TextInput
-              style={styles.amountInput}
-              value={amount}
-              keyboardType="decimal-pad"
-              maxLength={7}
-              // 타이핑은 아무것도 쓰지 않는다. 자기 저장 중에만 막는다 —
-              // 토글 요청 때문에 입력칸이 잠기면 이유를 알 수 없다.
-              editable={!savingHere}
-              onChangeText={setAmount}
-            />
+          {/* 값은 시트에서 친다. 카드 안에서 바로 치면 키보드가 이 줄을 덮는다
+              (`NumberInputModal` 주석). 자기 저장 중에만 막는다 — 토글 요청 때문에
+              입력칸이 잠기면 이유를 알 수 없다. */}
+          <TouchableOpacity
+            style={styles.amountBox}
+            activeOpacity={0.7}
+            disabled={savingHere}
+            onPress={() => setShowAmountInput(true)}
+          >
+            <Text style={styles.amountValue}>{amount}</Text>
             <Text style={styles.amountUnit}>g</Text>
-          </View>
+            <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
+          </TouchableOpacity>
         </ControlRow>
+
+        <NumberInputModal
+          visible={showAmountInput}
+          title="급여량"
+          hint={`${FEED_AMOUNT_MIN_G} ~ ${FEED_AMOUNT_MAX_G} 사이, 소수점 두 자리까지`}
+          unit="g"
+          value={amount}
+          maxLength={7}
+          validate={(text) =>
+            parseFeedAmount(text) === null
+              ? `${FEED_AMOUNT_MIN_G} ~ ${FEED_AMOUNT_MAX_G} 사이의 숫자로, 소수점 두 자리까지 입력해주세요.`
+              : null
+          }
+          onConfirm={setAmount}
+          onClose={() => setShowAmountInput(false)}
+        />
 
         <View style={styles.divider} />
 
@@ -367,11 +390,10 @@ const styles = StyleSheet.create({
     paddingVertical: 8,
   },
 
-  amountInput: {
+  amountValue: {
     fontSize: 14,
     fontFamily: "Pretendard-SemiBold",
     color: colors.text,
-    padding: 0,
     minWidth: 48,
     textAlign: "right",
   },
