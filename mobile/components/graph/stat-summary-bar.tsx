@@ -59,14 +59,17 @@ const styles = StyleSheet.create({
     backgroundColor: colors.border,
   },
 
+  // 라벨도 검정 볼드다. 값과 위계는 글자 크기(11 vs 15)로만 준다 —
+  // 회색으로 흐려 놓으면 무엇의 값인지 읽는 데 시간이 걸린다.
   label: {
     fontSize: 11,
-    color: colors.textMuted,
+    fontFamily: "Pretendard-Bold",
+    color: colors.text,
   },
 
   value: {
     fontSize: 15,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.text,
   },
 });

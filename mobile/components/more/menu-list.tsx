@@ -68,7 +68,7 @@ const styles = StyleSheet.create({
 
   label: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.aiSummaryText,
     flex: 1,
   },

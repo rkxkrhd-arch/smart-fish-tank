@@ -14,7 +14,7 @@ import {
   getAmmoniaStage,
   getPhStage,
   getTempStage,
-  stageIconStyle,
+  stageColors,
 } from "@/constants/telemetry-status";
 import { useDeviceControl } from "@/hooks/use-device-control";
 import { useFeedingSetting } from "@/hooks/use-feeding-setting";
@@ -144,7 +144,7 @@ export default function Index() {
       unit: temp === null ? "" : "°C",
       stage: tempStage,
       icon: "thermometer-outline",
-      ...stageIconStyle(tempStage),
+      ...stageColors(tempStage),
     },
 
     {
@@ -154,7 +154,7 @@ export default function Index() {
       unit: "",
       stage: phStage,
       icon: "flask-outline",
-      ...stageIconStyle(phStage),
+      ...stageColors(phStage),
     },
 
     {
@@ -164,7 +164,7 @@ export default function Index() {
       unit: "",
       stage: ammoniaStage,
       icon: "shield-checkmark-outline",
-      ...stageIconStyle(ammoniaStage),
+      ...stageColors(ammoniaStage),
     },
 
     {
@@ -178,7 +178,7 @@ export default function Index() {
       unit: salinity === null ? "" : "SG",
       stage: salinityStage,
       icon: "layers-outline",
-      ...stageIconStyle(salinityStage),
+      ...stageColors(salinityStage),
     },
   ];
 
@@ -275,16 +275,18 @@ const styles = StyleSheet.create({
     marginBottom: 10,
   },
 
+  // 안내 문구를 제목보다 아래로 떨어뜨린다. baseline 정렬이면 두 글자가 같은 선에
+  // 놓여 제목과 같은 위계로 읽힌다 — 아래쪽 정렬로 바꾸고 음수 여백으로 더 내린다.
   sectionRow: {
     flexDirection: "row",
-    alignItems: "baseline",
+    alignItems: "flex-end",
     justifyContent: "space-between",
     marginBottom: 10,
   },
 
   sectionTitle: {
     fontSize: 13,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.text,
   },
 
@@ -292,6 +294,7 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: "Pretendard-Medium",
     color: colors.textMuted,
+    marginBottom: -3,
   },
 
   deviceRow: {

@@ -1,8 +1,14 @@
-import { ScrollView, StyleSheet, TouchableOpacity } from "react-native";
+import { StyleSheet } from "react-native";
 
-import { Text } from "@/components/text";
-import { colors } from "@/constants/theme";
+import { TabBar } from "@/components/tab-bar";
 
+/**
+ * 알림 카테고리 필터 탭(전체·수온·pH·…).
+ *
+ * 모양은 공통 {@link TabBar} 가 정한다 — 그래프 탭과 같은 언어
+ * (선택 = 검은 배경 + 흰 글자)를 쓰기 위해서다(S15P11E205-275).
+ * 탭 수가 화면 폭보다 많아질 수 있는 곳이라 가로 스크롤을 쓴다.
+ */
 export function NotificationCategoryTabs<T extends string>({
   tabs,
   active,
@@ -13,65 +19,18 @@ export function NotificationCategoryTabs<T extends string>({
   onChange: (id: T) => void;
 }) {
   return (
-    <ScrollView
-      horizontal
-      showsHorizontalScrollIndicator={false}
-      // 🔴 세로 flex 컨테이너 안에 놓이면 ScrollView 가 남는 높이를 전부 가져간다.
-      //    그러면 탭 알약이 화면 끝까지 늘어난다. 내용 높이만 쓰도록 못박는다.
-      style={styles.scroll}
-      contentContainerStyle={styles.row}
-    >
-      {tabs.map((tab) => {
-        const focused = tab.id === active;
-        return (
-          <TouchableOpacity
-            key={tab.id}
-            style={[styles.tab, focused && styles.tabActive]}
-            onPress={() => onChange(tab.id)}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.label, focused && styles.labelActive]}>
-              {tab.label}
-            </Text>
-          </TouchableOpacity>
-        );
-      })}
-    </ScrollView>
+    <TabBar
+      tabs={tabs}
+      active={active}
+      onChange={onChange}
+      scrollable
+      style={styles.tabs}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  scroll: {
-    flexGrow: 0,
-  },
-
-  row: {
-    flexDirection: "row",
-    // 가로 배치라 교차축이 세로다. 기본값 stretch 로 두면 알약이
-    // 줄 높이에 맞춰 늘어난다.
-    alignItems: "center",
-    gap: 8,
-    paddingBottom: 12,
-  },
-
-  tab: {
-    paddingHorizontal: 14,
-    paddingVertical: 7,
-    borderRadius: 16,
-    backgroundColor: colors.offTint,
-  },
-
-  tabActive: {
-    backgroundColor: colors.iconDark,
-  },
-
-  label: {
-    fontSize: 12,
-    fontFamily: "Pretendard-SemiBold",
-    color: colors.iconDark,
-  },
-
-  labelActive: {
-    color: colors.white,
+  tabs: {
+    marginBottom: 12,
   },
 });

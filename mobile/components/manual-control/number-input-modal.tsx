@@ -252,7 +252,7 @@ const styles = StyleSheet.create({
 
   error: {
     fontSize: 12,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.nh3Danger,
     marginTop: 8,
   },
@@ -279,7 +279,7 @@ const styles = StyleSheet.create({
 
   cancelBtnText: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.textSubtle,
   },
 
@@ -289,7 +289,7 @@ const styles = StyleSheet.create({
 
   confirmBtnText: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.white,
   },
 });

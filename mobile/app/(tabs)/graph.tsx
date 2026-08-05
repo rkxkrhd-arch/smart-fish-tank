@@ -242,8 +242,10 @@ export default function GraphScreen() {
 
       <StatSummaryBar items={statItems} />
 
+      {/* 높이는 여기서 고정한다(차트가 요약 도착에 밀리지 않게). 넘치는 글은
+          카드 안에서 스크롤된다 — 이 화면 자체는 스크롤되지 않는다. */}
       <View style={{ height: AI_SUMMARY_MAX_HEIGHT }}>
-        <AiSummaryCard text={aiSummary} />
+        <AiSummaryCard text={aiSummary} scrollable />
       </View>
     </View>
   );
@@ -266,7 +268,7 @@ const styles = StyleSheet.create({
 
   chartTitle: {
     fontSize: 15,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.text,
   },
 

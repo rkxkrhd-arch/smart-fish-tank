@@ -52,6 +52,11 @@ const styles = StyleSheet.create({
     flexDirection: "row",
     alignItems: "center",
     gap: 6,
+
+    // 제목과 같은 줄에 오지만 눈높이는 한 단 아래다 — 제목의 무게를 뺏지 않으려고
+    // 살짝 내려 앉힌다. `position: relative` + `top` 이라 옆 요소 배치는 안 밀린다.
+    position: "relative",
+    top: 4,
   },
 
   label: {

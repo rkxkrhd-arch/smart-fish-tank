@@ -257,7 +257,7 @@ const styles = StyleSheet.create({
 
   bannerBtnText: {
     fontSize: 12,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.white,
   },
 
@@ -301,7 +301,7 @@ const styles = StyleSheet.create({
   label: {
     flex: 1,
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.iconDark,
   },
 });

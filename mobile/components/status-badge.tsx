@@ -32,6 +32,8 @@ const styles = StyleSheet.create({
 
   text: {
     fontSize: 10,
-    fontFamily: "Pretendard-SemiBold",
+    // 상태 글자는 색과 함께 등급을 말하는 유일한 문자 단서다. 10px 로 작아서
+    // Bold 여야 옆 라벨(Bold 14px)에 눌리지 않는다.
+    fontFamily: "Pretendard-Bold",
   },
 });

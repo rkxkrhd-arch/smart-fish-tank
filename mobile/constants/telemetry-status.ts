@@ -104,7 +104,11 @@ export function getAmmoniaStage(level: AmmoniaLevel | null): AlertStage | null {
 }
 
 /**
- * 등급 → 아이콘 배경·색.
+ * 등급 → 화면 색 한 쌍.
+ *
+ * 홈 카드는 이 두 색만 쓴다 — 연한 `tint` 는 아이콘 뒤 배경, 진한 `accent` 는
+ * 아이콘·라벨 글자·카드 테두리에 함께 쓴다. 한 칸 안에서 색이 갈리지 않게
+ * **한 번만 조회해서 나눠 쓴다**.
  *
  * 🔴 **모르는 값이 와도 죽지 않는다.** 예전에는 `ALERT_STAGE_STYLE[stage]` 결과를 그대로
  *    썼는데, 서버가 우리가 모르는 등급을 하나 추가하거나 필드를 빼면 `undefined` 가 나와
@@ -113,10 +117,10 @@ export function getAmmoniaStage(level: AmmoniaLevel | null): AlertStage | null {
  *
  * @param stage `null`·`undefined`·모르는 문자열이면 전부 "모름" 으로 본다
  */
-export function stageIconStyle(stage: AlertStage | null | undefined): {
-  iconBg: string;
-  iconColor: string;
+export function stageColors(stage: AlertStage | null | undefined): {
+  stageTint: string;
+  stageAccent: string;
 } {
   const style = (stage != null && ALERT_STAGE_STYLE[stage]) || UNKNOWN_STAGE_STYLE;
-  return { iconBg: style.tint, iconColor: style.accent };
+  return { stageTint: style.tint, stageAccent: style.accent };
 }

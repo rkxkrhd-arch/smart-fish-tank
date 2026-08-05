@@ -367,7 +367,7 @@ const styles = StyleSheet.create({
 
   amountValue: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.text,
     minWidth: 48,
     textAlign: "right",
@@ -397,7 +397,7 @@ const styles = StyleSheet.create({
 
   timeBtnText: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.text,
   },
 
@@ -415,7 +415,7 @@ const styles = StyleSheet.create({
 
   saveBtnText: {
     fontSize: 13,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.white,
   },
 
@@ -431,7 +431,7 @@ const styles = StyleSheet.create({
 
   feedNowBtnText: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.onBorder,
   },
 
