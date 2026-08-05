@@ -1,6 +1,7 @@
 import { useWindowDimensions, View } from "react-native";
 import { BarChart } from "react-native-gifted-charts";
 
+import { PointTooltip, TOOLTIP_WIDTH } from "@/components/graph/point-tooltip";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
 import { ChartPoint } from "@/constants/graph-mock";
@@ -28,6 +29,8 @@ export function ActivityBarChart({
   const data = points.map((p) => ({
     value: p.value,
     label: p.label,
+    // 툴팁이 최고·최저를 꺼내 쓸 원본. 근거는 TrendLineChart 의 같은 줄과 같다.
+    point: p,
     frontColor: colors.chartLine,
     topLabelComponent: p.isAnchor
       ? () => (
@@ -74,6 +77,25 @@ export function ActivityBarChart({
       scrollToEnd
       showScrollIndicator
       nestedScrollEnabled
+      /** 짚으면 그 칸의 최고·평균·최저. 규칙은 {@link TrendLineChart} 와 같다. */
+      pointerConfig={{
+        pointerStripHeight: plotHeight,
+        pointerStripColor: colors.border,
+        pointerStripWidth: 1,
+        pointerColor: colors.chartLine,
+        radius: 4,
+        pointerLabelWidth: TOOLTIP_WIDTH,
+        pointerLabelHeight: 62,
+        shiftPointerLabelY: -8,
+        autoAdjustPointerLabelPosition: true,
+        persistPointer: false,
+        pointerLabelComponent: (items: { point?: ChartPoint }[]) => {
+          const point = items?.[0]?.point;
+          if (!point) return null;
+          // 활동량은 정수다. 소수를 붙이면 0.01 단위로 측정되는 값처럼 보인다.
+          return <PointTooltip point={point} unit="%" digits={0} />;
+        },
+      }}
     />
   );
 }
