@@ -118,8 +118,10 @@ async function refreshGraph(): Promise<void> {
     return;
   }
 
-  // 활동량은 아직 화면에 안 붙였다. 받아둘 이유가 없어 뺀다.
-  const metrics: GraphMetric[] = ["TEMPERATURE", "PH", "AMMONIA"];
+  // 🔴 활동량을 넣었다 (S15P11E205-273). vision_result 가 아직 0행이라 빈 응답이 오지만,
+  //    빼 두면 화면이 활동량 탭에서 영원히 캐시 미스가 되어 "표시할 데이터가 없어요" 와
+  //    "아직 안 받아왔다" 를 구별할 수 없다. 응답이 작아 왕복 두 번이 늘어도 부담이 없다.
+  const metrics: GraphMetric[] = ["TEMPERATURE", "PH", "AMMONIA", "ACTIVITY"];
   const intervals: GraphInterval[] = ["HOUR", "DAY"];
 
   const [histories, summaries] = await Promise.all([
