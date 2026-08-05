@@ -65,13 +65,43 @@ public record AutoControlSettings(
 ) {
 
     /**
-     * 설정 행이 없는 어항의 기본값 — 전부 꺼짐.
+     * 설정 행이 없는 어항의 기본값 — <b>전부 켜짐</b>.
      *
-     * <p>{@code control_config.py} 의 {@code DEFAULT_AUTO_CONTROL}("Safe first boot") 과
-     * 마이그레이션 컬럼 기본값과 같은 값이다.
-     * 세 곳이 같은 규칙("설정한 적 없음 = 꺼짐")을 말해야 한다.
+     * <h2>🔴 2026-08-05 에 꺼짐에서 켜짐으로 뒤집었다 (S15P11E205-245)</h2>
+     *
+     * <p>세 곳이 같은 규칙을 말해야 한다는 원칙은 그대로고, <b>그 규칙이 바뀌었다.</b>
+     * 이제 셋 다 "설정한 적 없음 = 켜짐" 이다.
+     *
+     * <pre>
+     * control_config.py:47                DEFAULT_AUTO_CONTROL 넷 다 True   ← 펌웨어가 먼저 뒤집혔다
+     * V20260807_245                       네 컬럼 SET DEFAULT 1
+     * 이 메서드                            allOn()
+     * </pre>
+     *
+     * <p>펌웨어 주석이 근거를 말한다 — {@code "Hardware integration default: every supported
+     * policy is enabled."} 전에는 넷 다 {@code False}("Safe first boot")였고,
+     * 이 폴백과 {@code V20260803_229} 의 {@code DEFAULT FALSE} 가 그 값을 따라간 것이었다.
+     *
+     * <h2>왜 "행이 없으니 보수적으로 꺼짐" 이 아닌가</h2>
+     *
+     * <p><b>행이 없을 때 실제로 벌어지는 일이 "전부 켜짐" 이기 때문이다.</b>
+     * 설정 행이 없으면 {@link TankSettingService#updateSettings} 가 불린 적이 없다는 뜻이고,
+     * 그러면 {@link TankSettingPublisher} 가 {@code control/config} 를 발행한 적도 없다.
+     * 기기는 아무 설정도 받지 못한 채 자기 {@code DEFAULT_AUTO_CONTROL}(전부 True)로 돈다.
+     * 여기서 {@code false} 를 돌려주면 <b>실제로 돌고 있는 장치를 꺼져 있다고 화면에 쓰는 것</b>이다.
+     * 사용자가 그걸 믿고 수온을 직접 관리하려 들면 그게 사고다 — 보수적인 쪽은 오히려 켜짐이다.
+     *
+     * <p>또한 이 값이 <b>제어를 막는 게이트가 아니다.</b> 쓰이는 곳은 두 군데인데
+     * {@code GET /tanks/{id}/settings} 응답과 {@code DeviceControlService.get} 의
+     * {@code autoEnabled} 표시뿐이다. 수동 제어를 거부하는 분기에는 들어가지 않으므로
+     * 이 변경으로 제어 동작이 달라지는 경로는 없다.
+     *
+     * <p>⚠️ 온보딩이 염도를 받으면 행을 만들고, 그 행은 이제 DEFAULT 1 로 생긴다
+     * ({@code OnboardingRepository.insertTankSetting} 이 네 컬럼을 명시하지 않는다).
+     * 그래서 이 폴백을 타는 경우는 <b>염도를 건너뛴 어항</b>뿐이다 — 실무 빈도는 낮다.
+     * 값을 어느 쪽으로 두느냐보다 <b>세 곳이 어긋나지 않는 것</b>이 이 메서드의 목적이다.
      */
-    public static AutoControlSettings allOff() {
-        return new AutoControlSettings(false, false, false);
+    public static AutoControlSettings allOn() {
+        return new AutoControlSettings(true, true, true);
     }
 }
