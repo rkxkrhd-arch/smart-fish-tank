@@ -18,6 +18,7 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
@@ -121,9 +122,9 @@ public class SensorQueryService {
     }
 
     /**
-     * 최신 수위 행 → 수위 상태. 염도 칸의 {@code levelState} 가 여기서 나온다.
+     * 최신 수위 행 → 수위 등급. <b>수위·염도 두 칸의 {@code stage} 가 여기서 나온다.</b>
      *
-     * <p>염도 행에는 상태가 안 적혀 있다({@code status='DERIVED'}). 되찾는 유일한 길이
+     * <p>염도 행에는 등급이 안 적혀 있다({@code status='DERIVED'}). 되찾는 유일한 길이
      * 같은 telemetry 가 만든 수위 행의 코드이고, 그 왕복은 {@code TankLevelState} 가 소유한다.
      *
      * <p>⚠️ 두 행이 <b>같은 메시지에서 왔다고 보장할 수는 없다.</b> 센서별로 각각 최신
@@ -150,15 +151,6 @@ public class SensorQueryService {
         long skewSeconds = Duration.between(r.getReceivedAt(), r.getMeasuredAt()).getSeconds();
 
         SensorType sensorType = SensorType.valueOf(r.getSensorType());
-        ThresholdBand band = bands.get(sensorType);
-
-        // 염도만 값과 상태를 함께 들고 다니는 타입을 거친다(SalinityEstimate).
-        // 판정을 여기서 직접 하지 않는 이유는 그 타입의 javadoc 에 있다 — 호출자가 각자
-        // 붙이면 그중 하나는 반드시 다른 임계값을 쓴다.
-        boolean salinity = sensorType == SensorType.SALINITY;
-        SalinityEstimate estimate = salinity
-                ? SalinityEstimate.of(r.getValue(), levelState, band)
-                : null;
 
         return new SensorLatestResponse.Item(
                 sensorType,
@@ -170,18 +162,37 @@ public class SensorQueryService {
                 ageSeconds,
                 ageSeconds > staleThresholdSeconds,
                 skewSeconds,
-                salinity ? estimate.stage() : stageOf(band, r.getValue()),
-                salinity ? estimate.levelState() : null
+                stageOf(sensorType, r.getValue(), bands, levelState),
+                sensorType == SensorType.SALINITY ? levelState : null
         );
     }
 
     /**
-     * 구간이 있으면 등급, 없으면 {@code null}.
+     * 이 센서의 표시 등급. 판정 기준이 없으면 {@code null} 이다.
      *
-     * <p>{@code null} 이 나오는 센서가 넷이다 — 수위·보충통(구간 개념이 없다), 암모니아
-     * (등급이 {@code status} 칸에 이름 그대로 있다), 그리고 어종이 0행인 어항의 모든 센서.
+     * <h2>🔴 수위와 염도는 <b>같은 등급</b>을 받는다 (S15P11E205-258)</h2>
+     *
+     * <p>염도는 수위에서 역산한 값이라({@code SalinityCalculator}) 원인이 하나다. 그런데 등급을
+     * 각자 계산하면 <b>한 사건에 화면이 두 등급을 말한다</b> — 수위 {@code CAUTION} 구간의
+     * 염도 35.3853 ppt 는 도감 여유폭 상한 35.20 을 넘어 "위험" 으로 나온다.
+     * 그래서 염도 등급도 {@code TankLevelState.stage()} 에서 가져온다({@link SalinityEstimate}).
+     *
+     * <p>{@code null} 이 나오는 경우가 셋이다.
+     * <pre>
+     * 보충통          어항 수위가 아니라 보충통 잔량이라 어항 등급과 무관하다
+     * 암모니아        등급이 {@code status} 칸에 이름 그대로 있어 한 번 더 접을 이유가 없다
+     * 어종 0행        수온·pH 는 도감이 없으면 판정 기준이 없다 — 수위·염도는 영향받지 않는다
+     * </pre>
      */
-    private Stage stageOf(ThresholdBand band, java.math.BigDecimal value) {
+    private Stage stageOf(SensorType sensorType, BigDecimal value,
+                          Map<SensorType, ThresholdBand> bands, TankLevelState levelState) {
+
+        // 수위와 염도는 물리 등급이 정본이다. 도감을 보지 않으므로 어종이 0행이어도 등급이 나온다.
+        if (sensorType == SensorType.WATER_LEVEL || sensorType == SensorType.SALINITY) {
+            return levelState == null ? null : levelState.stage();
+        }
+
+        ThresholdBand band = bands.get(sensorType);
         return band == null || value == null ? null : Stage.of(band.classify(value));
     }
 

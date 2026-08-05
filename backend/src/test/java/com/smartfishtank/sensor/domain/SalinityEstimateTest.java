@@ -12,12 +12,18 @@ import org.junit.jupiter.params.provider.CsvSource;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * 추정 염도에 <b>판정 결과({@code stage})가 함께 붙는지</b>를 본다.
+ * 추정 염도에 <b>등급({@code stage})이 함께 붙는지</b>를 본다.
  *
  * <p>왜 값만으로 부족한가 — 앱은 {@code SALINITY_BAND} 를 SG 로 갖고 있고 그건 5단계다.
- * 그런데 우리 값은 접점이 두 개뿐이라 <b>세 구간짜리 계단</b>이다. {@code stage} 를 안 주면
- * 앱이 세 구간짜리 추정치를 5단계 밴드에 밀어넣게 되고, 그 순간 앱과 서버가 서로 다른
- * 임계값을 갖는다. 임계값 정본은 백엔드다.
+ * 그런데 우리 값은 접점이 두 개뿐이라 <b>세 등급짜리 계단</b>이다. {@code stage} 를 안 주면
+ * 앱이 세 등급짜리 추정치를 5단계 밴드에 밀어넣게 되고, 그 순간 앱과 서버가 서로 다른
+ * 기준을 갖는다. 등급 정본은 백엔드다.
+ *
+ * <h2>🔴 2026-08-05 판정 축이 바뀌었다 (S15P11E205-258)</h2>
+ *
+ * <p>{@code stage} 가 도감 범위({@link ThresholdBand})가 아니라 <b>수위 등급</b>에서 온다.
+ * 염도가 수위에서 역산한 값이라 원인이 하나뿐인데 등급을 따로 계산하면 한 사건에 화면이
+ * 두 등급을 말한다 — 이 클래스가 그 단일 축을 지킨다.
  *
  * <p>{@link WaterLevelGeometry} 상수는 HW 실측이 오면 바뀔 임시값이라, 여기서는
  * <b>어떤 높이에서도 성립하는 성질</b>만 단언한다. 자리수가 걸린 단언은 ppt 를 직접 넘긴다.
@@ -31,39 +37,55 @@ class SalinityEstimateTest {
     private static final ThresholdBand BAND = ThresholdBand.of(
             new BigDecimal("26.60"), new BigDecimal("33.20"), new BigDecimal("2.0"));
 
-    // ---------- stage ----------
+    // ---------- stage 는 수위 등급에서 온다 ----------
 
-    @ParameterizedTest(name = "{0} ppt → {1}")
-    @CsvSource({"30.56, NORMAL", "26.60, NORMAL", "33.20, NORMAL",
-                "34.0, CAUTION", "25.0, CAUTION",
-                "36.0, DANGER", "24.0, DANGER"})
-    @DisplayName("추정 염도에 판정 결과가 함께 붙는다 — 앱이 밴드를 다시 나누지 않는다")
-    void stageRidesAlongWithTheValue(String ppt, Stage stage) {
-        SalinityEstimate estimate =
-                SalinityEstimate.of(new BigDecimal(ppt), TankLevelState.LOW, BAND);
-
-        assertThat(estimate.stage()).isEqualTo(stage);
+    @ParameterizedTest(name = "수위 {0} → stage {1}")
+    @CsvSource({"NORMAL, NORMAL", "CAUTION, CAUTION", "DANGER, DANGER"})
+    @DisplayName("등급은 수위에서 그대로 온다 — 수위 카드와 염도 카드가 같은 말을 한다")
+    void stageComesFromLevelState(TankLevelState state, Stage stage) {
+        assertThat(SalinityEstimate.of(BASELINE_PPT, state, BAND).stage()).isEqualTo(stage);
     }
 
     @Test
-    @DisplayName("구간이 없으면 stage 는 null 이고 값만 낸다 — 어종이 0행이면 판정할 근거가 없다")
-    void noBandMeansNoStageButStillAValue() {
-        SalinityEstimate estimate =
-                SalinityEstimate.of(BASELINE_PPT, TankLevelState.NORMAL, null);
+    @DisplayName("🔴 값이 도감 범위 밖이어도 등급은 수위가 정한다 — 두 축이 어긋나는 것을 막는다")
+    void valueOutsideBandDoesNotChangeStage() {
+        // 42.02 ppt 는 도감 여유폭 상한(35.20)을 훌쩍 넘지만, 수위가 정상이라면 정상이다.
+        // 반대 방향이 더 중요하다 — 수위가 위험인데 값이 도감 안에 들어와도 위험이다.
+        assertThat(SalinityEstimate.of(new BigDecimal("42.0200"), TankLevelState.NORMAL, BAND).stage())
+                .isEqualTo(Stage.NORMAL);
+        assertThat(SalinityEstimate.of(new BigDecimal("30.5600"), TankLevelState.DANGER, BAND).stage())
+                .as("값이 정상 범위라도 물이 말랐으면 위험이다").isEqualTo(Stage.DANGER);
+    }
 
-        assertThat(estimate.stage()).as("모르는 것을 NORMAL 로 지어내지 않는다").isNull();
+    @Test
+    @DisplayName("도감 구간을 넘기지 않아도 등급이 나온다 — band 는 이제 판정에 쓰이지 않는다")
+    void bandIsNoLongerRequired() {
+        SalinityEstimate estimate =
+                SalinityEstimate.of(BASELINE_PPT, TankLevelState.CAUTION, null);
+
+        assertThat(estimate.stage()).isEqualTo(Stage.CAUTION);
+        assertThat(estimate.ppt()).isEqualByComparingTo(BASELINE_PPT);
+    }
+
+    @Test
+    @DisplayName("수위를 모르면 stage 는 null 이고 값만 낸다 — 모르는 것을 NORMAL 로 지어내지 않는다")
+    void unknownLevelMeansNoStage() {
+        SalinityEstimate estimate = SalinityEstimate.of(BASELINE_PPT, null, BAND);
+
+        assertThat(estimate.stage()).isNull();
+        assertThat(estimate.levelState()).isNull();
         assertThat(estimate.ppt()).isEqualByComparingTo(BASELINE_PPT);
     }
 
     /**
-     * 🔴 {@code Stage.WARNING} 은 암모니아 {@code ALARM} 전용이다. 염도는 연속값 판정이라
-     * 3 → 3 매핑이고, 여기서 {@code WARNING} 이 나오면 축이 섞인 것이다.
+     * 🔴 {@code Stage.WARNING} 은 암모니아 {@code ALARM} 전용이다. 수위는 3등급이라
+     * 여기서 {@code WARNING} 이 나오면 축이 섞인 것이다.
      */
     @Test
     @DisplayName("🔴 염도 stage 에 WARNING 은 없다 — 그 칸은 암모니아 ALARM 전용이다")
     void salinityNeverProducesWarningStage() {
-        for (String ppt : new String[]{"20.0", "26.0", "30.56", "34.0", "40.0"}) {
-            assertThat(SalinityEstimate.of(new BigDecimal(ppt), TankLevelState.LOW, BAND).stage())
+        for (TankLevelState state : TankLevelState.values()) {
+            assertThat(SalinityEstimate.of(BASELINE_PPT, state, BAND).stage())
                     .isNotEqualTo(Stage.WARNING);
         }
     }
@@ -71,22 +93,23 @@ class SalinityEstimateTest {
     // ---------- 단위 ----------
 
     @Test
-    @DisplayName("판정은 ppt 로 하고 표시값 SG 를 함께 낸다 — 앱 카드는 SG 관례다")
+    @DisplayName("저장은 ppt 로 하고 표시값 SG 를 함께 낸다 — 앱 카드는 SG 관례다")
     void carriesBothUnits() {
         SalinityEstimate estimate =
                 SalinityEstimate.of(BASELINE_PPT, TankLevelState.NORMAL, BAND);
 
         assertThat(estimate.ppt()).as("내부 축").isEqualByComparingTo("30.56");
         assertThat(estimate.sg()).as("표시 축").isEqualByComparingTo("1.02300");
-        assertThat(estimate.stage()).as("판정은 ppt 로 했으므로 정상이다").isEqualTo(Stage.NORMAL);
     }
 
     /**
-     * 🔴 회귀 방지. SG 를 판정에 넣으면 {@code classify} 가 예외도 로그도 없이
-     * <b>영원히 CRITICAL</b> 을 돌려준다. 두 축이 섞였는지 확인하는 가장 싼 방법이다.
+     * 🔴 회귀 방지. 축이 섞였는지 확인하는 가장 싼 방법이다 — SG 값을 ppt 구간에 재면
+     * {@code classify} 가 예외도 로그도 없이 <b>영원히 CRITICAL</b> 을 돌려준다.
+     * 지금은 등급이 수위에서 오므로 이 사고가 등급까지 번지지는 않지만, 저장·집계 축은
+     * 여전히 ppt 다.
      */
     @Test
-    @DisplayName("🔴 SG 로 판정했다면 정상이 위험으로 뒤집힌다 — 그래서 stage 는 ppt 축에서만 나온다")
+    @DisplayName("🔴 SG 를 구간에 재면 정상이 위험으로 뒤집힌다 — 저장·집계 축은 ppt 다")
     void judgingOnSgWouldFlipNormalToDanger() {
         SalinityEstimate estimate =
                 SalinityEstimate.of(BASELINE_PPT, TankLevelState.NORMAL, BAND);
@@ -96,10 +119,10 @@ class SalinityEstimateTest {
                 .as("같은 물인데 SG 로 재면 위험이 된다").isEqualTo(Stage.DANGER);
     }
 
-    // ---------- 수위 상태와의 합성 ----------
+    // ---------- 수위 등급과의 합성 ----------
 
     @Test
-    @DisplayName("수위 상태에서 값·표시단위·판정이 한 번에 나온다")
+    @DisplayName("수위 등급에서 값·표시단위·등급이 한 번에 나온다")
     void estimateFromLevelState() {
         Optional<SalinityEstimate> estimate =
                 SalinityCalculator.estimate(BASELINE_PPT, TankLevelState.NORMAL, BAND);
@@ -108,49 +131,38 @@ class SalinityEstimateTest {
             assertThat(e.levelState()).isEqualTo(TankLevelState.NORMAL);
             assertThat(e.ppt()).isNotNull();
             assertThat(e.sg()).isNotNull();
-            assertThat(e.stage()).isNotNull();
+            assertThat(e.stage()).isEqualTo(Stage.NORMAL);
         });
     }
 
     @Test
-    @DisplayName("고장 조합이면 아무것도 만들지 않는다 — 고장난 센서로 만든 값은 값이 아니다")
-    void faultProducesNothing() {
-        assertThat(SalinityCalculator.estimate(BASELINE_PPT, TankLevelState.FAULT, BAND)).isEmpty();
+    @DisplayName("모든 등급이 값을 만든다 — 예전에는 고장 조합에서 통째로 비었다")
+    void everyGradeProducesAValue() {
+        for (TankLevelState state : TankLevelState.values()) {
+            assertThat(SalinityCalculator.estimate(BASELINE_PPT, state, BAND))
+                    .as("%s", state).isPresent();
+        }
     }
 
     /**
-     * 접점이 두 개뿐이라 관측 가능한 상태가 셋이고, 염도도 세 값뿐이다.
-     * 그래서 <b>5구간 중 최대 3개까지만 점등된다</b> — 계약 위반이 아니라 희소 도달이다.
+     * 접점이 두 개뿐이라 관측 가능한 등급이 셋이고, 염도도 세 값뿐이다.
      */
     @Test
-    @DisplayName("세 상태의 염도는 과수위 < 정상 < 저수위 순이고 stage 도 그 순서를 뒤집지 않는다")
-    void threeStatesAreMonotone() {
-        BigDecimal overfill = ppt(TankLevelState.OVERFILL);
+    @DisplayName("🔴 세 등급의 염도가 정상 < 주의 < 위험 순이다 — 2026-08-05 까지 뒤집혀 있었다")
+    void threeGradesAreMonotone() {
         BigDecimal normal = ppt(TankLevelState.NORMAL);
-        BigDecimal low = ppt(TankLevelState.LOW);
+        BigDecimal caution = ppt(TankLevelState.CAUTION);
+        BigDecimal danger = ppt(TankLevelState.DANGER);
 
-        assertThat(overfill).isLessThan(normal);
-        assertThat(normal).isLessThan(low);
-
-        // 정상 상태 추정치 주변으로 좁은 구간을 잡으면 양끝이 반드시 밖으로 나간다.
-        // 구간을 계산 결과에서 만들기 때문에 HW 실측이 와도 이 단언은 살아남는다.
-        ThresholdBand narrow = ThresholdBand.of(
-                normal.subtract(new BigDecimal("0.01")),
-                normal.add(new BigDecimal("0.01")),
-                new BigDecimal("0.02"));
-
-        assertThat(stage(TankLevelState.NORMAL, narrow)).isEqualTo(Stage.NORMAL);
-        assertThat(stage(TankLevelState.OVERFILL, narrow)).isNotEqualTo(Stage.NORMAL);
-        assertThat(stage(TankLevelState.LOW, narrow)).isNotEqualTo(Stage.NORMAL);
+        // 물이 줄면 소금이 남아 염도가 올라간다. 반대로 저장하고 있었다.
+        assertThat(normal).isLessThan(caution);
+        assertThat(caution).isLessThan(danger);
+        assertThat(normal).as("정상은 기준 염도 그대로다").isEqualByComparingTo(BASELINE_PPT);
     }
 
     // ---------- 헬퍼 ----------
 
     private static BigDecimal ppt(TankLevelState state) {
         return SalinityCalculator.estimate(BASELINE_PPT, state, BAND).orElseThrow().ppt();
-    }
-
-    private static Stage stage(TankLevelState state, ThresholdBand band) {
-        return SalinityCalculator.estimate(BASELINE_PPT, state, band).orElseThrow().stage();
     }
 }

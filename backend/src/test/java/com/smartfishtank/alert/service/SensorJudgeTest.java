@@ -89,136 +89,72 @@ class SensorJudgeTest {
         assertThat(j.measuredValue()).isEqualByComparingTo("25.0");
     }
 
-    // ---------- 염도 ----------
-
-    @ParameterizedTest(name = "염도 {0} ppt → {1}")
-    @CsvSource({"30.56, NORMAL", "26.60, NORMAL", "33.20, NORMAL",
-                "34.0, WARNING", "25.0, WARNING",
-                "36.0, CRITICAL", "24.0, CRITICAL"})
-    @DisplayName("염도도 도감 범위 ± 여유폭으로 3단계가 된다 — 센서가 없을 뿐 판정 규칙은 같다")
-    void salinity(String value, String grade) {
-        Judgement j = judge.judge(reading(SensorType.SALINITY, value, "ppt", "ESTIMATED"), BANDS)
-                .orElseThrow();
-
-        assertThat(j.grade()).isEqualTo(grade);
-        assertThat(j.sensorType()).isEqualTo(SensorType.SALINITY);
-    }
-
-    /**
-     * 물이 증발하면 소금이 남아 염도가 올라간다. 그때 필요한 조치는 <b>담수 보충</b>이고,
-     * {@code AlertMessageFactory} 는 그 문장을 {@code direction} 으로 고른다.
-     */
-    @Test
-    @DisplayName("증발로 염도가 올라가면 위쪽 위험이다 — 방향이 뒤집히면 '염도를 보충하라' 는 반대 안내가 나간다")
-    void evaporationRaisesSalinityAbove() {
-        Judgement j = judge.judge(reading(SensorType.SALINITY, "36.0", "ppt", "ESTIMATED"), BANDS)
-                .orElseThrow();
-
-        assertThat(j.abnormal()).isTrue();
-        assertThat(j.direction()).isEqualTo(Direction.ABOVE);
-        assertThat(j.stage()).isEqualTo(Stage.DANGER);
-        assertThat(j.measuredValue()).as("추정치라도 값은 싣는다").isEqualByComparingTo("36.0");
-    }
-
-    /**
-     * 🔴 회귀 방지. 값이 SG(1.023)면 예외도 로그도 없이 <b>영원히 CRITICAL + BELOW</b> 다.
-     * 판정·저장은 ppt 로 하고 SG 변환은 FE 경계에서만 한다.
-     */
-    @Test
-    @DisplayName("🔴 SG 를 그대로 넣으면 조용히 영원한 위험이 된다 — 내부 축은 ppt 다")
-    void sgValueWouldBeSilentlyCritical() {
-        Judgement j = judge.judge(reading(SensorType.SALINITY, "1.023", "SG", "ESTIMATED"), BANDS)
-                .orElseThrow();
-
-        assertThat(j.grade()).isEqualTo("CRITICAL");
-        assertThat(j.direction()).isEqualTo(Direction.BELOW);
-    }
+    // ---------- 염도는 알리지 않는다 (S15P11E205-258) ----------
 
     @Test
-    @DisplayName("염도 구간이 없으면 판정하지 않는다 — 도감 범위가 비었거나 어종이 0행인 어항")
-    void salinityWithoutBandIsSkipped() {
-        assertThat(judge.judge(reading(SensorType.SALINITY, "36.0", "ppt", "ESTIMATED"), Map.of()))
+    @DisplayName("🔴 염도는 판정 대상이 아니다 — 수위와 완전히 중복이라 알림이 두 개 나가면 안 된다")
+    void salinityIsNotJudgedAnymore() {
+        // 염도 = f(기준 염도, 수위 등급) 이고 기준 염도는 사용자가 고칠 때만 바뀐다.
+        // 즉 염도 등급이 변하는 순간은 수위 등급이 변하는 순간과 정확히 같다.
+        // 구간이 있어도 판정하지 않는다 — 값과 등급은 조회 API 로만 나간다.
+        assertThat(judge.judge(reading(SensorType.SALINITY, "36.0", "ppt", "DERIVED"), BANDS))
                 .isEmpty();
     }
 
-    // ---------- 염도의 전이 축 (S15P11E205-258) ----------
+    // ---------- 수위 (S15P11E205-258) ----------
 
-    @ParameterizedTest(name = "{0} → grade {0} / stage {2}")
+    @ParameterizedTest(name = "코드 {0} → {1} / stage {2}")
     @CsvSource({
-            // 상태 · 그 상태의 염도(baseline 30.56 기준) · 표시 등급
-            "LOW,      36.2900, DANGER",
-            "NORMAL,   30.5600, NORMAL",
-            "OVERFILL, 26.3927, CAUTION",
+            "0, DANGER,  DANGER",
+            "1, CAUTION, CAUTION",
+            "2, NORMAL,  NORMAL",
     })
-    @DisplayName("🔴 염도의 grade 는 등급이 아니라 수위 상태다 — 전이가 사라지지 않는 축이어야 한다")
-    void salinityGradeIsLevelState(TankLevelState state, String ppt, Stage stage) {
-        Judgement j = judge.judge(reading(SensorType.SALINITY, ppt, "ppt", "DERIVED"), BANDS, state)
+    @DisplayName("수위는 저장된 등급 코드로 판정한다 — 도감도 여유폭도 쓰지 않는다")
+    void waterLevelJudgedFromCode(String code, String grade, Stage stage) {
+        Judgement j = judge.judge(reading(SensorType.WATER_LEVEL, code, "STATE", grade), BANDS)
                 .orElseThrow();
 
-        // grade 는 Redis sev 로 들어가 전이를 재는 축이다.
-        assertThat(j.grade()).isEqualTo(state.name());
-        // 나머지 칸은 그대로 등급에서 나온다 — alert 행과 푸시 payload 모양이 바뀌지 않는다.
+        assertThat(j.grade()).as("전이 축이다").isEqualTo(grade);
         assertThat(j.stage()).isEqualTo(stage);
-        assertThat(j.measuredValue()).isEqualByComparingTo(new BigDecimal(ppt));
-        assertThat(j.band()).isNotNull();
+        assertThat(j.sensorType()).isEqualTo(SensorType.WATER_LEVEL);
     }
 
     @Test
-    @DisplayName("🔴 등급 축으로 보면 저수위와 과수위가 같은 등급이 되어 전이가 사라진다 — 이 티켓의 존재 이유")
-    void waterGradeAxisCollapsesThreeStates() {
-        // baseline 18.0 ppt 로 온보딩한 어항. SG 1.013 쯤이라 사용자가 실제로 넣을 수 있는 값이다.
-        //   LOW      18.00 × 1.1875 = 21.3750   여유폭 하한 24.60 밖 → CRITICAL
-        //   NORMAL   18.00                      여유폭 하한 24.60 밖 → CRITICAL
-        //   OVERFILL 18.00 × 0.8636 = 15.5454   여유폭 하한 24.60 밖 → CRITICAL
-        String low = "21.3750";
-        String normal = "18.0000";
-        String overfill = "15.5454";
+    @DisplayName("수위는 구간이 없어도 판정된다 — 어종이 0행인 어항에서도 물이 마르면 알려야 한다")
+    void waterLevelNeedsNoBand() {
+        Judgement j = judge.judge(reading(SensorType.WATER_LEVEL, "0", "STATE", "DANGER"), Map.of())
+                .orElseThrow();
 
-        // 등급 축(수위 상태를 안 넘긴 경우) — 세 상태가 전부 같은 문자열이다.
-        assertThat(gradeOf(low, null)).isEqualTo("CRITICAL");
-        assertThat(gradeOf(normal, null)).isEqualTo("CRITICAL");
-        assertThat(gradeOf(overfill, null)).isEqualTo("CRITICAL");
-
-        // AlertPipeline 의 전이 판정은 이 문자열의 동등성뿐이다. 즉 물이 넘쳤다가 말라도
-        // sev 가 그대로여서 알림이 한 건도 안 나간다. 그게 2일에 12건이던 알림의 정체다.
-        assertThat(gradeOf(low, null)).isEqualTo(gradeOf(overfill, null));
-
-        // 상태 축 — 같은 값인데도 셋이 갈라진다.
-        assertThat(gradeOf(low, TankLevelState.LOW)).isEqualTo("LOW");
-        assertThat(gradeOf(normal, TankLevelState.NORMAL)).isEqualTo("NORMAL");
-        assertThat(gradeOf(overfill, TankLevelState.OVERFILL)).isEqualTo("OVERFILL");
-        assertThat(gradeOf(low, TankLevelState.LOW))
-                .isNotEqualTo(gradeOf(overfill, TankLevelState.OVERFILL));
+        assertThat(j.abnormal()).isTrue();
+        assertThat(j.severity()).isEqualTo(Severity.CRITICAL);
+        assertThat(j.band()).as("도감에 수위 범위가 없다").isNull();
     }
 
     @Test
-    @DisplayName("수위 상태를 못 얻으면 등급 축으로 떨어진다 — 알림이 통째로 멈추는 것보다 낫다")
-    void salinityFallsBackToGradeAxisWithoutState() {
-        // 지금 WATER_LEVEL 알림이 0건이라 염도가 수위 이상을 알리는 유일한 창구다.
-        // 축을 못 정했다고 판정을 건너뛰면 그 창구까지 닫힌다.
-        assertThat(gradeOf("36.2900", null)).isEqualTo("CRITICAL");
-        assertThat(gradeOf("36.2900", TankLevelState.FAULT)).isEqualTo("CRITICAL");
+    @DisplayName("수위는 값을 싣지 않는다 — 등급 코드를 값으로 내보내면 '평균 수위 1.4' 가 생긴다")
+    void waterLevelCarriesNoValue() {
+        Judgement j = judge.judge(reading(SensorType.WATER_LEVEL, "1", "STATE", "CAUTION"), BANDS)
+                .orElseThrow();
+
+        assertThat(j.measuredValue()).isNull();
+        assertThat(j.direction()).as("물은 줄어드는 방향만 있다").isNull();
     }
 
     @Test
-    @DisplayName("염도가 아닌 센서는 상태를 넘겨도 등급 축을 쓴다 — 수온에 수위 상태를 섞으면 안 된다")
-    void otherSensorsIgnoreLevelState() {
-        Judgement j = judge.judge(reading(SensorType.TEMPERATURE, "28.0", "C", "RAW"),
-                BANDS, TankLevelState.OVERFILL).orElseThrow();
+    @DisplayName("정상 수위는 이상치가 아니다 — 회복 알림에만 쓰인다")
+    void normalWaterLevelIsNotAbnormal() {
+        Judgement j = judge.judge(reading(SensorType.WATER_LEVEL, "2", "STATE", "NORMAL"), BANDS)
+                .orElseThrow();
 
-        assertThat(j.grade()).isEqualTo("CRITICAL");
+        assertThat(j.abnormal()).isFalse();
+        assertThat(j.severity()).isEqualTo(Severity.INFO);
     }
 
     @Test
-    @DisplayName("2-인자 오버로드는 상태 없이 판정한다 — 염도가 관심사가 아닌 호출자용이다")
-    void twoArgOverloadKeepsGradeAxis() {
-        assertThat(judge.judge(reading(SensorType.SALINITY, "36.2900", "ppt", "DERIVED"), BANDS)
-                .orElseThrow().grade()).isEqualTo("CRITICAL");
-    }
-
-    private String gradeOf(String ppt, TankLevelState state) {
-        return judge.judge(reading(SensorType.SALINITY, ppt, "ppt", "DERIVED"), BANDS, state)
-                .map(Judgement::grade).orElse(null);
+    @DisplayName("🔴 옛 코드 9 는 판정하지 않는다 — 접점 순서를 바로잡기 전 행이 알림을 만들면 안 된다")
+    void legacyFaultCodeIsNotJudged() {
+        assertThat(judge.judge(reading(SensorType.WATER_LEVEL, "9", "STATE", "SENSOR_FAULT"), BANDS))
+                .isEmpty();
     }
 
     // ---------- 암모니아 ----------
@@ -273,9 +209,10 @@ class SensorJudgeTest {
     // ---------- 제외 대상 ----------
 
     @Test
-    @DisplayName("수위·보충수는 판정 대상이 아니다 — 도감에 범위가 없고 값이 상태 코드다")
-    void levelSensorsAreOutOfScope() {
-        assertThat(judge.judge(reading(SensorType.WATER_LEVEL, "0", "STATE", "LOW"), BANDS)).isEmpty();
+    @DisplayName("보충수는 판정 대상이 아니다 — 보충통이라 어종 기준과 무관하다")
+    void freshwaterIsOutOfScope() {
+        // 어항 수위(WATER_LEVEL)는 2026-08-05 부터 판정한다. 보충통은 여전히 제외다 —
+        // 그쪽이 비면 자동 급수가 멈추는 것이지 물고기가 사는 물이 변하는 것은 아니다.
         assertThat(judge.judge(reading(SensorType.FRESHWATER_LEVEL, "0", "STATE", "EMPTY"), BANDS)).isEmpty();
     }
 

@@ -71,30 +71,34 @@ class SensorQueryServiceTest {
     @Test
     @DisplayName("🔴 염도에 등급과 수위 상태가 함께 실린다 — 값은 그대로 두고 등급을 추가한다")
     void salinityCarriesStageAndLevelState() {
-        // 2026-08-05 실측 그대로 — 과수위에서 역산한 26.3927 ppt
-        given(row(SensorType.WATER_LEVEL, "2", "STATE", "HIGH"),
-                row(SensorType.SALINITY, "26.3927", "ppt", "DERIVED"));
+        // 주의 등급(위 센서만 마름)에서 역산한 35.3853 ppt
+        given(row(SensorType.WATER_LEVEL, "1", "STATE", "CAUTION"),
+                row(SensorType.SALINITY, "35.3853", "ppt", "DERIVED"));
 
         SensorLatestResponse.Item 염도 = item(SensorType.SALINITY);
 
         assertThat(염도.value())
-                .as("반올림으로 정밀도를 숨기지 않는다 — 26.4 도 여전히 측정값처럼 보인다")
-                .isEqualByComparingTo("26.3927");
+                .as("반올림으로 정밀도를 숨기지 않는다 — 35.4 도 여전히 측정값처럼 보인다")
+                .isEqualByComparingTo("35.3853");
         assertThat(염도.unit()).isEqualTo("ppt");
         assertThat(염도.status()).as("파생값 표시를 유지한다").isEqualTo("DERIVED");
-        assertThat(염도.stage()).as("26.3927 은 정상 하한 26.60 밖, 여유폭 24.60 안 → 주의")
+        assertThat(염도.stage())
+                .as("🔴 도감으로 재면 여유폭 상한 35.20 을 넘어 위험이다. 수위가 정본이라 주의다")
                 .isEqualTo(Stage.CAUTION);
-        assertThat(염도.levelState()).isEqualTo(TankLevelState.OVERFILL);
+        assertThat(염도.levelState()).isEqualTo(TankLevelState.CAUTION);
     }
 
     @Test
-    @DisplayName("저수위 염도는 위험이다 — 여유폭 상한 35.20 을 넘는다")
-    void lowLevelSalinityIsDanger() {
-        given(row(SensorType.WATER_LEVEL, "0", "STATE", "LOW"),
-                row(SensorType.SALINITY, "36.2900", "ppt", "DERIVED"));
+    @DisplayName("🔴 수위와 염도는 반드시 같은 등급이다 — 한 사건에 화면이 두 등급을 말하면 안 된다")
+    void waterLevelAndSalinityShareTheGrade() {
+        given(row(SensorType.WATER_LEVEL, "0", "STATE", "DANGER"),
+                row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"));
 
+        assertThat(item(SensorType.WATER_LEVEL).stage()).isEqualTo(Stage.DANGER);
         assertThat(item(SensorType.SALINITY).stage()).isEqualTo(Stage.DANGER);
-        assertThat(item(SensorType.SALINITY).levelState()).isEqualTo(TankLevelState.LOW);
+        assertThat(item(SensorType.SALINITY).levelState()).isEqualTo(TankLevelState.DANGER);
+        assertThat(item(SensorType.WATER_LEVEL).levelState())
+                .as("수위 칸에는 넣지 않는다 — stage 가 이미 같은 것을 말한다").isNull();
     }
 
     @Test
@@ -106,12 +110,13 @@ class SensorQueryServiceTest {
     }
 
     @Test
-    @DisplayName("구간이 없는 센서는 등급이 null 이다 — 수위·보충통은 ±여유폭 개념이 없다")
-    void sensorsWithoutBandHaveNullStage() {
-        given(row(SensorType.WATER_LEVEL, "2", "STATE", "HIGH"),
+    @DisplayName("보충통은 등급이 null 이다 — 어항 수위가 아니라 보충통 잔량이다")
+    void freshwaterHasNullStage() {
+        given(row(SensorType.WATER_LEVEL, "2", "STATE", "NORMAL"),
                 row(SensorType.FRESHWATER_LEVEL, "1", "STATE", "AVAILABLE"));
 
-        assertThat(item(SensorType.WATER_LEVEL).stage()).isNull();
+        assertThat(item(SensorType.WATER_LEVEL).stage()).as("어항 수위는 등급이 있다")
+                .isEqualTo(Stage.NORMAL);
         assertThat(item(SensorType.FRESHWATER_LEVEL).stage()).isNull();
     }
 
@@ -125,26 +130,40 @@ class SensorQueryServiceTest {
     }
 
     @Test
-    @DisplayName("🔴 어종이 0행이면 등급이 전부 null 이다 — 기준이 없는데 '정상' 을 지어내지 않는다")
-    void noSpeciesMeansNoStage() {
+    @DisplayName("🔴 어종이 0행이면 수온 등급만 사라진다 — 수위·염도는 도감을 보지 않는다")
+    void noSpeciesOnlyBreaksSpeciesBasedSensors() {
         when(resolver.resolve(anyLong())).thenReturn(Map.of());
         given(row(SensorType.TEMPERATURE, "28.0", "C", "RAW"),
-                row(SensorType.SALINITY, "36.2900", "ppt", "DERIVED"));
+                row(SensorType.WATER_LEVEL, "0", "STATE", "DANGER"),
+                row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"));
 
-        assertThat(item(SensorType.TEMPERATURE).stage()).isNull();
-        assertThat(item(SensorType.SALINITY).stage()).isNull();
-        assertThat(item(SensorType.SALINITY).levelState())
-                .as("상태는 판정과 무관하다 — 구간이 없어도 물리적 사실은 남는다").isNull();
+        assertThat(item(SensorType.TEMPERATURE).stage())
+                .as("도감이 없으면 수온은 판정 기준이 없다").isNull();
+        assertThat(item(SensorType.WATER_LEVEL).stage())
+                .as("물이 마른 것은 어종과 무관한 사실이다").isEqualTo(Stage.DANGER);
+        assertThat(item(SensorType.SALINITY).stage()).isEqualTo(Stage.DANGER);
     }
 
     @Test
-    @DisplayName("수위 행이 없으면 염도의 levelState 만 null 이고 등급은 그대로 나온다")
-    void withoutWaterLevelRowOnlyStateIsNull() {
-        given(row(SensorType.SALINITY, "36.2900", "ppt", "DERIVED"));
+    @DisplayName("수위 행이 없으면 염도 등급도 없다 — 등급의 출처가 수위다")
+    void withoutWaterLevelRowSalinityHasNoStage() {
+        given(row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"));
 
         assertThat(item(SensorType.SALINITY).levelState()).isNull();
         assertThat(item(SensorType.SALINITY).stage())
-                .as("등급은 염도 값으로 판정한다 — 상태에 매달려 있지 않다").isEqualTo(Stage.DANGER);
+                .as("모르는 것을 NORMAL 로 지어내지 않는다").isNull();
+        assertThat(item(SensorType.SALINITY).value())
+                .as("값은 그대로 나간다").isEqualByComparingTo("42.0200");
+    }
+
+    @Test
+    @DisplayName("🔴 옛 코드 9 는 등급을 만들지 않는다 — 접점 순서를 바로잡기 전 행이다")
+    void legacyFaultCodeYieldsNoStage() {
+        given(row(SensorType.WATER_LEVEL, "9", "STATE", "SENSOR_FAULT"),
+                row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"));
+
+        assertThat(item(SensorType.WATER_LEVEL).stage()).isNull();
+        assertThat(item(SensorType.SALINITY).stage()).isNull();
     }
 
     @Test
@@ -153,7 +172,7 @@ class SensorQueryServiceTest {
         // TelemetryMapper.addSalinity 가 baseline null 이면 행을 만들지 않는다.
         // 조회는 그 결과를 그대로 비춘다 — 여기서 0 이나 기본값을 채워 넣지 않는다.
         given(row(SensorType.TEMPERATURE, "25.0", "C", "RAW"),
-                row(SensorType.WATER_LEVEL, "0", "STATE", "LOW"));
+                row(SensorType.WATER_LEVEL, "0", "STATE", "DANGER"));
 
         assertThat(service.getLatest(어항).sensors())
                 .extracting(SensorLatestResponse.Item::sensorType)
@@ -163,7 +182,7 @@ class SensorQueryServiceTest {
     @Test
     @DisplayName("센서 순서는 고정이다 — DB 순서에 기대면 화면 항목이 요청마다 흔들린다")
     void orderIsStable() {
-        given(row(SensorType.SALINITY, "36.2900", "ppt", "DERIVED"),
+        given(row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"),
                 row(SensorType.TEMPERATURE, "25.0", "C", "RAW"));
 
         assertThat(service.getLatest(어항).sensors())

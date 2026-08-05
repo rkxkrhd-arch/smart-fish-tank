@@ -59,23 +59,30 @@ public final class WaterLevelGeometry {
      *
      * <p>사용자가 비중계로 염도를 잰 그 순간의 수위다. {@code tank_setting.baseline_water_level}
      * 컬럼이 있지만 <b>아무도 채우지 않는다</b>({@code OnboardingRepository.insertTankSetting} 은
-     * {@code baseline_salinity}·{@code baseline_at}·{@code updated_at} 만 쓴다). 27시간째
-     * 무수신이라 baseline 시점의 수위를 관측할 방법도 없어서, 당분간 이 상수가 대신한다.
+     * {@code baseline_salinity}·{@code baseline_at}·{@code updated_at} 만 쓴다). 관측할 방법이
+     * 없어서 당분간 이 상수가 대신한다.
      *
-     * <p>임시값을 두 접점의 중점으로 잡았다. 그래서 {@link TankLevelState#NORMAL} 상태의
-     * 추정 염도가 정확히 baseline 과 같아진다 — 임시값이 결과를 왜곡하지 않는 가장 중립적인 선택이다.
+     * <h2>🔴 2026-08-05 불변식 교체 — 중점이 아니라 위 접점이다</h2>
      *
-     * <p>🔴 <b>이 값은 {@link #LOWER_CONTACT_CM}·{@link #UPPER_CONTACT_CM} 의 중점이어야 한다.</b>
-     * 둘 중 하나를 고치면 여기도 함께 고쳐야 한다. 안 그러면 정상 수위에서 추정 염도가
-     * baseline 과 어긋나고, 그건 <b>"관측한 값을 관측한 그대로 돌려주지 않는"</b> 상태다.
-     * 14.0 → 14.25 (2026-08-04, {@code UPPER} 16.0 → 16.5 에 맞춤 · {@code S15P11E205-248}).
+     * <p>이 값은 <b>{@link #UPPER_CONTACT_CM} 과 같아야 한다.</b> 그래야
+     * {@link TankLevelState#NORMAL} 의 추정 염도가 정확히 baseline 이 된다 —
+     * "정상이면 기준 염도" 는 이 계층이 지켜야 하는 계약이다.
      *
-     * <p>중점 계산을 상수 대신 식으로 두지 않은 이유 — 이 값의 의미는
-     * "baseline 시점의 실제 수위" 이고 중점은 <b>그것을 모를 때의 대체값</b>일 뿐이다.
-     * 식으로 두면 {@code tank_setting.baseline_water_level} 을 실제로 채우는 날
-     * "왜 중점이어야 하지" 라는 잘못된 제약이 남는다.
+     * <p>그전에는 두 접점의 <b>중점</b>이어야 한다고 적혀 있었다. 접점 순서가 뒤집힌 상태에서는
+     * 중점이 정상 상태의 대표 높이였기 때문인데, 순서를 바로잡으니 <b>모순이 드러났다</b> —
+     * {@code NORMAL} 은 물이 위 접점(16.5)까지 닿은 상태인데 기준 수위가 14.25 라면
+     * 정상 상태의 염도가 baseline 보다 낮게 나온다. 실제로 그래서 <b>정상에 26.3927(세 값 중
+     * 가장 낮은 값)이 들어가고 있었다.</b> 방향이 통째로 뒤집혀 있었던 것이다.
+     *
+     * <p>숫자는 바꾸지 않고 <b>의미만</b> 옮긴다. 12.0·16.5 는 여전히 HW 실측 대기 중이고,
+     * 계산은 높이의 <b>비</b>만 쓰므로 실측이 오면 세 줄을 함께 고치면 된다.
+     *
+     * <p>식({@code UPPER_CONTACT_CM} 참조) 대신 상수로 두는 이유는 그대로다 — 이 값의 의미는
+     * "baseline 시점의 실제 수위" 이고 위 접점과 같다는 것은 <b>그것을 모를 때의 대체값</b>일
+     * 뿐이다. 식으로 두면 {@code tank_setting.baseline_water_level} 을 실제로 채우는 날
+     * "왜 위 접점이어야 하지" 라는 잘못된 제약이 남는다.
      */
-    public static final BigDecimal BASELINE_LEVEL_CM = new BigDecimal("14.25");
+    public static final BigDecimal BASELINE_LEVEL_CM = new BigDecimal("16.5");
 
     /** 나눗셈 결과 자리수. {@code sensor_reading.value} 가 {@code DECIMAL(10,4)} 라 맞춘다. */
     private static final int SCALE = 4;
@@ -86,30 +93,37 @@ public final class WaterLevelGeometry {
     }
 
     /**
-     * 상태 → 그 상태를 대표하는 수위.
+     * 등급 → 그 등급을 대표하는 수위. <b>물이 줄수록 낮아진다 — 곧 염도가 올라간다.</b>
      *
-     * <p><b>세 상태 중 양쪽이 막힌 것은 하나뿐이다.</b> 상태는 구간인데 염도는 점이라
-     * 대표값을 골라야 하고, 그 선택이 곧 <b>오차의 방향</b>을 정한다.
+     * <p>등급은 구간인데 염도는 점이라 대표값을 골라야 하고, 그 선택이 곧 <b>오차의 방향</b>을 정한다.
      *
      * <pre>
-     * OVERFILL  h ≥ UPPER          → UPPER   추정 염도는 상한. 실제는 이보다 낮거나 같다
-     * NORMAL    LOWER ≤ h < UPPER  → 중점    양쪽 유계 — 유일한 진짜 점추정
-     * LOW       h < LOWER          → LOWER   추정 염도는 하한. 실제는 이보다 높거나 같다
+     * NORMAL   h ≥ UPPER          → UPPER   = 기준 수위. 염도가 정확히 baseline 이 된다
+     * CAUTION  LOWER ≤ h < UPPER  → 중점    양쪽 유계 — 유일한 진짜 점추정
+     * DANGER   h < LOWER          → LOWER   염도는 하한. 실제는 이보다 <b>더 높다</b>
      * </pre>
      *
-     * <p>💡 이 비대칭이 판정을 읽는 방법을 정한다. <b>저수위에서 위험 판정이 나오면 그것은
-     * 확실히 위험이다</b> — 과소 추정인데도 걸렸기 때문이다. 반대로 저수위인데 정상 판정이
-     * 나오면 그건 "정상" 이 아니라 "모른다" 에 가깝다.
+     * <p>💡 이 비대칭이 판정을 읽는 방법을 정한다. {@code NORMAL} 은 물이 더 차 있을 수도 있어
+     * 염도가 <b>실제보다 높게</b> 추정되고, {@code DANGER} 는 더 말랐을 수 있어 <b>낮게</b>
+     * 추정된다. 즉 <b>위험 판정은 과소 추정인데도 걸린 것이라 확실하다.</b> 반대로 위험 등급에서
+     * 염도가 정상 범위로 나오면 그건 "정상" 이 아니라 "모른다" 에 가깝다.
      *
-     * @return 고장 조합이면 {@code Optional.empty()}
+     * <p>🔴 페일세이프로 {@code DANGER} 가 된 조합(위는 닿았다는데 아래가 마름)도 여기서
+     * {@code LOWER} 를 받는다. 센서 하나가 고장난 상태라 실제 수위를 모르지만, 염도를 <b>높게</b>
+     * 추정하는 쪽이 경보 방향과 같다 — {@link TankLevelState} 의 페일세이프 판단과 일관된다.
+     *
+     * <p>{@code Optional} 을 유지하는 이유는 {@code null} 등급 하나뿐이다. 등급마다 대표 높이가
+     * 항상 있어서 값이 비는 경우는 이제 없다 — 예전의 {@code FAULT} 가 사라졌다.
      */
     public static Optional<BigDecimal> representativeHeightCm(TankLevelState state) {
+        if (state == null) {
+            return Optional.empty();
+        }
         return switch (state) {
-            case OVERFILL -> Optional.of(UPPER_CONTACT_CM);
-            case NORMAL -> Optional.of(
+            case NORMAL -> Optional.of(BASELINE_LEVEL_CM);
+            case CAUTION -> Optional.of(
                     LOWER_CONTACT_CM.add(UPPER_CONTACT_CM).divide(TWO, SCALE, RoundingMode.HALF_UP));
-            case LOW -> Optional.of(LOWER_CONTACT_CM);
-            case FAULT -> Optional.empty();
+            case DANGER -> Optional.of(LOWER_CONTACT_CM);
         };
     }
 }

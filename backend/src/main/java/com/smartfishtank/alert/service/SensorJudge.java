@@ -25,53 +25,57 @@ import org.springframework.stereotype.Component;
  * <pre>
  * TEMPERATURE       도감 교집합 ± 여유폭
  * PH                도감 교집합 ± 여유폭
- * SALINITY          도감 교집합 ± 여유폭 — 단위는 ppt 다 (2026-08-03 · S15P11E205-234)
  * AMMONIA           단계 그대로 (도감에 범위가 없다)
+ * WATER_LEVEL       접점 조합이 만든 등급 그대로 (도감에 범위가 없다)
  *
- * WATER_LEVEL       제외 — 도감에 범위가 없고, 값이 연속값이 아니라 상태 코드(0/1/2/9)라
- *                          ±여유폭 개념이 성립하지 않는다
+ * SALINITY          제외 — 수위에서 파생된 값이라 등급이 수위와 <b>완전히 중복</b>이다.
+ *                          아래 "왜 염도가 아니라 수위인가" 참조
  * FRESHWATER_LEVEL  제외 — 보충통이라 어종 기준과 무관하다
  * </pre>
  *
- * <h2>염도는 값의 출처만 다르고 판정 규칙은 같다</h2>
+ * <h2>🔴 왜 염도가 아니라 수위인가 (S15P11E205-258)</h2>
  *
- * <p>염도 센서가 없다. {@code TelemetryPayload} 에도 필드가 없다. 그래서 이 값은 수위 접점
- * 두 개에서 증발 보존으로 역산한 <b>추정치</b>다({@code sensor.domain.SalinityCalculator}).
- * 이 클래스는 그 사실을 알 필요가 없다 — 여기 도착하는 시점에는 다른 연속값과 똑같은
- * {@code SensorReading} 이다. 파생이라는 사실은 행의 {@code status='ESTIMATED'} 에 남는다.
+ * <p>염도는 측정값이 아니다. {@code 염도 = f(기준 염도, 수위 등급)} 이고 기준 염도는 사용자가
+ * 고칠 때만 바뀐다. 즉 <b>염도 등급이 변하는 순간은 수위 등급이 변하는 순간과 정확히 같다</b> —
+ * 둘 다 알리면 한 사건에 알림이 두 개 나가고, 정보량은 하나도 늘지 않는다.
  *
- * <p>🔴 <b>{@code value} 는 반드시 ppt 여야 한다.</b> 구간이 {@code marine_species} 에서
- * 오고 그건 ppt(26.60~33.20)인데 값이 SG(1.023)면 {@code classify} 가 <b>예외도 로그도 없이
- * 영원히 {@code CRITICAL} + {@code BELOW}</b> 를 돌려준다. SG 변환은 FE 경계에서만 한다.
- *
- * <p>접점이 두 개라 관측 가능한 값이 셋뿐이다. 그래서 <b>5구간 중 최대 3개까지만 점등된다</b> —
- * 계약 위반이 아니라 희소 도달이다.
- *
- * <h2>🔴 염도만 전이 축이 등급이 아니라 상태다 (S15P11E205-258)</h2>
- *
- * <p>{@code grade} 는 Redis {@code sev} 에 그대로 들어가고 {@code AlertPipeline} 은 그 문자열이
- * <b>바뀌었는가</b>만 보고 알림을 낸다. 염도에 {@code WaterGrade} 를 넣으면 다음이 벌어진다.
+ * <p>남길 쪽은 수위다. 근거가 셋이다.
  *
  * <pre>
- * baseline 18.0 ppt · 도감 26.60~33.20 · 여유폭 2.0
- *   LOW       21.38   CRITICAL
- *   NORMAL    18.00   CRITICAL
- *   OVERFILL  15.55   CRITICAL      ← 셋이 전부 같은 등급이다
+ * 원인이다        "물이 줄었어요" 가 "염도가 올라갔어요" 보다 할 일을 바로 말한다
+ * 항상 있다       염도는 기준 염도가 없으면 행 자체가 안 생긴다(어항 대부분이 그렇다)
+ * 축이 단단하다   염도 등급은 도감 범위에서 오는데 44종이 전부 같은 범위라 판별력이 없고,
+ *                물리 등급과 어긋난다 — 주의 수위(35.3853 ppt)가 도감으로는 위험으로 나온다
  * </pre>
  *
- * <p>그러면 <b>물이 넘쳤다가 말라도 {@code sev} 가 그대로라 알림이 한 건도 안 나간다.</b>
- * 염도는 접점 두 개에서 역산한 값이라 등급이 값의 함수이고, 값은 baseline 의 함수다 —
- * baseline 하나가 바뀌면 세 상태가 한 등급으로 접힌다. 위 표가 그 실물이다.
+ * <p>염도는 화면에만 남는다 — 값과 등급을 {@code /sensors/latest} 로 주고 그래프도 그린다.
+ * 그 등급도 {@code TankLevelState.stage()} 에서 나오므로 두 카드가 같은 말을 한다.
  *
- * <p>그래서 염도의 {@code grade} 에는 {@link TankLevelState} 이름({@code LOW}·{@code NORMAL}·
- * {@code OVERFILL})을 넣는다. <b>암모니아가 {@code WaterGrade} 대신 4단계 이름을 넣는 것과
- * 정확히 같은 이유다</b> — 전이가 사라지지 않는 축을 골라야 한다.
- * {@code severity}·{@code stage}·{@code direction}·{@code band} 는 그대로 등급에서 나오므로
- * {@code alert} 행과 푸시 payload 의 모양은 바뀌지 않는다.
+ * <h2>수위는 도감이 아니라 접점 조합이 등급을 정한다</h2>
  *
- * <p>⚠️ {@code TankLevelState.NORMAL} 과 {@code WaterGrade.NORMAL} 은 이름이 같다. 배포 직후
- * 옛 축으로 쓰인 {@code sev} 를 읽을 때 그 둘이 우연히 일치해 전이가 한 번 생략될 수 있는데,
- * <b>그 방향이 안전하다</b> — 없던 알림이 생기는 것보다 첫 전이 한 건을 미루는 쪽이 낫다.
+ * <p>수위에는 {@code ThresholdBand} 가 없다. 도감에 "이 어종의 적정 수위" 라는 항목이 없고,
+ * 값이 연속값이 아니라 <b>접점 두 개가 만드는 등급 코드</b>(0·1·2)라 ±여유폭 개념이 성립하지
+ * 않는다. 그래서 암모니아와 같은 모양이 된다 — <b>등급이 값이 아니라 행 자체에 적혀 있다.</b>
+ *
+ * <pre>
+ * 암모니아   status 칸의 등급 이름을 읽는다     SAFE·ALERT·ALARM·TOXIC
+ * 수위       value 칸의 등급 코드를 읽는다      0·1·2 → {@link TankLevelState}
+ * </pre>
+ *
+ * <p>{@code measuredValue} 를 채우지 않는 것도 암모니아와 같은 이유다. {@code value} 에 있는
+ * 것은 서수라 그걸 값으로 내보내면 <b>"지난주 평균 수위 1.4"</b> 같은 물리적으로 무의미한
+ * 집계가 만들어진다. 등급은 {@code grade}·{@code stage}·{@code severity} 가 들고 간다.
+ *
+ * <h2>🔴 수위의 전이 축은 등급 이름이다 — 값이 아니다</h2>
+ *
+ * <p>{@code grade} 는 Redis {@code sev} 에 들어가고 {@code AlertPipeline} 은 그 문자열이
+ * <b>바뀌었는가</b>만 본다. 수위는 등급이 곧 상태라 {@link TankLevelState} 이름을 그대로 넣으면
+ * 축이 하나로 정리된다 — {@code NORMAL} → {@code CAUTION} → {@code DANGER} 로 갈 때마다
+ * 정확히 한 번 알림이 나가고, 같은 등급이 100번 반복돼도 더 나가지 않는다.
+ *
+ * <p>{@code direction} 은 넣지 않는다. 물이 <b>줄어드는 방향만</b> 존재하기 때문이다 —
+ * 넘침을 감지하는 접점이 없고({@link TankLevelState}) HW 에 배수 경로도 없다. 방향 칸이 늘
+ * 같은 값이면 그건 정보가 아니라 잡음이다.
  *
  * <h2>{@code null} 은 여기 도달하지 않는다</h2>
  *
@@ -84,25 +88,10 @@ import org.springframework.stereotype.Component;
 public class SensorJudge {
 
     /**
-     * 수위 상태 없이 판정한다. <b>염도 전이가 등급 축으로 떨어진다</b>(클래스 javadoc 참조).
-     *
-     * <p>염도가 관심사가 아닌 호출자·테스트용이다. 프로덕션 경로({@code AlertPipeline})는
-     * 3-인자 쪽을 부른다.
-     */
-    public Optional<Judgement> judge(SensorReading reading, Map<SensorType, ThresholdBand> bands) {
-        return judge(reading, bands, null);
-    }
-
-    /**
-     * @param bands      {@code SpeciesThresholdResolver} 가 만든 구간표
-     * @param levelState 같은 telemetry 가 만든 수위 상태. <b>염도의 전이 축이다.</b>
-     *                   {@code null} 이면 등급 축으로 떨어진다 — 염도 행이 있으면 수위 행도
-     *                   반드시 있으므로(둘의 생성 조건이 같다) 프로덕션에서 {@code null} 은
-     *                   페이로드가 어긋났다는 신호다
+     * @param bands {@code SpeciesThresholdResolver} 가 만든 구간표
      * @return 판정 대상이 아니거나 구간이 없으면 {@code Optional.empty()}
      */
-    public Optional<Judgement> judge(SensorReading reading, Map<SensorType, ThresholdBand> bands,
-                                     TankLevelState levelState) {
+    public Optional<Judgement> judge(SensorReading reading, Map<SensorType, ThresholdBand> bands) {
         SensorType sensorType = reading.getSensorType();
         if (sensorType == null) {
             return Optional.empty();
@@ -111,21 +100,28 @@ public class SensorJudge {
         if (sensorType == SensorType.AMMONIA) {
             return judgeAmmonia(reading);
         }
+        if (sensorType == SensorType.WATER_LEVEL) {
+            return judgeWaterLevel(reading);
+        }
+        if (sensorType == SensorType.SALINITY) {
+            // 수위와 완전히 중복이라 알리지 않는다(클래스 javadoc). 값·등급은 조회 API 로만 나간다.
+            return Optional.empty();
+        }
 
         ThresholdBand band = bands.get(sensorType);
         if (band == null) {
             return Optional.empty();   // 판정 대상이 아니거나 도감 범위가 없다
         }
-        return judgeRange(reading, sensorType, band, levelState);
+        return judgeRange(reading, sensorType, band);
     }
 
     private Optional<Judgement> judgeRange(SensorReading reading, SensorType sensorType,
-                                           ThresholdBand band, TankLevelState levelState) {
+                                           ThresholdBand band) {
         WaterGrade grade = band.classify(reading.getValue());
 
         return Optional.of(Judgement.builder()
                 .sensorType(sensorType)
-                .grade(transitionGrade(sensorType, grade, levelState))
+                .grade(grade.name())
                 .abnormal(grade.abnormal())
                 .severity(grade.severity())
                 // 연속값은 3 → 3 매핑이라 stage 로 옮겨도 잃는 정보가 없다.
@@ -139,24 +135,37 @@ public class SensorJudge {
     }
 
     /**
-     * Redis {@code sev} 에 들어갈 이름 — 곧 <b>전이를 재는 축</b>이다.
+     * 수위는 접점 조합이 이미 등급이다. <b>도감도 여유폭도 쓰지 않는다.</b>
      *
-     * <p>염도만 상태 이름이고 나머지는 등급 이름이다. 근거는 클래스 javadoc 에 있다.
+     * <p>{@code value} 에 저장된 등급 코드를 {@link TankLevelState} 로 되돌린다 —
+     * 그 왕복이 이 판정의 유일한 입력이고, 인코딩의 정본은 그 enum 이다.
      *
-     * <p>상태를 모르면 등급 축으로 떨어진다. 그 경우 전이를 놓칠 수 있지만 <b>알림이 통째로
-     * 멈추는 것보다 낫다</b> — 지금 {@code WATER_LEVEL} 알림이 0건이라 염도가 수위 이상을
-     * 알리는 유일한 창구다(2026-08-05 실측).
+     * <p>{@code measuredValue}·{@code band}·{@code direction} 을 모두 비우는 이유는 클래스
+     * javadoc 에 있다. 요지는 서수를 값으로 내보내면 무의미한 집계가 생기고, 물이 줄어드는
+     * 방향만 존재해서 방향 칸이 정보를 갖지 않는다는 것이다.
+     *
+     * <p>모르는 코드가 오면 판정하지 않는다. 접점 순서를 바로잡기 전에 쌓인 옛 행
+     * ({@code 9 = 옛 SENSOR_FAULT})이 여기로 오는데, 그것을 등급으로 지어내면 <b>과거 데이터가
+     * 알림을 만든다.</b> {@code AmmoniaLevel.parse} 실패와 같은 처리다.
      */
-    private String transitionGrade(SensorType sensorType, WaterGrade grade, TankLevelState levelState) {
-        if (sensorType != SensorType.SALINITY) {
-            return grade.name();
+    private Optional<Judgement> judgeWaterLevel(SensorReading reading) {
+        TankLevelState state = TankLevelState.ofLevelCode(reading.getValue());
+        if (state == null) {
+            log.warn("[alert] 알 수 없는 수위 등급 코드 — 판정하지 않는다: {}", reading.getValue());
+            return Optional.empty();
         }
-        if (levelState == null || levelState == TankLevelState.FAULT) {
-            log.warn("[alert] 염도 전이 축이 없다 — 등급으로 판정한다 (levelState={} grade={}). "
-                    + "같은 telemetry 의 WATER_LEVEL 행이 없다는 뜻이다", levelState, grade);
-            return grade.name();
-        }
-        return levelState.name();
+
+        return Optional.of(Judgement.builder()
+                .sensorType(SensorType.WATER_LEVEL)
+                .grade(state.name())          // 전이 축. NORMAL·CAUTION·DANGER 세 값이다
+                .abnormal(state.abnormal())
+                .severity(state.grade().severity())
+                .stage(state.stage())         // 3 → 3. 화면 배지와 같은 값이다
+                .direction(null)              // 물은 줄어드는 방향만 있다
+                .measuredValue(null)          // 등급 코드를 값으로 내보내지 않는다
+                .measuredAt(reading.getMeasuredAt())
+                .band(null)                   // 도감에 수위 범위가 없다
+                .build());
     }
 
     /**

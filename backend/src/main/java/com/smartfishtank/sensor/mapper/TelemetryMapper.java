@@ -189,6 +189,9 @@ public final class TelemetryMapper {
         }
 
         // 2단계 — 두 소자 중 하나라도 없으면 조합 판정이 불가능하다.
+        //
+        // 🔴 인자 순서: tankNormal 이 위, tankAbnormal 이 아래다(TankLevelState javadoc).
+        //    이름이 위치를 반대로 말하므로 "normal 이 먼저니까 아래" 라고 읽고 바꾸지 마라.
         if (w.tankNormal() != null && w.tankAbnormal() != null) {
             rows.add(tankWaterRow(tankId, w.tankNormal(), w.tankAbnormal(), measuredAt, receivedAt));
         }
@@ -202,47 +205,24 @@ public final class TelemetryMapper {
     }
 
     /**
-     * 두 소자 조합 → 어항 수위 상태.
-     *
-     * <h2>🔴 2026-08-02 정정 (S15P11E205-232) — 네 조합 중 둘이 뒤집혀 있었다</h2>
-     *
-     * <pre>
-     * 아래 | 위   | value | status        옛 코드
-     * true | true |   2   | HIGH          ← SENSOR_FAULT 로 잘못 저장하고 있었다
-     * true | false|   1   | NORMAL        그대로
-     * false| false|   0   | LOW           그대로
-     * false| true |   9   | SENSOR_FAULT  ← HIGH 로 잘못 저장하고 있었다
-     * </pre>
-     *
-     * <p><b>어느 접점이 위인지를 짐작했던 것이 원인이다.</b> {@code tankAbnormal}(GP9) 이
-     * 정상 수위선 <b>위</b>에 달린 과수위 접점이다. 근거는 {@link TankLevelState} 에 있다 —
-     * HW 펌웨어가 {@code tankNormal} 이 참일 때만 {@code tankAbnormal} 참을 과수위로 인정하고
-     * 배수 펌프를 돌린다.
-     *
-     * <p>💡 <b>운영 진단에 직결된다.</b> 옛 코드에서 {@code SENSOR_FAULT} 가 나오는 조합은
-     * {@code (true,true)} 하나뿐인데 그건 실제로 <b>과수위</b>다. 즉 지금까지 "수위 센서 고장"
-     * 으로 보이던 것이 <b>물이 넘친 정상 동작</b>이었을 수 있다.
-     *
-     * <p>value 코드(0·1·2·9)와 status 문자열은 <b>바꾸지 않았다.</b> 어느 조합이 어디로 가는지만
-     * 고친다. 조회 계층과 FE 표시가 쓰는 어휘를 건드리면 이 티켓의 범위를 벗어난다.
-     *
-     * @param lowerSubmerged 아래 접점 — payload 의 {@code tankNormal}
-     * @param upperSubmerged 위 접점 — payload 의 {@code tankAbnormal}
-     */
-    /**
      * 염도 행. <b>측정값이 아니라 수위에서 역산한 파생값이다</b>({@link SalinityCalculator}).
      *
      * <p>하드웨어에 염도 센서가 없다 — {@code topics.py TELEMETRY_FIELDS} 에 salinity 가 없다.
      * 그래서 이 행만 원본 payload 에 대응하는 필드가 없고, 같은 payload 의
      * {@code waterLevel} 과 저장된 기준값에서 계산된다.
      *
-     * <p><b>행을 만들지 않는 경우가 셋이다.</b> 어느 쪽도 0 이나 기본값으로 채우지 않는다 —
+     * <p><b>행을 만들지 않는 경우가 둘이다.</b> 어느 쪽도 0 이나 기본값으로 채우지 않는다 —
      * 채우면 그 값이 판정을 타고 알림까지 나간다.
      * <pre>
      * ① baselinePpt 가 null      기준값이 없다(온보딩 미입력 · tank_setting 행 없음)
-     * ② 두 접점 중 하나가 null    수위 상태를 판정할 수 없다
-     * ③ FAULT                    아래 노출인데 위 잠김 — 센서 고장. 높이를 고를 수 없다
+     * ② 두 접점 중 하나가 null    수위 등급을 판정할 수 없다
      * </pre>
+     *
+     * <p>🔴 <b>셋이었다. 2026-08-05 에 하나가 사라졌다.</b> 예전에는 센서 모순 조합을
+     * {@code FAULT} 로 두고 염도를 건너뛰었는데, 그 조합이 <b>전체 이력의 5%(166건)</b> 이고
+     * 지금 {@code CAUTION} 인 구간까지 {@code FAULT} 로 잘못 분류돼 <b>1148건에서 염도가 통째로
+     * 비어 있었다.</b> 등급이 셋으로 정리되면서 모든 조합이 염도를 갖는다
+     * ({@link TankLevelState} 의 페일세이프).
      *
      * <p>{@code status} 를 {@code DERIVED} 로 둔다. 다른 센서의 {@code RAW} 와 구분해야
      * 나중에 원본과 파생을 섞어 보지 않는다.
@@ -268,30 +248,29 @@ public final class TelemetryMapper {
                         UNIT_PPT, STATUS_DERIVED, measuredAt, receivedAt)));
     }
 
-    private static SensorReading tankWaterRow(Long tankId, boolean lowerSubmerged, boolean upperSubmerged,
+    private static SensorReading tankWaterRow(Long tankId, boolean upperWet, boolean lowerWet,
                                               LocalDateTime measuredAt, LocalDateTime receivedAt) {
         // 물리 판정은 TankLevelState 한 곳에만 둔다. 여기에 조건문을 다시 쓰면 규칙이 두 벌이 되고,
         // 두 벌이 되는 순간 한쪽만 고치는 사고가 난다 — 이 메서드가 그 사고의 실물이었다.
-        TankLevelState state = TankLevelState.of(lowerSubmerged, upperSubmerged);
+        TankLevelState state = TankLevelState.of(upperWet, lowerWet);
 
-        if (state == TankLevelState.FAULT) {
-            log.warn("[telemetry] 수위 센서 모순 (아래 노출인데 위 잠김) — 센서 고장 의심");
+        // 위는 물에 닿았다는데 아래는 말랐다 — 물리적으로 불가능하므로 센서 하나가 고장이다.
+        // 등급은 이미 DANGER 로 나왔다(페일세이프). 여기서는 진단을 위해 사실만 남긴다.
+        // 5초 주기지만 전체 이력의 5% 라 로그가 폭발하지는 않는다.
+        if (upperWet && !lowerWet) {
+            log.warn("[telemetry] 수위 센서 모순 (위는 닿았는데 아래가 마름) — 센서 고장 의심. "
+                    + "아래를 신뢰해 위험으로 판정한다");
         }
 
-        // 코드 인코딩도 TankLevelState 가 갖고 있다. 여기 switch 를 되살리지 마라 —
-        // 알림 전이 판정이 이 코드를 거꾸로 읽어 상태를 되찾으므로(TankLevelState.ofLevelCode),
-        // 두 벌이 되는 순간 저장과 판정이 서로 다른 상태를 보게 된다.
-        int value = state.levelCode();
-
-        String status = switch (state) {
-            case LOW -> "LOW";
-            case NORMAL -> "NORMAL";
-            case OVERFILL -> "HIGH";
-            case FAULT -> "SENSOR_FAULT";
-        };
-
-        return row(tankId, SensorType.WATER_LEVEL, BigDecimal.valueOf(value),
-                UNIT_STATE, status, measuredAt, receivedAt);
+        // 코드·문자열 인코딩도 TankLevelState 가 갖고 있다. 여기 switch 를 되살리지 마라 —
+        // 수위 알림이 이 코드를 거꾸로 읽어 등급을 되찾으므로(TankLevelState.ofLevelCode),
+        // 두 벌이 되는 순간 저장과 판정이 서로 다른 등급을 보게 된다.
+        //
+        // 🔴 status 어휘가 2026-08-05 에 바뀌었다("HIGH"·"SENSOR_FAULT" 는 사라졌다).
+        //    FE 가 이 문자열을 읽는 곳이 한 군데도 없어서 지금 정리했다 — mobile 은 수위를
+        //    화면에 쓰지 않고 /sensors/latest 도 호출하지 않는다(2026-08-05 확인).
+        return row(tankId, SensorType.WATER_LEVEL, BigDecimal.valueOf(state.levelCode()),
+                UNIT_STATE, state.name(), measuredAt, receivedAt);
     }
 
     private static SensorReading row(Long tankId, SensorType type, BigDecimal value,
