@@ -104,21 +104,48 @@ export function FeedSection({
     return value;
   }
 
+  /**
+   * 지금 급여한다.
+   *
+   * 🔴 **입력칸 값이 아니라 저장된 급여량으로 나간다**(S15P11E205-257). 명령 페이로드에
+   *    급여량이 실리지 않고, 기기가 `config/feeder/schedules` 로 받아 둔 값을 쓰기 때문이다.
+   *    그래서 입력칸을 고쳐 놓고 저장하지 않은 채 누르면 **화면과 실제가 어긋난다** —
+   *    그 어긋남을 확인 문구에 그대로 적는다.
+   */
   function handleFeedNow() {
     if (session === null || locked) return;
 
-    const amountG = readAmount();
-    if (amountG === null) return;
+    // publishable=false 는 기기에 급여량이 없다는 뜻이다. 서버도 거절하므로 미리 막는다.
+    const savedG = setting?.publishable ? setting.amountG : null;
+    if (savedG === null) {
+      Alert.alert(
+        "급여 설정을 먼저 저장해주세요",
+        "기기는 저장된 급여량으로 급여해요. 급여량과 예약 시각을 저장한 뒤에 다시 눌러주세요.",
+      );
+      return;
+    }
 
-    Alert.alert("지금 급여", `${amountG}g 을 지금 급여할까요?`, [
-      { text: "취소", style: "cancel" },
-      { text: "급여", onPress: () => runFeedNow(session, amountG) },
-    ]);
+    // 저장하지 않은 초안이 남아 있으면 알려준다. 안 알리면 "3g 을 급여할까요" 로 묻고
+    // 실제로는 0.5g 이 나가는, 화면이 거짓말하는 상태가 된다.
+    const draftG = parseFeedAmount(amount);
+    const unsaved = draftG !== null && draftG !== savedG;
+
+    Alert.alert(
+      "지금 급여",
+      `${savedG}g 을 지금 급여할까요?` +
+        (unsaved
+          ? `\n\n입력칸의 ${draftG}g 은 아직 저장되지 않았어요. 그 양으로 급여하려면 먼저 저장해주세요.`
+          : ""),
+      [
+        { text: "취소", style: "cancel" },
+        { text: "급여", onPress: () => runFeedNow(session) },
+      ],
+    );
   }
 
-  async function runFeedNow(current: Session, amountG: number) {
+  async function runFeedNow(current: Session) {
     setSending(true);
-    const result = await feedNow(current.userId, current.tankId, amountG);
+    const result = await feedNow(current.userId, current.tankId);
     setSending(false);
 
     if (result === null) {
@@ -129,7 +156,7 @@ export function FeedSection({
       return;
     }
 
-    const [title, message] = describeFeedResult(result, amountG);
+    const [title, message] = describeFeedResult(result);
     Alert.alert(title, message);
   }
 
@@ -257,7 +284,7 @@ export function FeedSection({
       </View>
 
       <Text style={styles.note}>
-        급여량은 지금 급여와 예약에 함께 적용돼요.
+        급여량은 저장해야 기기에 반영돼요. 지금 급여와 예약이 같은 값을 씁니다.
       </Text>
     </>
   );
@@ -283,10 +310,7 @@ function formatTime(date: Date) {
  * 사료가 실제로 나왔는지는 급여기의 결과 보고를 받아야 안다
  * (백엔드 `FeedResponse` 주석 — "dispatchStatus 는 보냈는가이지 나왔는가가 아니다").
  */
-function describeFeedResult(
-  result: FeedNowResult,
-  requestedG: number,
-): [string, string] {
+function describeFeedResult(result: FeedNowResult): [string, string] {
   // 명령을 아예 만들지 못한 경우다. 서버가 이유를 문장으로 주므로 그대로 보여준다.
   if (result.rejectReason) {
     return ["급여하지 못했어요", result.rejectReason];
@@ -294,7 +318,15 @@ function describeFeedResult(
 
   switch (result.dispatchStatus) {
     case "SENT":
-      return ["급여를 시작했어요", `${result.amountG ?? requestedG}g 을 급여합니다.`];
+      // 🔴 화면 입력값으로 폴백하지 않는다(S15P11E205-257). 나가는 양은 서버가 아는
+      //    저장값이고, 입력칸의 초안이 아니다. 폴백을 두면 저장하지 않은 값을
+      //    "이만큼 급여합니다" 로 보여주게 된다.
+      return [
+        "급여를 시작했어요",
+        result.amountG === null
+          ? "저장된 급여량으로 급여합니다."
+          : `${result.amountG}g 을 급여합니다.`,
+      ];
     case "FAILED":
       return [
         "급여기에 연결할 수 없어요",
