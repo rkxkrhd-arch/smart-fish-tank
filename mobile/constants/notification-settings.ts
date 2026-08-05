@@ -42,5 +42,5 @@ export const NOTIFICATION_SETTINGS: NotificationSetting[] = [
   { id: "ph", icon: "flask-outline", label: "pH 이상 알림" },
   { id: "ammonia", icon: "shield-checkmark-outline", label: "암모니아 이상 알림" },
   { id: "feeding", icon: "restaurant-outline", label: "급여 알림" },
-  { id: "behavior", icon: "pulse-outline", label: "AI 이상 행동 알림" },
+  { id: "behavior", icon: "pulse-outline", label: "AI 활동량 알림" },
 ];

@@ -80,7 +80,7 @@ export const ALERT_TYPE_LABEL: Record<AlertType, string> = {
   AMMONIA: "암모니아",
   WATER_LEVEL: "수위",
   FEEDING: "급여",
-  BEHAVIOR: "AI 행동",
+  BEHAVIOR: "AI 활동량",
   SENSOR_FAULT: "센서 고장",
   DEVICE_OFFLINE: "연결 끊김",
 };
