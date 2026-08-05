@@ -7,6 +7,12 @@ non-blocking message checks, Wi-Fi recovery, and optional TLS.
 import time
 import socket
 import struct
+
+try:
+    import config
+except ImportError:
+    config = None
+
 try:
     import ujson as json
 except ImportError:
@@ -32,6 +38,11 @@ class MQTTTimeoutError(OSError):
 
 
 def _log(level, event, **fields):
+    if (
+        level == "DEBUG"
+        and not getattr(config, "MQTT_DEBUG_LOGS", False)
+    ):
+        return
     parts = ["[%s]" % level, event]
     for key in sorted(fields):
         parts.append("%s=%s" % (key, fields[key]))
@@ -656,7 +667,10 @@ class WiFiManager:
                 except Exception:
                     pass
         self.wlan.active(True)
-        self.wlan.connect(self.ssid, self.password)
+        if self.password in (None, "", b""):
+            self.wlan.connect(self.ssid)
+        else:
+            self.wlan.connect(self.ssid, self.password)
         started = _ticks_ms()
         while not self.is_connected():
             self.feed_watchdog()

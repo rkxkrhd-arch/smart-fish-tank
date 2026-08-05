@@ -20,14 +20,28 @@ def median(values):
     return (ordered[middle - 1] + ordered[middle]) / 2.0
 
 
-def voltage_to_ph(voltage_v, neutral_mv, acid_mv):
+def voltage_to_ph(
+    voltage_v,
+    neutral_mv,
+    acid_mv,
+    neutral_ph=7.0,
+    acid_ph=4.0,
+):
     neutral_mv = float(neutral_mv)
     acid_mv = float(acid_mv)
+    neutral_ph = float(neutral_ph)
+    acid_ph = float(acid_ph)
     measured_mv = float(voltage_v) * 1000.0
-    denominator = neutral_mv - acid_mv
+    denominator = acid_mv - neutral_mv
     if abs(denominator) < 10.0:
         raise ValueError("invalid pH calibration points")
-    value = 7.0 + 3.0 * (measured_mv - neutral_mv) / denominator
+    if abs(neutral_ph - acid_ph) < 0.1:
+        raise ValueError("invalid pH reference values")
+    value = neutral_ph + (
+        (acid_ph - neutral_ph)
+        * (measured_mv - neutral_mv)
+        / denominator
+    )
     return max(0.0, min(14.0, value))
 
 

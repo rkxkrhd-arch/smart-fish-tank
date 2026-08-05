@@ -1,7 +1,4 @@
-"""Persistent local feeder scheduler using Asia/Seoul time.
-
-Days of week use ISO numbering: 1=Monday, ..., 7=Sunday.
-"""
+"""Persistent single daily feeder schedule using Asia/Seoul time."""
 
 import config
 from storage import atomic_write_json, read_json
@@ -26,7 +23,7 @@ class FeederScheduler:
             raw_schedules = saved.get("schedules", [])
             if not isinstance(raw_schedules, list):
                 raw_schedules = []
-            for item in raw_schedules:
+            for item in raw_schedules[:1]:
                 try:
                     normalized = self._normalize(item)
                 except (TypeError, ValueError):
@@ -39,10 +36,20 @@ class FeederScheduler:
     def _normalize(self, item):
         if not isinstance(item, dict):
             return None
-        schedule_id = str(item.get("scheduleId", "")).strip()
-        if not schedule_id:
+        allowed_keys = {
+            "time",
+            "hour",
+            "minute",
+            "durationMs",
+            "targetGrams",
+            "amountGrams",
+        }
+        if set(item) - allowed_keys:
             return None
-
+        if "time" in item and (
+            "hour" in item or "minute" in item
+        ):
+            return None
         if "time" in item:
             parts = str(item.get("time", "")).split(":")
             if len(parts) != 2:
@@ -55,42 +62,68 @@ class FeederScheduler:
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             return None
 
-        raw_days = item.get(
-            "daysOfWeek",
-            [1, 2, 3, 4, 5, 6, 7],
-        )
-        if not isinstance(raw_days, list):
-            return None
-        days = []
-        for raw_day in raw_days:
-            day = int(raw_day)
-            if not (1 <= day <= 7):
-                return None
-            if day not in days:
-                days.append(day)
-
         duration_ms = item.get("durationMs")
-        target_grams = item.get(
-            "targetGrams",
-            item.get("amountGrams"),
-        )
-        if duration_ms is None and target_grams is None:
+        target_values = [
+            item.get(key)
+            for key in ("targetGrams", "amountGrams")
+            if item.get(key) is not None
+        ]
+        if len(target_values) > 1:
             return None
+        target_grams = target_values[0] if target_values else None
+        if (duration_ms is None) == (target_grams is None):
+            return None
+
+        if duration_ms is not None:
+            if isinstance(duration_ms, bool):
+                return None
+            parsed_duration = int(duration_ms)
+            if float(duration_ms) != float(parsed_duration):
+                return None
+            if not (
+                config.FEEDER_MIN_DURATION_MS
+                <= parsed_duration
+                <= config.FEEDER_MAX_DURATION_MS
+            ):
+                return None
+            duration_ms = parsed_duration
+        else:
+            if isinstance(target_grams, bool):
+                return None
+            target_grams = float(target_grams)
+            if (
+                target_grams != target_grams
+                or target_grams <= 0
+            ):
+                return None
+            try:
+                if abs(target_grams) == float("inf"):
+                    return None
+            except Exception:
+                pass
 
         return {
-            "scheduleId": schedule_id,
-            "enabled": bool(item.get("enabled", True)),
             "hour": hour,
             "minute": minute,
-            "daysOfWeek": days,
             "durationMs": duration_ms,
             "targetGrams": target_grams,
         }
 
-    def update(self, payload):
+    def update(self, payload, duration_resolver=None):
         if not isinstance(payload, dict):
             raise ValueError("schedule config must be a JSON object")
-        version = int(payload.get("configVersion", 0))
+        unknown = set(payload) - {"configVersion", "schedules"}
+        if unknown:
+            raise ValueError(
+                "unknown schedule config key: %s"
+                % sorted(unknown)[0]
+            )
+        raw_version = payload.get("configVersion", 0)
+        if isinstance(raw_version, bool):
+            raise ValueError("configVersion must be a positive integer")
+        version = int(raw_version)
+        if float(raw_version) != float(version):
+            raise ValueError("configVersion must be a positive integer")
         if version <= 0:
             raise ValueError(
                 "configVersion must be a positive integer"
@@ -101,25 +134,25 @@ class FeederScheduler:
         raw_schedules = payload.get("schedules", [])
         if not isinstance(raw_schedules, list):
             raise ValueError("schedules must be an array")
+        if len(raw_schedules) > 1:
+            raise ValueError(
+                "only one feeder schedule is supported"
+            )
 
         normalized = []
         for item in raw_schedules:
             value = self._normalize(item)
             if value is None:
                 raise ValueError("invalid feeder schedule")
+            if duration_resolver is not None:
+                # Validate targetGrams against the device-specific calibrated
+                # rate before persisting a schedule that can never execute.
+                duration_resolver(value)
             normalized.append(value)
 
         self.version = version
         self.schedules = normalized
-        valid_ids = [
-            item["scheduleId"]
-            for item in normalized
-        ]
-        self.last_run = {
-            key: value
-            for key, value in self.last_run.items()
-            if key in valid_ids
-        }
+        self.last_run = {}
         atomic_write_json(
             config.SCHEDULE_FILE,
             {
@@ -133,20 +166,32 @@ class FeederScheduler:
         )
         return True, "APPLIED"
 
-    def enabled_count(self):
-        return sum(
-            1
-            for item in self.schedules
-            if item.get("enabled")
-        )
+    def get_schedule(self):
+        if not self.schedules:
+            return None
+        return dict(self.schedules[0])
 
-    def tick(self, callback):
+    def resolve_command(self, payload):
+        """Resolve a feed command through the single stored schedule."""
+        if any(
+            key in payload
+            for key in ("durationMs", "targetGrams", "amountGrams")
+        ):
+            return None, "FEEDER_AMOUNT_MUST_COME_FROM_SCHEDULE"
+
+        schedule = self.get_schedule()
+        if schedule is None:
+            return None, "SCHEDULE_NOT_CONFIGURED"
+        return schedule, None
+
+    def tick(self, callback, auto_enabled=True):
+        if not auto_enabled:
+            return
         if not is_time_valid():
             return
         current = local_time_tuple()
         year, month, day = current[0], current[1], current[2]
         hour, minute = current[3], current[4]
-        iso_weekday = int(current[6]) + 1
         minute_key = "%04d-%02d-%02dT%02d:%02d" % (
             year,
             month,
@@ -157,22 +202,18 @@ class FeederScheduler:
 
         changed = False
         for item in self.schedules:
-            if not item.get("enabled"):
-                continue
-            if iso_weekday not in item.get("daysOfWeek", []):
-                continue
             if item["hour"] != hour or item["minute"] != minute:
                 continue
-            schedule_id = item["scheduleId"]
-            if self.last_run.get(schedule_id) == minute_key:
+            state_key = "schedule"
+            if self.last_run.get(state_key) == minute_key:
                 continue
 
-            command_id = "schedule:%s:%s" % (
-                schedule_id,
+            command_id = "schedule:%d:%s" % (
+                self.version,
                 minute_key,
             )
             if callback(item, command_id):
-                self.last_run[schedule_id] = minute_key
+                self.last_run[state_key] = minute_key
                 changed = True
 
         if changed:
