@@ -25,6 +25,9 @@ DEFAULT = {
             "TOXIC": None,
         },
     },
+    "feeder": {
+        "gramsPerSecond": config.FEEDER_GRAMS_PER_SECOND_DEFAULT,
+    },
 }
 
 AMMONIA_STAGES = ("SAFE", "ALERT", "ALARM", "TOXIC")

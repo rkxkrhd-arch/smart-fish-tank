@@ -17,11 +17,54 @@ class MQTTProtocolError(Exception):
     pass
 
 
+class MQTTTimeoutError(OSError):
+    def __init__(self, stage, elapsed_ms, cause=None):
+        self.stage = str(stage)
+        self.elapsed_ms = int(elapsed_ms)
+        self.cause = None if cause is None else str(cause)
+        message = "MQTT timeout stage=%s elapsedMs=%d" % (
+            self.stage,
+            self.elapsed_ms,
+        )
+        if self.cause:
+            message += " cause=%s" % self.cause
+        super().__init__(message)
+
+
 def _log(level, event, **fields):
     parts = ["[%s]" % level, event]
     for key in sorted(fields):
         parts.append("%s=%s" % (key, fields[key]))
     print(" ".join(parts))
+
+
+def _ticks_ms():
+    function = getattr(time, "ticks_ms", None)
+    if function:
+        return function()
+    return int(time.monotonic() * 1000)
+
+
+def _ticks_add(value, delta):
+    function = getattr(time, "ticks_add", None)
+    if function:
+        return function(value, delta)
+    return int(value + delta)
+
+
+def _ticks_diff(newer, older):
+    function = getattr(time, "ticks_diff", None)
+    if function:
+        return function(newer, older)
+    return int(newer - older)
+
+
+def _sleep_ms(milliseconds):
+    function = getattr(time, "sleep_ms", None)
+    if function:
+        function(milliseconds)
+    else:
+        time.sleep(float(milliseconds) / 1000.0)
 
 
 def _bytes(value):
@@ -56,7 +99,38 @@ def _mqtt_string(value):
 
 def _would_block(error):
     code = error.args[0] if getattr(error, "args", None) else None
-    return code in (11, 35, 110, 115, 116, 119)
+    # EAGAIN/EWOULDBLOCK/EINPROGRESS only. ETIMEDOUT(110) is a real failure.
+    return code in (11, 35, 115)
+
+
+def _is_timeout(error):
+    if isinstance(error, MQTTTimeoutError):
+        return True
+    code = error.args[0] if getattr(error, "args", None) else None
+    if code in (60, 110, 10060):
+        return True
+    message = str(error).upper()
+    return "ETIMEDOUT" in message or "TIMED OUT" in message
+
+
+def _stage_error(stage, started_ms, error):
+    elapsed_ms = max(0, _ticks_diff(_ticks_ms(), started_ms))
+    if _is_timeout(error):
+        return MQTTTimeoutError(stage, elapsed_ms, error)
+    _log(
+        "ERROR",
+        "mqtt_stage_failed",
+        elapsedMs=elapsed_ms,
+        reason=error,
+        stage=stage,
+    )
+    return error
+
+
+def _stage_complete(stage, started_ms, **fields):
+    fields["elapsedMs"] = max(0, _ticks_diff(_ticks_ms(), started_ms))
+    fields["stage"] = stage
+    _log("DEBUG", "mqtt_stage_completed", **fields)
 
 
 def create_ssl_context(use_tls, verify=True, ca_file=None, cert_file=None, key_file=None):
@@ -107,6 +181,7 @@ class MQTTClient:
         ssl_context=None,
         server_hostname=None,
         socket_timeout=10,
+        ping_timeout=5,
     ):
         self.client_id = _bytes(client_id)
         self.server = server
@@ -117,6 +192,7 @@ class MQTTClient:
         self.ssl_context = ssl_context
         self.server_hostname = server_hostname or server
         self.socket_timeout = int(socket_timeout)
+        self.ping_timeout = max(1, int(ping_timeout))
         self.sock = None
         self.callback = None
         self.pid = 0
@@ -124,6 +200,8 @@ class MQTTClient:
         self.will_message = None
         self.will_qos = 0
         self.will_retain = False
+        self.ping_sent_ms = None
+        self.ping_deadline_ms = None
 
     def set_callback(self, callback):
         self.callback = callback
@@ -200,23 +278,50 @@ class MQTTClient:
             sent += count
 
     def connect(self, clean_session=True):
-        address = socket.getaddrinfo(
-            self.server, self.port, 0, socket.SOCK_STREAM
-        )[0][-1]
-        sock = socket.socket()
+        started = _ticks_ms()
         try:
+            address = socket.getaddrinfo(
+                self.server,
+                self.port,
+                0,
+                socket.SOCK_STREAM,
+            )[0][-1]
+        except Exception as error:
+            raise _stage_error("dns", started, error)
+        _stage_complete("dns", started, host=self.server)
+
+        started = _ticks_ms()
+        sock = None
+        try:
+            sock = socket.socket()
             sock.settimeout(self.socket_timeout)
-        except Exception:
-            pass
-        sock.connect(address)
+            sock.connect(address)
+        except Exception as error:
+            try:
+                if sock is not None:
+                    sock.close()
+            except Exception:
+                pass
+            raise _stage_error("tcp_connect", started, error)
+        _stage_complete("tcp_connect", started, port=self.port)
 
         if self.ssl_context is not None:
+            started = _ticks_ms()
             try:
-                sock = self.ssl_context.wrap_socket(
-                    sock, server_hostname=self.server_hostname
-                )
-            except TypeError:
-                sock = self.ssl_context.wrap_socket(sock)
+                try:
+                    sock = self.ssl_context.wrap_socket(
+                        sock,
+                        server_hostname=self.server_hostname,
+                    )
+                except TypeError:
+                    sock = self.ssl_context.wrap_socket(sock)
+            except Exception as error:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+                raise _stage_error("tls_handshake", started, error)
+            _stage_complete("tls_handshake", started)
         self.sock = sock
         self._set_timeout(self.socket_timeout)
 
@@ -244,12 +349,26 @@ class MQTTClient:
         )
         remaining = variable_header + payload
         packet = b"\x10" + _encode_remaining_length(len(remaining)) + remaining
-        self._write_all(packet)
+        started = _ticks_ms()
+        try:
+            self._write_all(packet)
+        except Exception as error:
+            self.close()
+            raise _stage_error("mqtt_connect_write", started, error)
+        _stage_complete("mqtt_connect_write", started)
 
-        response = self._read_exact(4)
+        started = _ticks_ms()
+        try:
+            response = self._read_exact(4)
+        except Exception as error:
+            self.close()
+            raise _stage_error("connack_wait", started, error)
+        _stage_complete("connack_wait", started)
         if response[0] != 0x20 or response[1] != 0x02:
+            self.close()
             raise MQTTProtocolError("invalid CONNACK: %r" % (response,))
         if response[3] != 0:
+            self.close()
             raise MQTTProtocolError("broker rejected connection, code=%d" % response[3])
         return bool(response[2] & 0x01)
 
@@ -265,6 +384,8 @@ class MQTTClient:
         except Exception:
             pass
         self.sock = None
+        self.ping_sent_ms = None
+        self.ping_deadline_ms = None
 
     def close(self):
         if self.sock is not None:
@@ -273,15 +394,64 @@ class MQTTClient:
             except Exception:
                 pass
         self.sock = None
+        self.ping_sent_ms = None
+        self.ping_deadline_ms = None
+
+    def _wait_for_ack(self, packet_type, packet_id, stage, attempt=1):
+        started = _ticks_ms()
+        try:
+            while True:
+                received = self.wait_msg()
+                if (
+                    isinstance(received, tuple)
+                    and received[0] == packet_type
+                    and received[1] == packet_id
+                ):
+                    _stage_complete(
+                        stage,
+                        started,
+                        attempt=attempt,
+                        packetId=packet_id,
+                    )
+                    return received
+        except Exception as error:
+            raise _stage_error(stage, started, error)
 
     def ping(self):
         if self.sock is None:
             raise OSError("MQTT socket is not connected")
+        if self.ping_sent_ms is not None:
+            return False
         self._set_blocking(True)
         self._set_timeout(self.socket_timeout)
-        self._write_all(b"\xC0\x00")
+        started = _ticks_ms()
+        try:
+            self._write_all(b"\xC0\x00")
+        except Exception as error:
+            raise _stage_error("ping_write", started, error)
+        _stage_complete("ping_write", started)
+        self.ping_sent_ms = _ticks_ms()
+        self.ping_deadline_ms = _ticks_add(
+            self.ping_sent_ms,
+            self.ping_timeout * 1000,
+        )
+        return True
 
-    def publish(self, topic, message, retain=False, qos=0):
+    def ping_timed_out(self, now_ms=None):
+        if self.ping_deadline_ms is None:
+            return False
+        if now_ms is None:
+            now_ms = _ticks_ms()
+        return _ticks_diff(now_ms, self.ping_deadline_ms) >= 0
+
+    def publish(
+        self,
+        topic,
+        message,
+        retain=False,
+        qos=0,
+        qos1_retry_limit=1,
+    ):
         if qos not in (0, 1):
             raise ValueError("only QoS 0 and 1 are supported")
         if self.sock is None:
@@ -295,22 +465,49 @@ class MQTTClient:
             packet_id = self._next_pid()
             variable += _packet_identifier_bytes(packet_id)
 
-        command = 0x30 | (qos << 1) | (1 if retain else 0)
+        base_command = 0x30 | (qos << 1) | (1 if retain else 0)
         remaining = variable + message
-        packet = bytes((command,)) + _encode_remaining_length(len(remaining)) + remaining
-        self._set_blocking(True)
-        self._set_timeout(self.socket_timeout)
-        self._write_all(packet)
+        encoded_length = _encode_remaining_length(len(remaining))
+        attempts = 1 + (
+            max(0, int(qos1_retry_limit)) if qos == 1 else 0
+        )
+        for attempt in range(1, attempts + 1):
+            # MQTT requires DUP=1 when retransmitting the same packet ID.
+            command = base_command | (0x08 if attempt > 1 else 0)
+            packet = bytes((command,)) + encoded_length + remaining
+            self._set_blocking(True)
+            self._set_timeout(self.socket_timeout)
+            started = _ticks_ms()
+            try:
+                self._write_all(packet)
+            except Exception as error:
+                raise _stage_error("publish_write", started, error)
+            _stage_complete(
+                "publish_write",
+                started,
+                attempt=attempt,
+                packetId=packet_id,
+            )
 
-        if qos == 1:
-            while True:
-                received = self.wait_msg()
-                if (
-                    isinstance(received, tuple)
-                    and received[0] == 0x40
-                    and received[1] == packet_id
-                ):
-                    return
+            if qos == 0:
+                return
+            try:
+                self._wait_for_ack(
+                    0x40,
+                    packet_id,
+                    "puback_wait",
+                    attempt=attempt,
+                )
+                return
+            except MQTTTimeoutError:
+                if attempt >= attempts:
+                    raise
+                _log(
+                    "WARNING",
+                    "mqtt_qos1_retry",
+                    attempt=attempt + 1,
+                    packetId=packet_id,
+                )
 
     def subscribe(self, topic, qos=1):
         if qos not in (0, 1):
@@ -323,18 +520,25 @@ class MQTTClient:
         packet = b"\x82" + _encode_remaining_length(len(body)) + body
         self._set_blocking(True)
         self._set_timeout(self.socket_timeout)
-        self._write_all(packet)
+        started = _ticks_ms()
+        try:
+            self._write_all(packet)
+        except Exception as error:
+            raise _stage_error("subscribe_write", started, error)
+        _stage_complete(
+            "subscribe_write",
+            started,
+            packetId=packet_id,
+        )
 
-        while True:
-            received = self.wait_msg()
-            if (
-                isinstance(received, tuple)
-                and received[0] == 0x90
-                and received[1] == packet_id
-            ):
-                if received[2] == 0x80:
-                    raise MQTTProtocolError("broker rejected subscription")
-                return received[2]
+        received = self._wait_for_ack(
+            0x90,
+            packet_id,
+            "suback_wait",
+        )
+        if received[2] == 0x80:
+            raise MQTTProtocolError("broker rejected subscription")
+        return received[2]
 
     def wait_msg(self, operation=None):
         if self.sock is None:
@@ -349,6 +553,10 @@ class MQTTClient:
         if packet_type == 0xD0:  # PINGRESP
             if remaining_length:
                 self._read_exact(remaining_length)
+            if self.ping_sent_ms is not None:
+                _stage_complete("pingresp_wait", self.ping_sent_ms)
+            self.ping_sent_ms = None
+            self.ping_deadline_ms = None
             return 0xD0
 
         if packet_type == 0x40:  # PUBACK
@@ -449,13 +657,13 @@ class WiFiManager:
                     pass
         self.wlan.active(True)
         self.wlan.connect(self.ssid, self.password)
-        started = time.ticks_ms()
+        started = _ticks_ms()
         while not self.is_connected():
             self.feed_watchdog()
-            if time.ticks_diff(time.ticks_ms(), started) >= timeout_ms:
+            if _ticks_diff(_ticks_ms(), started) >= timeout_ms:
                 self.disconnect()
                 raise OSError("Wi-Fi connection timed out")
-            time.sleep_ms(200)
+            _sleep_ms(200)
         _log("INFO", "wifi_connected", ip=self.ip_address())
         return True
 
@@ -499,6 +707,8 @@ class ManagedMQTT:
         reconnect_min_ms=1000,
         reconnect_max_ms=30000,
         wifi_connect_timeout_ms=20000,
+        ping_timeout=5,
+        qos1_retry_limit=1,
         feed_watchdog=None,
     ):
         self.wifi = wifi
@@ -509,6 +719,8 @@ class ManagedMQTT:
         self.password = password
         self.keepalive = int(keepalive)
         self.socket_timeout = int(socket_timeout)
+        self.ping_timeout = max(1, int(ping_timeout))
+        self.qos1_retry_limit = max(0, int(qos1_retry_limit))
         self.ssl_context = create_ssl_context(
             use_tls, tls_verify, ca_file, client_cert, client_key
         )
@@ -529,14 +741,16 @@ class ManagedMQTT:
         self.connected_callback = None
         self.client = None
         self.connected = False
+        self.ready = False
         self.subscriptions = []
+        self.pending_subscriptions = []
         self.retry_delay_ms = self.reconnect_min_ms
-        self.next_retry_ms = time.ticks_ms()
+        self.next_retry_ms = _ticks_ms()
         self.last_disconnect_reason = None
         self.connection_failures = 0
         self.publish_failures = 0
         self.last_publish_error = None
-        self.last_io_ms = time.ticks_ms()
+        self.last_io_ms = _ticks_ms()
 
     def set_callback(self, callback):
         self.callback = callback
@@ -550,17 +764,22 @@ class ManagedMQTT:
         item = (topic, int(qos))
         if item not in self.subscriptions:
             self.subscriptions.append(item)
+            if self.connected and item not in self.pending_subscriptions:
+                self.pending_subscriptions.append(item)
+                self.ready = False
 
     def _mark_disconnected(self, reason=None):
         if self.client is not None:
             self.client.close()
         self.client = None
         self.connected = False
+        self.ready = False
+        self.pending_subscriptions = []
         self.last_disconnect_reason = (
             None if reason is None else str(reason)
         )
-        self.next_retry_ms = time.ticks_add(
-            time.ticks_ms(),
+        self.next_retry_ms = _ticks_add(
+            _ticks_ms(),
             self.retry_delay_ms,
         )
         self.retry_delay_ms = min(
@@ -568,16 +787,56 @@ class ManagedMQTT:
             self.reconnect_max_ms,
         )
         self.connection_failures += 1
+        category = "timeout" if _is_timeout(reason) else "connection"
+        stage = getattr(reason, "stage", None)
+        elapsed_ms = getattr(reason, "elapsed_ms", None)
         _log(
             "WARNING",
             "mqtt_reconnect_scheduled",
+            category=category,
+            elapsedMs=elapsed_ms,
             failureCount=self.connection_failures,
             reason=self.last_disconnect_reason,
-            retryDelayMs=time.ticks_diff(
+            retryDelayMs=_ticks_diff(
                 self.next_retry_ms,
-                time.ticks_ms(),
+                _ticks_ms(),
             ),
+            stage=stage,
         )
+
+    def _finish_connect(self):
+        if self.ready:
+            return
+        self.ready = True
+        _log(
+            "INFO",
+            "mqtt_ready",
+            port=self.port,
+            subscriptions=len(self.subscriptions),
+        )
+        if self.connected_callback:
+            self.connected_callback()
+        if not self.connected or self.client is None:
+            raise OSError("MQTT connection lost during post-connect publish")
+
+    def _subscribe_next(self):
+        if not self.pending_subscriptions:
+            self._finish_connect()
+            return False
+        topic, qos = self.pending_subscriptions[0]
+        self.feed_watchdog()
+        self.client.subscribe(topic, qos)
+        self.pending_subscriptions.pop(0)
+        self.last_io_ms = _ticks_ms()
+        _log(
+            "DEBUG",
+            "mqtt_subscription_restored",
+            remaining=len(self.pending_subscriptions),
+            topic=topic,
+        )
+        if not self.pending_subscriptions:
+            self._finish_connect()
+        return True
 
     def connect(self):
         self.feed_watchdog()
@@ -594,6 +853,7 @@ class ManagedMQTT:
             keepalive=self.keepalive,
             ssl_context=self.ssl_context,
             socket_timeout=self.socket_timeout,
+            ping_timeout=self.ping_timeout,
             server_hostname=self.server if self.tls_verify else None,
         )
         client.set_callback(self.callback)
@@ -605,36 +865,38 @@ class ManagedMQTT:
 
         try:
             client.connect(clean_session=True)
-            for topic, qos in self.subscriptions:
-                self.feed_watchdog()
-                client.subscribe(topic, qos)
         except Exception:
             client.close()
             raise
 
         self.client = client
         self.connected = True
+        self.ready = False
+        self.pending_subscriptions = list(self.subscriptions)
         self.retry_delay_ms = self.reconnect_min_ms
-        self.next_retry_ms = time.ticks_ms()
+        self.next_retry_ms = _ticks_ms()
         self.last_disconnect_reason = None
         self.connection_failures = 0
-        self.last_io_ms = time.ticks_ms()
-        _log("INFO", "mqtt_connected", port=self.port)
-        if self.connected_callback:
-            self.connected_callback()
-        if not self.connected or self.client is None:
-            raise OSError("MQTT connection lost during post-connect publish")
+        self.last_io_ms = _ticks_ms()
+        _log(
+            "INFO",
+            "mqtt_connected",
+            pendingSubscriptions=len(self.pending_subscriptions),
+            port=self.port,
+        )
+        if not self.pending_subscriptions:
+            self._finish_connect()
         return True
 
     def loop(self, allow_reconnect=True):
-        now = time.ticks_ms()
+        now = _ticks_ms()
         if not self.wifi.is_connected() and (self.connected or self.client is not None):
             self._mark_disconnected("Wi-Fi offline")
 
         if not self.connected or self.client is None:
             if (
                 allow_reconnect
-                and time.ticks_diff(now, self.next_retry_ms) >= 0
+                and _ticks_diff(now, self.next_retry_ms) >= 0
             ):
                 try:
                     self.connect()
@@ -643,22 +905,49 @@ class ManagedMQTT:
             return
 
         try:
+            if self.pending_subscriptions or not self.ready:
+                self._subscribe_next()
+                return
+
+            if self.client.ping_timed_out(now):
+                elapsed_ms = _ticks_diff(
+                    now,
+                    self.client.ping_sent_ms,
+                )
+                raise MQTTTimeoutError("pingresp_wait", elapsed_ms)
+
             operation = self.client.check_msg()
             if operation is not None:
                 self.last_io_ms = now
-            if time.ticks_diff(now, self.last_io_ms) >= self.keepalive * 500:
-                self.client.ping()
-                self.last_io_ms = now
+            if self.client.ping_timed_out(now):
+                elapsed_ms = _ticks_diff(
+                    now,
+                    self.client.ping_sent_ms,
+                )
+                raise MQTTTimeoutError("pingresp_wait", elapsed_ms)
+            if (
+                self.client.ping_sent_ms is None
+                and _ticks_diff(now, self.last_io_ms)
+                >= self.keepalive * 500
+            ):
+                if self.client.ping():
+                    self.last_io_ms = now
         except Exception as error:
             self._mark_disconnected(error)
 
     def publish(self, topic, message, retain=False, qos=0):
-        if not self.connected or self.client is None:
+        if not self.connected or not self.ready or self.client is None:
             return False
         try:
             self.feed_watchdog()
-            self.client.publish(topic, message, retain=retain, qos=qos)
-            self.last_io_ms = time.ticks_ms()
+            self.client.publish(
+                topic,
+                message,
+                retain=retain,
+                qos=qos,
+                qos1_retry_limit=self.qos1_retry_limit,
+            )
+            self.last_io_ms = _ticks_ms()
             self.publish_failures = 0
             self.last_publish_error = None
             return True
@@ -688,7 +977,7 @@ class ManagedMQTT:
     def force_reconnect(self):
         self._mark_disconnected("forced reconnect")
         self.retry_delay_ms = self.reconnect_min_ms
-        self.next_retry_ms = time.ticks_ms()
+        self.next_retry_ms = _ticks_ms()
 
 
 def default_client_id(prefix="pico"):
