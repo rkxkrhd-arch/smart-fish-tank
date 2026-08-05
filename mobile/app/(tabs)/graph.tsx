@@ -33,11 +33,22 @@ import { useGraphStore } from "@/store/graph-store";
 
 const CHART_CARD_VERTICAL_PADDING = 18;
 
-/** 화면 탭 id → 서버 계약값. 활동량은 아직 목업이라 뺀다. */
-const SERVER_METRIC: Partial<Record<MetricId, GraphMetric>> = {
+/**
+ * 화면 탭 id → 서버 계약값.
+ *
+ * 🔴 활동량을 여기에 넣었다 (S15P11E205-273). 그전에는 목업이었다 — 차트·통계·AI 요약이
+ * 전부 하드코딩된 숫자와 문장이었다.
+ *
+ * `vision_result` 는 아직 0행이지만 **그래서 배선을 미루면 안 된다.** 서버는 표본이 0건일 때
+ * "카메라 모듈이 연결되면 표시됩니다" 를 내려주도록 이미 되어 있고(`NoDataMessages`),
+ * 목업을 남겨 두면 데이터가 들어와도 **화면이 영원히 가짜 숫자를 보여준다** — 그리고
+ * 글과 그림이 멀쩡히 있어서 아무도 눈치채지 못한다.
+ */
+const SERVER_METRIC: Record<MetricId, GraphMetric> = {
   temp: "TEMPERATURE",
   ph: "PH",
   nh3: "AMMONIA",
+  activity: "ACTIVITY",
 };
 
 const SERVER_INTERVAL: Record<RangeId, GraphInterval> = {
@@ -45,8 +56,22 @@ const SERVER_INTERVAL: Record<RangeId, GraphInterval> = {
   day: "DAY",
 };
 
-/** 지표별 소수 자리수. 수온 24.4923 을 그대로 띄우면 읽기 어렵다. */
-const STAT_DIGITS: Record<string, number> = { temp: 2, ph: 2 };
+/**
+ * 지표별 소수 자리수. 수온 24.4923 을 그대로 띄우면 읽기 어렵다.
+ *
+ * 활동량은 **0** 이다 — `vision_result.activity_level` 이 INT 라 소수점이 없다.
+ * "54.0%" 를 띄우면 0.1 단위로 측정되는 값처럼 보인다.
+ */
+const STAT_DIGITS: Record<string, number> = { temp: 2, ph: 2, activity: 0 };
+
+/**
+ * 통계 바 값에 붙일 단위.
+ *
+ * ⚠️ 활동량의 `%` 는 **아직 확정된 척도가 아니다.** 의도된 범위는 0~100 이지만 변환 기준이
+ * 미정이고(`AiVisionPayload.activityLevel`) DB 의 옛 행은 0~9 였다. AI 파트가 0~100 을
+ * 확정하면 그대로 맞고, 그 전에 값이 들어오면 "9%" 처럼 실제보다 낮게 읽힐 수 있다.
+ */
+const STAT_UNIT: Record<string, string> = { temp: "°C", activity: "%" };
 
 export default function GraphScreen() {
   const insets = useSafeAreaInsets();
@@ -86,19 +111,17 @@ export default function GraphScreen() {
   //    같은 문장을 공유한다(2026-08-04 결정). 넣으면 토글할 때마다 모델 호출이
   //    새로 나가고, 같은 지표인데 문장이 계속 바뀌어 값이 변한 것처럼 읽힌다.
   useEffect(() => {
-    if (serverMetric) ensureAiSummary(serverMetric);
+    ensureAiSummary(serverMetric);
   }, [serverMetric, ensureAiSummary]);
 
   // 새로고침은 그래프와 요약을 같이 갱신한다. 서버에 캐시가 없어 요약도 새로 만들어진다.
   const handleRefresh = useCallback(() => {
     refresh();
-    if (serverMetric) refreshAiSummary(serverMetric);
+    refreshAiSummary(serverMetric);
   }, [refresh, refreshAiSummary, serverMetric]);
 
-  const history = serverMetric
-    ? historyOf(serverMetric, serverInterval)
-    : undefined;
-  const summary = serverMetric ? summaryOf(serverMetric) : undefined;
+  const history = historyOf(serverMetric, serverInterval);
+  const summary = summaryOf(serverMetric);
 
   const chartPoints = useMemo(
     () => toChartPoints(history, serverInterval),
@@ -117,26 +140,12 @@ export default function GraphScreen() {
         : NH3_SERIES.hourTitle
       : METRIC_SERIES[metric].title;
 
-  // 서버 지표가 배선된 탭(수온·pH·암모니아)은 실제 AI 요약을 쓴다.
-  //
-  // 활동량만 목업을 유지한다 — 차트 자체가 아직 목업이라(SERVER_METRIC 에 없다)
-  // 요약만 진짜로 만들면 글과 그림이 서로 다른 데이터를 말하게 된다.
-  // SERVER_METRIC 에 없는 탭은 활동량 하나뿐이라 리터럴로 집는다
-  // (METRIC_SERIES 는 nh3 키가 없는 타입이라 metric 으로 인덱싱할 수 없다).
-  const aiSummary = serverMetric
-    ? aiSummaryOf(serverMetric)
-    : METRIC_SERIES.activity.aiSummary;
+  // 네 탭 모두 실제 AI 요약을 쓴다. 표본이 0건인 지표는 서버가 지표에 맞는 안내 문구를
+  // 내려준다("카메라 모듈이 연결되면 표시됩니다").
+  const aiSummary = aiSummaryOf(serverMetric);
 
   // 통계 바는 항상 지난 24시간이다. 시간↔일 을 바꿔도 값이 안 바뀐다(서버 계약).
   const statItems: StatItem[] = useMemo(() => {
-    if (metric === "activity") {
-      return [
-        { label: "최고", value: `${METRIC_SERIES.activity.max}` },
-        { label: "평균", value: `${METRIC_SERIES.activity.avg}` },
-        { label: "최저", value: `${METRIC_SERIES.activity.min}` },
-      ];
-    }
-
     if (metric === "nh3") {
       const worst = ammoniaLevelLabel(summary?.worstLevel ?? null);
       return [
@@ -146,18 +155,33 @@ export default function GraphScreen() {
           valueColor: worst === "—" ? undefined : nh3ColorFor(worst),
         },
         {
+          // 🔴 null 을 0 으로 바꾸지 않는다 (S15P11E205-273). 서버는 "측정을 못 했다" 를
+          //    null 로, "측정했는데 한 번도 안 벗어났다" 를 0 으로 구분해서 준다
+          //    (`countAmmoniaRisingEdges`). `?? 0` 으로 접으면 **센서가 죽은 어항에
+          //    "정상 이탈 0회" 가 떠서 안전하다고 읽힌다** — 정확히 반대다.
           label: "정상 이탈 횟수",
-          value: summary ? `${summary.abnormalCount ?? 0}회` : "—",
+          value:
+            summary?.abnormalCount === null ||
+            summary?.abnormalCount === undefined
+              ? "—"
+              : `${summary.abnormalCount}회`,
         },
       ];
     }
 
     const digits = STAT_DIGITS[metric] ?? 1;
-    const unit = metric === "temp" ? "°C" : "";
+    const unit = STAT_UNIT[metric] ?? "";
+
+    // 값이 없으면 단위를 붙이지 않는다 — "—°C" 는 0도로 읽히거나 그냥 깨져 보인다.
+    const stat = (value: number | null | undefined) => {
+      const text = formatStat(value ?? null, digits);
+      return value === null || value === undefined ? text : `${text}${unit}`;
+    };
+
     return [
-      { label: "최고", value: `${formatStat(summary?.max ?? null, digits)}${unit}` },
-      { label: "평균", value: `${formatStat(summary?.avg ?? null, digits)}${unit}` },
-      { label: "최저", value: `${formatStat(summary?.min ?? null, digits)}${unit}` },
+      { label: "최고", value: stat(summary?.max) },
+      { label: "평균", value: stat(summary?.avg) },
+      { label: "최저", value: stat(summary?.min) },
     ];
   }, [metric, summary]);
 
@@ -167,9 +191,10 @@ export default function GraphScreen() {
     setChartCardHeight(e.nativeEvent.layout.height);
   }
 
-  const hasData =
-    metric === "activity" ||
-    (metric === "nh3" ? ammoniaPoints : chartPoints).length > 0;
+  // 🔴 활동량도 예외가 아니다 (S15P11E205-273). 예전에는 `metric === "activity" ||` 가
+  //    앞에 붙어 있어서 목업 차트가 언제나 그려졌다. 실 데이터를 붙인 지금 그 예외를
+  //    남겨 두면 데이터가 0행인데 빈 차트 틀이 그려진다.
+  const hasData = (metric === "nh3" ? ammoniaPoints : chartPoints).length > 0;
 
   return (
     <View style={[styles.screen, { paddingTop: insets.top + 16 }]}>
@@ -198,7 +223,7 @@ export default function GraphScreen() {
             ) : metric === "activity" ? (
               <ActivityBarChart
                 key={range}
-                points={METRIC_SERIES.activity[range]}
+                points={chartPoints}
                 height={chartHeight}
               />
             ) : metric === "nh3" ? (

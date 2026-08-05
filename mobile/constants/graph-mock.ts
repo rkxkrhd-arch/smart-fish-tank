@@ -4,7 +4,30 @@ export type MetricId = "temp" | "ph" | "nh3" | "activity";
 export type ContinuousMetricId = "temp" | "ph" | "activity";
 export type RangeId = "hour" | "day";
 
-export type ChartPoint = { label: string; value: number; isAnchor?: boolean };
+/**
+ * 차트 점 하나.
+ *
+ * `value` 는 그 칸의 평균이고 선·막대가 그것으로 그려진다. `min`·`max`·`count`·`at` 은
+ * **터치 툴팁 전용**이다 (S15P11E205-273).
+ *
+ * 🔴 서버는 이 넷을 처음부터 내려주고 있었다(`GraphPoint`). 화면이 `avg` 만 쓰고 나머지를
+ * 버리는 바람에 "그 시간의 최저·최고" 를 볼 방법이 없었을 뿐이다 — 추가 요청이 필요 없다.
+ *
+ * 목업에는 이 넷이 없다. 그래서 전부 옵셔널이고, 없으면 툴팁이 평균만 보여준다.
+ */
+export type ChartPoint = {
+  label: string;
+  value: number;
+  isAnchor?: boolean;
+  /** 그 칸의 최저. 서버 `GraphPoint.min` */
+  min?: number;
+  /** 그 칸의 최고. 서버 `GraphPoint.max` */
+  max?: number;
+  /** 그 칸의 표본 수. 5초 주기면 1시간에 720이 정상이다 */
+  count?: number;
+  /** 툴팁 머리에 쓸 시각. 축 라벨은 "-3" 같은 상대 표기라 그대로 쓸 수 없다 */
+  at?: string;
+};
 
 export type MetricSeries = {
   title: string;

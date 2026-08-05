@@ -57,7 +57,31 @@ function withAnchors<T extends { bucketStart: string }>(
   });
 }
 
-/** 수온·pH 처럼 연속값인 지표. 버킷 평균을 점으로 쓴다. */
+/**
+ * 툴팁 머리에 쓸 시각. 축 라벨과 달리 **항상 절대 표기**다.
+ *
+ * 축은 자리가 없어 "-3" 같은 상대 라벨을 섞지만, 툴팁은 사용자가 그 점을 직접 짚은 것이라
+ * "언제" 가 가장 먼저 필요하다. 시간 단위에서는 날짜까지 적는다 — 24칸이면 자정을 넘어가고,
+ * 그때 "03:00" 만 보이면 어제인지 오늘인지 알 수 없다.
+ */
+function tooltipLabel(iso: string, interval: GraphInterval): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+
+  const md = `${d.getMonth() + 1}/${d.getDate()}`;
+  if (interval === "HOUR") {
+    return `${md} ${String(d.getHours()).padStart(2, "0")}:00`;
+  }
+  return md;
+}
+
+/**
+ * 수온·pH·활동량처럼 연속값인 지표. 버킷 평균을 점으로 쓴다.
+ *
+ * 🔴 `min`·`max`·`count` 를 **버리지 않는다** (S15P11E205-273). 서버가 버킷마다 이미
+ * 내려주는 값이고, 이것이 터치 툴팁의 "그 시간 최저·최고" 가 된다. 이전에는 `avg` 만
+ * 옮겨 담아서 같은 정보를 화면에서 볼 방법이 없었다.
+ */
 export function toChartPoints(
   history: GraphHistory | undefined,
   interval: GraphInterval,
@@ -72,6 +96,11 @@ export function toChartPoints(
     label: labels[i].label,
     isAnchor: labels[i].isAnchor,
     value: Number(p.avg),
+    // null 을 0 으로 바꾸지 않는다 — 툴팁이 "최저 0" 을 띄우면 그래프와 다른 말을 한다.
+    min: p.min === null ? undefined : p.min,
+    max: p.max === null ? undefined : p.max,
+    count: p.count,
+    at: tooltipLabel(p.bucketStart, interval),
   }));
 }
 

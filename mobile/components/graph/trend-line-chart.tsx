@@ -1,6 +1,7 @@
 import { useWindowDimensions } from "react-native";
 import { LineChart } from "react-native-gifted-charts";
 
+import { PointTooltip, TOOLTIP_WIDTH } from "@/components/graph/point-tooltip";
 import { colors } from "@/constants/theme";
 import { ChartPoint } from "@/constants/graph-mock";
 import {
@@ -79,6 +80,9 @@ export function TrendLineChart({
   const data = points.map((p) => ({
     value: p.value,
     label: p.label,
+    // 🔴 원본 점을 그대로 실어 둔다. pointerConfig 의 pointerLabelComponent 는 이 배열의
+    //    항목만 받으므로, 여기에 안 넣으면 최저·최고를 말풍선에서 꺼낼 방법이 없다.
+    point: p,
     hideDataPoint: !p.isAnchor,
     dataPointColor: colors.chartLine,
     dataPointRadius: 3,
@@ -128,6 +132,34 @@ export function TrendLineChart({
       scrollToEnd
       showScrollIndicator
       nestedScrollEnabled
+      /**
+       * 짚으면 그 칸의 최고·평균·최저를 보여준다 (S15P11E205-273).
+       *
+       * 🔴 `activatePointersOnLongPress` 를 켜지 않는다. 차트가 가로 ScrollView 안에 있어서
+       *    짧은 탭을 포인터가 먹으면 스크롤이 막히지만, 길게 눌러야만 뜨면 사용자가
+       *    기능이 있는지 모른다. gifted-charts 의 기본 동작(누른 채 끌기)이 둘을 만족한다.
+       *
+       * `persistPointer` 를 끈 것은 손을 떼면 말풍선이 사라지게 하려는 것이다 — 남겨 두면
+       * 다음에 탭을 옮겼을 때 이전 지표의 값이 잠깐 보인다.
+       */
+      pointerConfig={{
+        pointerStripHeight: plotHeight,
+        pointerStripColor: colors.border,
+        pointerStripWidth: 1,
+        pointerColor: colors.chartLine,
+        radius: 4,
+        pointerLabelWidth: TOOLTIP_WIDTH,
+        pointerLabelHeight: 62,
+        // 말풍선을 손가락 위쪽에 띄운다. 아래로 두면 손에 가려 읽을 수 없다.
+        shiftPointerLabelY: -8,
+        autoAdjustPointerLabelPosition: true,
+        persistPointer: false,
+        pointerLabelComponent: (items: { point?: ChartPoint }[]) => {
+          const point = items?.[0]?.point;
+          if (!point) return null;
+          return <PointTooltip point={point} unit={unit} digits={digits} />;
+        },
+      }}
     />
   );
 }
