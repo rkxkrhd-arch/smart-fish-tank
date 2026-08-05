@@ -3,7 +3,6 @@ package com.smartfishtank.control.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartfishtank.control.dto.CommandResultPayload;
-import com.smartfishtank.control.dto.FeederStatusPayload;
 import com.smartfishtank.control.entity.Actuator;
 import com.smartfishtank.control.entity.ActuatorState;
 import com.smartfishtank.control.entity.ActuatorType;
@@ -27,7 +26,13 @@ import java.time.format.DateTimeFormatter;
 import java.util.Optional;
 
 /**
- * 급여기 → 백엔드 수신 처리. {@code commands/result} 와 {@code status/feeder} 두 토픽을 맡는다.
+ * 급여기 → 백엔드 수신 처리. 맡는 토픽은 {@code commands/result} <b>하나뿐</b>이다.
+ *
+ * <p>🔴 <b>{@code status/feeder} 는 제거했다</b>(S15P11E205-257). 펌웨어가 더 이상 발행하지 않는데
+ * ({@code FEEDER_MQTT_CONTRACT.md} 6장) 브로커에는 옛 펌웨어의 retained 메시지가 남아 있어서,
+ * 구독을 유지하면 앱이 재시작할 때마다 그 낡은 값을 다시 받아 급여기 상태를
+ * {@code UNKNOWN} 으로 덮어썼다 — 되돌려 줄 발행자가 없으므로 그대로 굳는다.
+ * <b>급여기 상태의 유일한 원천은 이제 {@code commands/result} 다.</b>
  *
  * <p>호출자는 {@code MqttClientManager.messageArrived} 이고 그건 <b>Paho 수신 스레드</b>다.
  * 그 스레드는 하나뿐이라, 예외가 콜백 밖으로 나가면 클라이언트가 연결을 끊고
@@ -42,8 +47,12 @@ import java.util.Optional;
  * 이 저장소의 규칙은 "트랜잭션 경계는 리포지토리 메서드에 둔다" 이다.
  *
  * <p>🔴 <b>{@code dispatch_status} 를 판단 조건에 쓰지 않는다.</b> 급여기가 즉시 실행하면
- * 결과가 {@code SENT} 커밋보다 먼저 도착할 수 있고, 예약 급여는 대응하는 {@code device_command}
- * 자체가 없다. "SENT 인 명령만 처리" 같은 조건을 걸면 정상 급여가 버려진다.
+ * 결과가 {@code SENT} 커밋보다 먼저 도착할 수 있다. "SENT 인 명령만 처리" 같은 조건을 걸면
+ * 정상 급여가 버려진다.
+ *
+ * <p>⚠️ <b>예약 급여 결과는 오지 않는다</b>({@code FEEDER_MQTT_CONTRACT.md} 205행 —
+ * 결과는 수동 {@code FEED}·{@code STOP} 에 대해서만 전송된다). 즉 자동 급여는
+ * <b>사용자에게 알릴 방법이 없다.</b> 여기서 도착하는 결과는 전부 수동 급여의 것이다.
  */
 @Service
 @RequiredArgsConstructor
@@ -90,17 +99,22 @@ public class FeederInboundService {
             return;   // parse() 가 이미 원문을 로그에 남겼다
         }
 
-        boolean success = CommandResultPayload.STATUS_SUCCESS.equalsIgnoreCase(payload.status());
-        if (!success) {
-            // 🔴 SUCCESS 만 성공으로 본다. HW 가 보낼 값 집합을 아직 모르므로
-            //    모르는 값을 성공으로 오인하는 쪽이 훨씬 위험하다("급여 완료" 알림이 헛나간다).
-            //    대신 원문을 반드시 남긴다 — HW 가 "OK" 를 보내고 있다면 이 로그가 유일한 단서다.
-            log.warn("[feeder] 성공이 아닌 급여 결과 — status 원문={} commandId={}",
-                    payload.status(), payload.commandId());
+        boolean success = payload.isSuccess();
+
+        if (payload.success() == null) {
+            // 🔴 success 필드가 아예 없었다. 계약서 5장은 이 필드를 필수로 규정하지만
+            //    커밋된 펌웨어는 아직 status 문자열을 보낸다(main.py:479-491).
+            //    실패로 처리하되 원문을 남긴다 — 이 로그가 HW 갱신 여부를 확인할 유일한 단서다.
+            log.warn("[feeder] 급여 결과에 success 필드가 없다 — 실패로 처리한다. "
+                            + "펌웨어가 계약서 5장으로 갱신됐는지 확인 필요. 원문={}",
+                    json);
+        } else if (!success) {
+            log.warn("[feeder] 급여 실패 결과 commandId={} reason={}",
+                    payload.commandId(), payload.reason());
         }
 
-        log.info("[feeder] 급여 결과 수신 commandId={} status={} finishedAt={}",
-                payload.commandId(), payload.status(), payload.finishedAt());
+        log.info("[feeder] 급여 결과 수신 commandId={} success={} reason={}",
+                payload.commandId(), payload.success(), payload.reason());
 
         notifyFeedResult(success, payload);
 
@@ -144,45 +158,7 @@ public class FeederInboundService {
         }
     }
 
-    /**
-     * {@code status/feeder} — 급여기의 현재 상태로 {@code actuator.current_state} 를 맞춘다.
-     *
-     * <p><b>이벤트 행을 남기지 않는다.</b> 이 토픽은 retain=true 라 구독하는 순간과
-     * 앱이 재시작할 때마다 같은 옛 메시지가 다시 들어온다. 받을 때마다 기록하면
-     * 재시작 횟수만큼 급여 이력이 부풀려진다. 상태는 "됐다" 가 아니라 "지금 이렇다" 이다.
-     */
-    public void handleStatus(String json) {
-        FeederStatusPayload payload = parse(json, FeederStatusPayload.class);
-        if (payload == null) {
-            return;
-        }
-
-        // 급여 잠금은 담을 컬럼이 없어 오늘은 로그로만 남긴다.
-        // 컬럼을 미리 만들면 HW 가 이 필드를 안 보낼 때 영영 NULL 인 컬럼이 남는다.
-        if (Boolean.TRUE.equals(payload.feedLocked())) {
-            log.info("[feeder] 급여 잠금 상태 보고 — locks={} reportedAt={}",
-                    payload.feedLocks(), payload.reportedAt());
-        }
-
-        findFeeder().ifPresent(feeder -> applyState(feeder, toState(payload.state()), utcNow()));
-    }
-
-    /**
-     * 상태 문자열 → enum. <b>{@code valueOf} 를 직접 부르지 않는다</b> —
-     * 모르는 값에서 {@code IllegalArgumentException} 이 나 콜백까지 올라간다.
-     */
-    private ActuatorState toState(String state) {
-        if ("ON".equalsIgnoreCase(state)) {
-            return ActuatorState.ON;
-        }
-        if ("OFF".equalsIgnoreCase(state)) {
-            return ActuatorState.OFF;
-        }
-        log.warn("[feeder] 알 수 없는 상태 문자열={} — UNKNOWN 으로 둔다", state);
-        return ActuatorState.UNKNOWN;
-    }
-
-    /** 값이 실제로 바뀐 경우에만 저장한다. retain 재수신마다 UPDATE 를 날릴 이유가 없다. */
+    /** 값이 실제로 바뀐 경우에만 저장한다. 같은 값이면 UPDATE 를 날릴 이유가 없다. */
     private void applyState(Actuator feeder, ActuatorState next, LocalDateTime now) {
         if (feeder.changeState(next, now)) {
             actuatorRepository.save(feeder);
