@@ -356,7 +356,7 @@ const styles = StyleSheet.create({
   // 알 수 없다. 홈 화면의 섹션 제목(home.tsx sectionTitle)과 크기를 맞춘다.
   sectionTitle: {
     fontSize: 13,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.text,
     marginBottom: 8,
     paddingHorizontal: 4,
@@ -399,7 +399,7 @@ const styles = StyleSheet.create({
 
   salinityValue: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.text,
     minWidth: 48,
     textAlign: "right",
@@ -430,7 +430,7 @@ const styles = StyleSheet.create({
 
   rowSaveBtnText: {
     fontSize: 13,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.white,
   },
 

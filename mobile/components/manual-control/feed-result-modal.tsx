@@ -166,7 +166,7 @@ const styles = StyleSheet.create({
 
   btnStrongText: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.white,
   },
 
@@ -177,7 +177,7 @@ const styles = StyleSheet.create({
 
   btnQuietText: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.textSubtle,
   },
 });
