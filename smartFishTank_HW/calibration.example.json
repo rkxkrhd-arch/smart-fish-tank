@@ -2,7 +2,9 @@
   "ph": {
     "calibrated": false,
     "neutralMv": 1500.0,
-    "acidMv": 2000.0
+    "acidMv": 2000.0,
+    "neutralPh": 6.86,
+    "acidPh": 4.01
   },
   "ammonia": {
     "calibrated": false,
@@ -14,5 +16,8 @@
       "ALARM": null,
       "TOXIC": null
     }
+  },
+  "feeder": {
+    "gramsPerSecond": 0.2
   }
 }

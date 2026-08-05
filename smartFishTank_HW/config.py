@@ -86,7 +86,6 @@ LEVEL_DEBOUNCE_MS = 100
 # ---------------------------------------------------------------------------
 I2C0_FREQUENCY = 100_000
 ADS1115_ADDRESS = 0x48
-
 # The user's current INA3221 was detected at 0x41. It is not published in the
 # compact telemetry path, but the address is retained for correct discovery.
 INA3221_ADDRESS = 0x41
@@ -96,7 +95,6 @@ ADS1115_GAIN_VOLTS = 4.096
 ADS1115_DATA_RATE = 128
 ADS1115_PH_CHANNEL = 0
 INA_SHUNT_OHMS = (0.1, 0.1, 0.1)
-
 # False means the board is optional connection-diagnostics hardware. A missing
 # INA3221 is then reported as SKIPPED instead of inflating sensor errorCount.
 INA_MEASUREMENT_CONFIGURED = False
@@ -113,7 +111,6 @@ AMMONIA_CALIBRATION_SAMPLE_DELAY_MS = 60
 
 MIN_VALID_TEMPERATURE_C = 5.0
 MAX_VALID_TEMPERATURE_C = 40.0
-
 PH_SAMPLE_COUNT = 7
 PH_CALIBRATION_SAMPLE_COUNT = 30
 PH_CALIBRATION_DISCARD_COUNT = 5
@@ -128,14 +125,11 @@ PH_MAX_VALID_OUTPUT_V = 3.05
 # PCA9685 + SG90 feeder
 # ---------------------------------------------------------------------------
 I2C1_FREQUENCY = 100_000
-
 # The installed board was detected at its individual address 0x60. Address
 # 0x70 is the PCA9685 All Call address and must not be used as the device ID.
 PCA9685_ADDRESS = 0x60
 PCA9685_FREQUENCY_HZ = 50
-
 FEEDER_ENABLED = True
-
 # Physical main.py integration is enabled after external 5V, common GND,
 # OE-GND, address 0x60 and the calibrated angles were confirmed.
 FEEDER_DRY_RUN = False
@@ -155,12 +149,10 @@ FEEDER_GRAMS_PER_SECOND_DEFAULT = 0.20
 TELEMETRY_INTERVAL_MS = 5_000
 TELEMETRY_QOS = 1
 TELEMETRY_RETAIN = True
-
 # Physical integration diagnostics: print the exact compact sensor payload
 # sent to MQTT once per telemetry cycle. Keep this to one line so actuator and
 # network state-change logs remain readable alongside the measured values.
 DEBUG_PRINT_TELEMETRY = True
-
 # Compatibility for a Pico that temporarily runs an older main.py during a
 # staged upload. The current main.py logs only state changes and does not use
 # this value, but retaining it prevents a mixed-version boot from crashing.
@@ -174,7 +166,6 @@ GC_INTERVAL_MS = 30_000
 MQTT_KEEPALIVE_SECONDS = 30
 MQTT_RECONNECT_MIN_MS = 1_000
 MQTT_RECONNECT_MAX_MS = 30_000
-
 # MQTT runs in the same MicroPython thread as local control. Keep each network
 # wait bounded so a missing PUBACK cannot delay a water-level safety stop for
 # tens of seconds. QoS 1 delivery is retried after reconnect by the next
@@ -199,12 +190,10 @@ NTP_RESYNC_INTERVAL_MS = 6 * 60 * 60 * 1000
 # ---------------------------------------------------------------------------
 CALIBRATION_FILE = "/calibration.json"
 CONTROL_CONFIG_FILE = "/control_config.json"
-
 # Start every automatic-control policy enabled until the retained backend
 # configuration arrives. The persisted file remains a diagnostic record but
 # must not preserve an old OFF state across a device reboot.
 CONTROL_CONFIG_LOAD_SAVED_ON_BOOT = False
-
 SCHEDULE_FILE = "/feeder_schedules.json"
 SCHEDULER_STATE_FILE = "/scheduler_state.json"
 PROCESSED_COMMANDS_FILE = "/processed_commands.json"
