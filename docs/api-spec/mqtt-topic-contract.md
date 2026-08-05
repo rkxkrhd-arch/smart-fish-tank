@@ -11,6 +11,56 @@
 >
 > HW 에 ACL 갱신을 요청해 둔 상태다. 갱신 전까지 **v2.0 신규 토픽은 로컬 `mqtt-local` 에서만 통하고 EC2 에서는 조용히 버려진다.**
 > EC2 aclfile 은 HW 팀 소유다 — 직접 수정하지 않는다.
+>
+> 🔴 **위 표의 `2026-07-24 / v1` 은 그 시점의 기록이다. EC2 aclfile 은 그 뒤 갱신되었다** —
+> 2026-08-05 에 실브로커 `acl` 을 직접 읽은 결과를 [§EC2 실브로커 ACL 실측](#ec2-실브로커-acl-실측-2026-08-05) 에 남겼다. 아래 토픽 표의 `EC2 ACL` 열보다 그 절이 최신이다.
+
+## EC2 실브로커 ACL 실측 (2026-08-05)
+
+> **출처** — 2026-08-05, EC2 배포서버에서 실브로커가 읽는 aclfile
+> `/home/ubuntu/smart-fishtank/mosquitto/config/acl` (HW 스택 소유) 을 **직접 확인**.
+> `S15P11E205-257` 의 `MQTT_CONTROL_CONFIG_ENABLED=true` 적용 건을 처리하면서 측정했다.
+>
+> 🔴 **이 값은 2026-08-05 시점의 스냅샷이다. 지시가 아니다.**
+> aclfile 은 HW 팀 소유라 우리 통보 없이 바뀔 수 있다. 켜기 전에는 **다시 읽어라.**
+
+측정 범위는 **`backend_e205` 계정 한 개**다. 다른 계정(`raspi_e205` · `jetson_e205` · `frontend_e205_ro`)의 항목은 이번에 기록하지 않았다.
+
+```
+user backend_e205
+  topic read  smartfishtank/e205/telemetry
+  topic read  smartfishtank/e205/device/cooler
+  topic read  smartfishtank/e205/device/air
+  topic read  smartfishtank/e205/device/water-pump
+  topic write smartfishtank/e205/commands/feeder
+  topic write smartfishtank/e205/control/config          ← 있다
+  topic write smartfishtank/e205/config/feeder/schedules
+  topic read  smartfishtank/e205/commands/result
+  topic read  smartfishtank/e205/status/feeder
+  topic read  smartfishtank/e205/ai
+  topic read  smartfishtank/e205/heartbeat
+```
+
+브로커 로그의 **ACL 거부 0건**도 같이 확인했다.
+
+읽어낸 사실 셋:
+
+| | 실측 | 이 문서의 기존 서술과의 관계 |
+|---|---|---|
+| `control/config` write | **있다** | 이 문서 토픽 표에 아직 행이 없다 — 옛 이름 `config/runtime` 이 그 자리에 남아 있다 |
+| `device/cooler` · `device/air` · `device/water-pump` read | **셋 다 있다** | 장치 **상태** 축이다. 이 문서 표의 `commands/device/*`(BE→Pico 수동 제어)와 **다른 토픽**이다. 상태 축 계약은 [`../S15P11E205-231-actuator-status-design.md`](../S15P11E205-231-actuator-status-design.md) |
+| `state` · `status/connection` · `ack` · `commands/device/*` · `commands/emergency-stop` | **backend_e205 항목에 없었다** | 표의 `❌ 대기` 와 일치한다 |
+
+그래서 `MQTT_CONTROL_CONFIG_ENABLED=true` 는 **EC2 에서 안전하다** — 브로커가 발행을 받아들인다(write 권한 있음 · 거부 0건).
+2026-08-05 에 EC2 `.env` 를 `true` 로 바꾸고 재기동한 뒤 `PUT /api/v1/tanks/1/devices` 로 발행까지 확인했다.
+스위치 자체 설명은 `.env.example` 의 `MQTT_CONTROL_CONFIG_ENABLED` 주석에 있다.
+
+🔴 **확인된 것은 브로커 단계까지다.** 펌웨어가 `control/config` 를 구독해 적용하는지는 **별개의 관문**이고
+(`S15P11E205-199` · `TankSettingPublisher` javadoc ②) 이번 측정 범위가 아니다.
+"발행이 성공했다" 를 "기기가 반영했다" 로 읽지 마라 — 이 토픽에서 그 혼동이 정확히 이 플래그를 만든 이유다.
+
+⚠️ 저장소 사본 `infra/mosquitto/acl` 은 **브로커가 읽는 파일이 아니다** — 로컬 재현용이고 문서 역할만 한다.
+2026-08-05 기준으로 그 사본은 위 실측과 어긋나 있다(옛 이름 `config/runtime`, `device/*` 관련 주석). **갱신은 `S15P11E205-257` 이 담당한다.**
 
 ## 브로커
 - **실서버:** `i15e205.p.ssafy.io:1883` (HW 운영), `allow_anonymous false` + ACL 강제.
