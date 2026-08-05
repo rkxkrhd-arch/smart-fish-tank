@@ -1,4 +1,4 @@
-"""Smart Fish Tank Pico 2 W sensing and local auto-control configuration.
+"""Smart Fish Tank Pico 2 W integrated DRY RUN configuration.
 
 Hardware used by this firmware:
 - Sensor bus I2C0: GP4/GP5
@@ -7,9 +7,11 @@ Hardware used by this firmware:
 - Drain water pump MOSFET: GP12
 - Cooling fan MOSFET: GP14
 - Air pump MOSFET: GP15
+- PCA9685 feeder bus I2C1: GP6/GP7
+- SG90 feeder servo: PCA9685 channel 0
 """
 
-PROJECT_VERSION = "4.0.0-sensing-only"
+PROJECT_VERSION = "6.0.0-integration-dry-run"
 SCHEMA_VERSION = "4.0"
 AQUARIUM_ID = "e205"
 DEVICE_ID = "raspi-e205-01"
@@ -22,6 +24,8 @@ TIMEZONE_OFFSET_SECONDS = 9 * 60 * 60
 PIN_DS18B20 = 2                 # GP2, physical pin 4
 PIN_I2C0_SDA = 4                # GP4, physical pin 6
 PIN_I2C0_SCL = 5                # GP5, physical pin 7
+PIN_I2C1_SDA = 6                # GP6, physical pin 9
+PIN_I2C1_SCL = 7                # GP7, physical pin 10
 PIN_LEVEL_TANK_NORMAL = 8       # GP8, physical pin 11
 PIN_LEVEL_TANK_ABNORMAL = 9     # GP9, physical pin 12
 PIN_LEVEL_FRESHWATER = 10       # GP10, physical pin 14
@@ -80,6 +84,26 @@ PH_MIN_VALID_OUTPUT_V = 0.05
 PH_MAX_VALID_OUTPUT_V = 3.05
 
 # ---------------------------------------------------------------------------
+# PCA9685 + SG90 feeder
+# ---------------------------------------------------------------------------
+I2C1_FREQUENCY = 100_000
+PCA9685_ADDRESS = 0x40
+PCA9685_FREQUENCY_HZ = 50
+FEEDER_ENABLED = True
+# Keep True until the servo has its own power and common GND is verified.
+FEEDER_DRY_RUN = True
+FEEDER_CHANNEL = 0
+FEEDER_IDLE_ANGLE = 90
+FEEDER_ACTIVE_ANGLE = 120
+FEEDER_MIN_US = 600
+FEEDER_MAX_US = 2400
+FEEDER_RETURN_SETTLE_MS = 350
+FEEDER_MIN_DURATION_MS = 100
+FEEDER_MAX_DURATION_MS = 10_000
+FEEDER_GRAMS_PER_SECOND_DEFAULT = 0.20
+FEEDER_STATUS_INTERVAL_MS = 30_000
+
+# ---------------------------------------------------------------------------
 # Main loop and telemetry
 # ---------------------------------------------------------------------------
 TELEMETRY_INTERVAL_MS = 5_000
@@ -96,7 +120,11 @@ MQTT_KEEPALIVE_SECONDS = 30
 MQTT_RECONNECT_MIN_MS = 1_000
 MQTT_RECONNECT_MAX_MS = 30_000
 MQTT_SOCKET_TIMEOUT_SECONDS = 10
+MQTT_PING_TIMEOUT_SECONDS = 5
+MQTT_QOS1_RETRY_LIMIT = 1
+MQTT_STATE_PUBLISHES_PER_LOOP = 1
 WIFI_CONNECT_TIMEOUT_MS = 20_000
+MQTT_INCOMING_QUEUE_LIMIT = 16
 
 # ---------------------------------------------------------------------------
 # Time synchronization
@@ -110,3 +138,9 @@ NTP_RESYNC_INTERVAL_MS = 6 * 60 * 60 * 1000
 # ---------------------------------------------------------------------------
 CALIBRATION_FILE = "/calibration.json"
 CONTROL_CONFIG_FILE = "/control_config.json"
+SCHEDULE_FILE = "/feeder_schedules.json"
+SCHEDULER_STATE_FILE = "/scheduler_state.json"
+PROCESSED_COMMANDS_FILE = "/processed_commands.json"
+CRITICAL_OUTBOX_FILE = "/critical_outbox.json"
+PROCESSED_COMMAND_LIMIT = 60
+CRITICAL_OUTBOX_LIMIT = 50
