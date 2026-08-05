@@ -26,7 +26,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <h2>🔴 {@code tankId} 는 센서 어항이다</h2>
  *
  * FE 는 {@code POST /api/v1/users} 응답의 {@code sensorTankId} 를 넘긴다.
- * 개인 어항({@code myTankId})을 넘기면 <b>200 으로 저장되고 염분 추정에는 반영되지 않는다</b> —
+ * 개인 어항({@code myTankId})을 넘기면 <b>200 으로 저장되고 염도 추정에는 반영되지 않는다</b> —
  * 근거는 {@link com.smartfishtank.sensor.service.SalinityBaselineService} 주석에 있다.
  *
  * <h2>왜 {@code /settings} 에 넣지 않았나</h2>

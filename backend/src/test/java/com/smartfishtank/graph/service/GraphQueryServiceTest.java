@@ -506,4 +506,119 @@ class GraphQueryServiceTest {
             verify(visionRepository).existsOlderThan(어항, LocalDateTime.parse("2026-08-03T01:00"));
         }
     }
+
+    // =================================================================
+    // 계단형(염도) — S15P11E205-258
+    // =================================================================
+
+    /**
+     * 염도는 접점 두 개에서 역산한 3단 계단이라 <b>평균이 관측된 적 없는 값</b>이다.
+     * 여기서 지키는 문장은 하나다 — <b>서버가 그 평균을 만들어 보내지 않는다.</b>
+     */
+    @Nested
+    @DisplayName("계단형 — 염도는 평균을 싣지 않는다")
+    class 계단형 {
+
+        private static final LocalDateTime 지금 = LocalDateTime.parse("2026-08-05T10:30");
+
+        @Test
+        @DisplayName("SALINITY 는 STEP 이고 응답이 그 사실을 실어 보낸다 — FE 가 지표 목록을 하드코딩하지 않게")
+        void salinityIsStepAndTold() {
+            GraphHistoryResponse 본문 = service.getHistory(어항, 사용자, GraphMetric.SALINITY,
+                    GraphInterval.HOUR, null, null, 지금);
+            GraphSummaryResponse 요약 = service.getSummary(어항, 사용자, GraphMetric.SALINITY, 지금);
+
+            assertThat(본문.valueKind()).isEqualTo(GraphMetric.ValueKind.STEP);
+            assertThat(요약.valueKind()).isEqualTo(GraphMetric.ValueKind.STEP);
+            assertThat(요약.unit()).as("판정 축이 ppt 다. SG 로 바꾸면 도감 범위와 축이 갈라진다")
+                    .isEqualTo("ppt");
+        }
+
+        @Test
+        @DisplayName("연속형은 CONTINUOUS 로 나간다 — 기존 지표의 계약이 바뀌지 않는다")
+        void continuousMetricsKeepTheirKind() {
+            assertThat(service.getHistory(어항, 사용자, GraphMetric.TEMPERATURE,
+                    GraphInterval.HOUR, null, null, 지금).valueKind())
+                    .isEqualTo(GraphMetric.ValueKind.CONTINUOUS);
+            assertThat(service.getSummary(어항, 사용자, GraphMetric.AMMONIA, 지금).valueKind())
+                    .isEqualTo(GraphMetric.ValueKind.LEVEL);
+        }
+
+        @Test
+        @DisplayName("🔴 한 버킷에 두 상태가 섞이면 min·max 로 남는다 — 평균 31.34 는 어떤 수위에서도 안 나온다")
+        void mixedBucketKeepsBothEnds() {
+            // 실측 그대로 — 08-04~05 에 LOW(36.2900)와 OVERFILL(26.3927)이 같은 시간대에 오갔다.
+            when(graphRepository.listRawHourBuckets(any(), any(), any(), any(), any())).thenReturn(List.of(
+                    new BucketAggregate(LocalDateTime.parse("2026-08-05T10:00"),
+                            집계("628.6827", 20, "26.3927", "36.2900"))));
+
+            GraphHistoryResponse 응답 = service.getHistory(어항, 사용자, GraphMetric.SALINITY,
+                    GraphInterval.HOUR, null, null, 지금);
+
+            assertThat(응답.points()).hasSize(1);
+            assertThat(응답.points().get(0).avg())
+                    .as("31.43 은 관측된 적 없는 중간값이다. 보내지 않는다").isNull();
+            assertThat(응답.points().get(0).min()).isEqualByComparingTo("26.3927");
+            assertThat(응답.points().get(0).max()).isEqualByComparingTo("36.2900");
+            assertThat(응답.points().get(0).level()).as("등급형 칸도 아니다").isNull();
+            assertThat(응답.points().get(0).count()).isEqualTo(20);
+        }
+
+        @Test
+        @DisplayName("상태가 안 바뀐 버킷은 min == max 다 — 계단 한 칸이 평평하다는 뜻이다")
+        void steadyBucketHasEqualEnds() {
+            when(graphRepository.listRawHourBuckets(any(), any(), any(), any(), any())).thenReturn(List.of(
+                    new BucketAggregate(LocalDateTime.parse("2026-08-05T10:00"),
+                            집계("725.8000", 20, "36.2900", "36.2900"))));
+
+            GraphHistoryResponse 응답 = service.getHistory(어항, 사용자, GraphMetric.SALINITY,
+                    GraphInterval.HOUR, null, null, 지금);
+
+            assertThat(응답.points().get(0).min()).isEqualByComparingTo("36.2900");
+            assertThat(응답.points().get(0).max()).isEqualByComparingTo("36.2900");
+        }
+
+        @Test
+        @DisplayName("요약도 평균만 빠진다 — '24시간 평균 염도' 는 만들 수 없는 값이다")
+        void summaryDropsAverageOnly() {
+            // 24시간 창은 롤업 한 덩어리 + 잘린 양 끝으로 쪼개진다. 조각을 지정해 stub 하지
+            // 않으면 같은 집계가 여러 조각에 잡혀 표본 수가 배로 뛴다(기존 요약 테스트와 같은 방식).
+            when(graphRepository.aggregateRollup(eq(어항), eq("SALINITY"),
+                    eq(LocalDateTime.parse("2026-08-04T11:00")),
+                    eq(LocalDateTime.parse("2026-08-05T09:00"))))
+                    .thenReturn(집계("628.6827", 20, "26.3927", "36.2900"));
+
+            GraphSummaryResponse 응답 = service.getSummary(어항, 사용자, GraphMetric.SALINITY, 지금);
+
+            assertThat(응답.avg()).isNull();
+            assertThat(응답.max()).as("가장 말랐던 순간").isEqualByComparingTo("36.2900");
+            assertThat(응답.min()).as("가장 넘쳤던 순간 — 염도는 양쪽이 다 위험하다")
+                    .isEqualByComparingTo("26.3927");
+            assertThat(응답.sampleCount()).isEqualTo(20);
+            assertThat(응답.worstLevel()).isNull();
+            assertThat(응답.abnormalCount()).isNull();
+        }
+
+        @Test
+        @DisplayName("염도는 sensor_reading 을 읽는다 — 롤업 테이블 ENUM 에 SALINITY 가 이미 있다")
+        void salinityReadsSensorReadingNotVision() {
+            service.getHistory(어항, 사용자, GraphMetric.SALINITY,
+                    GraphInterval.HOUR, null, null, 지금);
+
+            verifyNoInteractions(visionRepository);
+            verify(graphRepository).existsOlderThan(어항, "SALINITY",
+                    LocalDateTime.parse("2026-08-05T01:00"));
+        }
+
+        @Test
+        @DisplayName("표본이 없으면 min·max 도 null 이다 — 0 으로 채우면 염도 0 ppt 담수가 된다")
+        void emptyWindowKeepsNulls() {
+            GraphSummaryResponse 응답 = service.getSummary(어항, 사용자, GraphMetric.SALINITY, 지금);
+
+            assertThat(응답.sampleCount()).isZero();
+            assertThat(응답.max()).isNull();
+            assertThat(응답.min()).isNull();
+            assertThat(응답.avg()).isNull();
+        }
+    }
 }

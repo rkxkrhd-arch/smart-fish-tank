@@ -195,6 +195,19 @@ class GraphApiTest {
         }
 
         @Test
+        @DisplayName("SALINITY 는 이제 지원한다 — 그래프 탭이 하나 늘었다(S15P11E205-258)")
+        void salinityMetricIsSupported() throws Exception {
+            long[] ids = insertUserWithTank();
+
+            mockMvc.perform(get(historyPath(ids[1])).param("metric", "SALINITY")
+                            .header("X-User-Id", ids[0]))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.metric").value("SALINITY"))
+                    // FE 가 지표 이름을 하드코딩하지 않고 이 값으로 렌더링을 고른다.
+                    .andExpect(jsonPath("$.data.valueKind").value("STEP"));
+        }
+
+        @Test
         @DisplayName("metric 을 빠뜨리면 400 이다")
         void missingMetricIsBadRequest() throws Exception {
             long[] ids = insertUserWithTank();
@@ -319,6 +332,30 @@ class GraphApiTest {
                     .andReturn().getResponse().getContentAsString();
 
             assertThat(본문).as("등급의 평균은 물리적 의미가 없다").contains("\"avg\":null");
+        }
+
+        @Test
+        @DisplayName("🔴 염도는 계단형이라 avg 가 null 이다 — 접점이 둘뿐이라 중간값이 존재하지 않는다")
+        void salinitySummaryDropsAverage() throws Exception {
+            long[] ids = insertUserWithTank();
+            LocalDateTime 지금 = utcNow();
+            // 2026-08-05 실측 두 값 — 과수위(26.3927)와 저수위(36.2900)가 같은 시간대에 오갔다.
+            insertReading(ids[1], "SALINITY", "26.3927", 지금.minusMinutes(30));
+            insertReading(ids[1], "SALINITY", "36.2900", 지금.minusMinutes(20));
+
+            String 본문 = mockMvc.perform(get(summaryPath(ids[1])).param("metric", "SALINITY")
+                            .header("X-User-Id", ids[0]))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.data.valueKind").value("STEP"))
+                    .andExpect(jsonPath("$.data.unit").value("ppt"))
+                    .andExpect(jsonPath("$.data.sampleCount").value(2))
+                    .andReturn().getResponse().getContentAsString();
+
+            assertThat(본문)
+                    .as("31.3414 는 어떤 수위에서도 관측되지 않는다")
+                    .contains("\"avg\":null");
+            assertThat(본문).as("양 끝은 실제로 관측된 값이라 그대로 준다")
+                    .contains("\"max\":36.2900").contains("\"min\":26.3927");
         }
 
         @Test

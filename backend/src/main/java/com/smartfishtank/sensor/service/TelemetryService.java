@@ -52,7 +52,7 @@ public class TelemetryService {
     private final AlertPipeline alertPipeline;
 
     /**
-     * 염분 기준값 조회. 염분은 센서가 없어 이 값 없이는 산출 자체가 불가능하다.
+     * 염도 기준값 조회. 염도는 센서가 없어 이 값 없이는 산출 자체가 불가능하다.
      *
      * <p>없으면 SALINITY 행만 빠지고 나머지는 정상 저장된다 — 기준값 하나 때문에
      * 수온·pH 까지 잃을 이유가 없다.

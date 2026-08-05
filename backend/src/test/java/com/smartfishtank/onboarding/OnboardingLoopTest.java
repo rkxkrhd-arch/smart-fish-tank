@@ -75,10 +75,10 @@ class OnboardingLoopTest extends OnboardingTestSupport {
         //    예외도 로그도 없어서 이 줄이 유일한 방어선이다.
         //    앵커: V3__seed_marine_species.sql:14 — 26.60 + (1.023-1.020)×1320 = 30.56
         //
-        // 🔴 대상은 센서 어항이다 (S15P11E205-252). myTankId 에 쓰면 저장은 성공하는데
+        // 🔴 대상은 센서 어항이다 (S15P11E205-261). myTankId 에 쓰면 저장은 성공하는데
         //    TelemetryService 가 DEMO_TANK_ID(=1) 만 읽어서 아무도 그 값을 쓰지 않는다.
         assertThat(baselineSalinity(session.sensorTankId()))
-                .as("SG 입력을 ppt 로 환산해 센서 어항에 저장한다 — 1.023 이면 염분 판정이 전부 위험으로 뜬다")
+                .as("SG 입력을 ppt 로 환산해 센서 어항에 저장한다 — 1.023 이면 염도 판정이 전부 위험으로 뜬다")
                 .isEqualByComparingTo("30.56");
         assertThat(baselineSalinity(session.myTankId()))
                 .as("내 어항에는 기준 염도를 쓰지 않는다 — 정본은 센서 어항 한 곳이다")

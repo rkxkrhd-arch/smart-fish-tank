@@ -82,7 +82,7 @@ class OnboardingApiTest extends OnboardingTestSupport {
      * 0건이었으며, {@code V20260804_248} 이 tank 1 에 상수를 박아 임시로 메웠다.
      *
      * <p>이 테스트가 그 배선을 고정한다. 되돌아가면 여기서 잡힌다 —
-     * 증상이 "염분 그래프가 조용히 빈다" 하나뿐이라 다른 곳에서는 안 걸린다.
+     * 증상이 "염도 그래프가 조용히 빈다" 하나뿐이라 다른 곳에서는 안 걸린다.
      */
     @Test
     @DisplayName("🔴 염도는 센서 어항의 tank_setting 에 저장된다 — 내 어항이 아니다")

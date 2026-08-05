@@ -1,5 +1,7 @@
 package com.smartfishtank.sensor.dto;
 
+import com.smartfishtank.alert.domain.Stage;
+import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.entity.SensorType;
 
 import java.math.BigDecimal;
@@ -29,6 +31,27 @@ public record SensorLatestResponse(
      *                   낡은 값이 "현재값" 으로 재배달된다 — 2026-07-30 실측으로 확인했다.
      * @param clockSkewSeconds {@code measuredAt - receivedAt}. 기기 시계가 얼마나 어긋났는지 그대로 노출한다.
      *                   Pico 는 현재 약 +32,400초(9시간)다. 0 에 가까워지면 HW 가 고친 것이다.
+     * @param stage      정상/주의/위험 배지(S15P11E205-258). {@code Stage} 는 4값이지만
+     *                   수질 센서에서는 {@code NORMAL}·{@code CAUTION}·{@code DANGER} 셋만 나온다.
+     *                   <p><b>등급의 출처가 센서마다 다르다.</b>
+     *                   <pre>
+     *                   수온·pH        도감 교집합 ± 여유폭 (SpeciesThresholdResolver)
+     *                   수위·염도      접점 조합이 만든 물리 등급 (TankLevelState)
+     *                   </pre>
+     *                   🔴 <b>수위와 염도는 반드시 같은 값이다.</b> 염도가 수위에서 역산한
+     *                   파생값이라 원인이 하나뿐인데, 등급을 따로 계산하면 한 사건에 화면이
+     *                   두 등급을 말한다(수위 주의 구간의 염도가 도감으로는 위험으로 나온다).
+     *                   <p>{@code null} 인 경우 — 어종이 0행이면 수온·pH 가, 암모니아는 항상
+     *                   ({@code status} 칸에 등급 이름이 그대로 있다), 보충통은 항상.
+     *                   <p>🔴 {@code null} 을 {@code NORMAL} 로 읽지 마라. "모른다" 와 "정상" 은 다르다.
+     * @param levelState 염도 전용 — 이 추정치를 만든 수위 등급
+     *                   ({@code NORMAL}·{@code CAUTION}·{@code DANGER}).
+     *                   <p>염도는 측정값이 아니라 접점 두 개에서 증발 보존으로 역산한 값이라
+     *                   <b>관측 가능한 값이 셋뿐</b>이다({@code SalinityCalculator}). 그런데
+     *                   {@code value} 는 {@code 35.3853} 처럼 넷째 자리까지 나와 측정값처럼 보인다 —
+     *                   이 칸이 그 거짓 정밀도의 해답이다. 숫자 대신 등급을 보여주면 정직해진다.
+     *                   <p>수위 칸에는 넣지 않는다 — 그쪽은 {@code stage} 가 이미 같은 것을 말하고,
+     *                   같은 사실을 두 칸에 실으면 한쪽만 바뀌는 사고가 난다.
      */
     public record Item(
             SensorType sensorType,
@@ -39,7 +62,13 @@ public record SensorLatestResponse(
             LocalDateTime receivedAt,
             long ageSeconds,
             boolean stale,
-            long clockSkewSeconds
+            long clockSkewSeconds,
+
+            // ── 판정 (S15P11E205-258) ──
+            Stage stage,
+
+            // ── 염도 전용 ──
+            TankLevelState levelState
     ) {
     }
 }

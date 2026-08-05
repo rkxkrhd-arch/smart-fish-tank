@@ -83,7 +83,7 @@ public class GraphPromptBuilder {
             [규칙]
             - 한국어 존댓말. 3~4문장이고 전체가 200자를 넘기지 않는다.
             - [입력] 에 없는 수치·어종·장비를 지어내지 마라. 모르는 것은 언급하지 마라.
-            - 단위를 바꾸지 마라. 염분은 ppt 이고 수온은 섭씨다.
+            - 단위를 바꾸지 마라. 염도는 ppt 이고 수온은 섭씨다.
             - 값이 정상 범위 안이면 그렇다고 말해라. 없는 이상을 만들지 마라.
             - "확인 안 됨" 이라고 적힌 값은 없는 값이다. 정상이라고 단정하지 마라.
             - 모든 시각은 한국 시각이다. 시간대를 바꿔 말하지 마라.
@@ -146,7 +146,17 @@ public class GraphPromptBuilder {
         }
 
         sb.append("- 24시간 최고: ").append(PromptUnits.withUnit(context.max(), unit)).append('\n');
-        sb.append("- 24시간 평균: ").append(PromptUnits.withUnit(context.avg(), unit)).append('\n');
+
+        // 🔴 평균이 <b>구조적으로 없는</b> 지표가 있다 — 계단형 염도
+        //    ({@code GraphMetric.ValueKind.STEP}). 접점 두 개에서 역산해 값이 셋뿐이라
+        //    그 평균은 관측된 적 없는 중간값이고, 서버가 아예 싣지 않는다.
+        //    "평균: 알 수 없음" 으로 적으면 최고·최저는 있는데 평균만 없는 모양이 되어
+        //    모델이 <b>센서 일부가 고장났다</b>고 설명한다. 줄을 통째로 뺀다 —
+        //    이 메서드의 원칙("null 인 칸을 억지로 적지 않는다")과 같은 판단이다.
+        if (context.avg() != null) {
+            sb.append("- 24시간 평균: ").append(PromptUnits.withUnit(context.avg(), unit)).append('\n');
+        }
+
         sb.append("- 24시간 최저: ").append(PromptUnits.withUnit(context.min(), unit)).append('\n');
     }
 

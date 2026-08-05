@@ -1,5 +1,10 @@
 package com.smartfishtank.sensor.service;
 
+import com.smartfishtank.alert.domain.Stage;
+import com.smartfishtank.alert.domain.ThresholdBand;
+import com.smartfishtank.alert.service.SpeciesThresholdResolver;
+import com.smartfishtank.sensor.domain.SalinityEstimate;
+import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.dto.Period;
 import com.smartfishtank.sensor.dto.SensorHistoryResponse;
 import com.smartfishtank.sensor.dto.SensorLatestResponse;
@@ -13,11 +18,13 @@ import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 
 /**
  * 센서 조회. <b>시각 기준은 전부 여기서 계산해 바인딩 파라미터로 넘긴다.</b>
@@ -32,6 +39,20 @@ import java.util.List;
 public class SensorQueryService {
 
     private final SensorReadingRepository sensorReadingRepository;
+
+    /**
+     * 판정 구간. <b>알림과 같은 것을 쓴다</b> — 화면 배지와 푸시 등급이 갈라지면 안 된다.
+     *
+     * <p>{@code alert} 패키지에 있는 것을 조회 계층이 부르는 것이 어색하지만, 여기서
+     * 도감 범위를 다시 읽어 구간을 만들면 <b>임계값이 두 벌</b>이 된다. 두 벌이 되는 순간
+     * 한쪽만 고치는 사고가 난다 — 이미 FE 가 자기 밴드를 하드코딩해 두 벌이고
+     * ({@code mobile/constants/telemetry-status.ts}), 이 필드가 그것을 걷어낼 수 있게 하는 쪽이다.
+     * {@code GraphQueryService} 가 같은 이유로 {@code alert.service.TankAccessGuard} 를 쓴다.
+     *
+     * <p>캐시하지 않는다 — 그쪽이 캐시하지 않기로 한 이유가 그대로 적용된다
+     * ({@code SpeciesThresholdResolver} javadoc).
+     */
+    private final SpeciesThresholdResolver thresholdResolver;
 
     /**
      * 이 시간을 넘게 못 받은 값은 {@code stale} 이다.
@@ -84,9 +105,15 @@ public class SensorQueryService {
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
         LocalDateTime prunedFrom = now.minusDays(latestLookbackDays);
 
-        List<SensorLatestResponse.Item> items = sensorReadingRepository
-                .findLatestPerSensor(tankId, prunedFrom).stream()
-                .map(r -> toItem(r, now))
+        List<LatestReading> rows = sensorReadingRepository.findLatestPerSensor(tankId, prunedFrom);
+
+        // 어종이 0행이면 빈 맵이 온다. 그때는 stage 가 전부 null 이고 그게 정직한 상태다 —
+        // 판정 기준이 없는데 "정상" 을 지어내지 않는다.
+        Map<SensorType, ThresholdBand> bands = thresholdResolver.resolve(tankId);
+        TankLevelState levelState = levelStateOf(rows);
+
+        List<SensorLatestResponse.Item> items = rows.stream()
+                .map(r -> toItem(r, now, bands, levelState))
                 // 센서 순서를 고정한다. DB 가 돌려주는 순서에 기대면 화면 항목이 요청마다 흔들린다.
                 .sorted(Comparator.comparing(SensorLatestResponse.Item::sensorType))
                 .toList();
@@ -94,14 +121,39 @@ public class SensorQueryService {
         return new SensorLatestResponse(tankId, now, items);
     }
 
-    private SensorLatestResponse.Item toItem(LatestReading r, LocalDateTime now) {
+    /**
+     * 최신 수위 행 → 수위 등급. <b>수위·염도 두 칸의 {@code stage} 가 여기서 나온다.</b>
+     *
+     * <p>염도 행에는 등급이 안 적혀 있다({@code status='DERIVED'}). 되찾는 유일한 길이
+     * 같은 telemetry 가 만든 수위 행의 코드이고, 그 왕복은 {@code TankLevelState} 가 소유한다.
+     *
+     * <p>⚠️ 두 행이 <b>같은 메시지에서 왔다고 보장할 수는 없다.</b> 센서별로 각각 최신
+     * 1건이라 이론적으로는 수위 행만 새로 들어온 순간이 있다. 하지만 둘은 같은 payload 에서
+     * 함께 만들어지므로(하나가 있으면 다른 하나도 있다) 어긋나는 창은 한 메시지 폭이고,
+     * 그 폭에서 틀리더라도 표시가 한 틱 늦는 것뿐이다. 판정({@code stage})은 염도 <b>값</b>으로
+     * 하므로 이 값에 매달려 있지 않다.
+     */
+    private TankLevelState levelStateOf(List<LatestReading> rows) {
+        for (LatestReading r : rows) {
+            if (SensorType.WATER_LEVEL.name().equals(r.getSensorType())) {
+                return TankLevelState.ofLevelCode(r.getValue());
+            }
+        }
+        return null;
+    }
+
+    private SensorLatestResponse.Item toItem(LatestReading r, LocalDateTime now,
+                                             Map<SensorType, ThresholdBand> bands,
+                                             TankLevelState levelState) {
         // 신선도는 received_at(우리 시계)으로 잰다. measured_at 으로 재면 Pico 시계가
         // +9시간 미래라 ageSeconds 가 -32400 이 나오고 stale 판정이 영원히 false 가 된다.
         long ageSeconds = Duration.between(r.getReceivedAt(), now).getSeconds();
         long skewSeconds = Duration.between(r.getReceivedAt(), r.getMeasuredAt()).getSeconds();
 
+        SensorType sensorType = SensorType.valueOf(r.getSensorType());
+
         return new SensorLatestResponse.Item(
-                SensorType.valueOf(r.getSensorType()),
+                sensorType,
                 r.getValue(),
                 r.getUnit(),
                 r.getStatus(),
@@ -109,8 +161,39 @@ public class SensorQueryService {
                 r.getReceivedAt(),
                 ageSeconds,
                 ageSeconds > staleThresholdSeconds,
-                skewSeconds
+                skewSeconds,
+                stageOf(sensorType, r.getValue(), bands, levelState),
+                sensorType == SensorType.SALINITY ? levelState : null
         );
+    }
+
+    /**
+     * 이 센서의 표시 등급. 판정 기준이 없으면 {@code null} 이다.
+     *
+     * <h2>🔴 수위와 염도는 <b>같은 등급</b>을 받는다 (S15P11E205-258)</h2>
+     *
+     * <p>염도는 수위에서 역산한 값이라({@code SalinityCalculator}) 원인이 하나다. 그런데 등급을
+     * 각자 계산하면 <b>한 사건에 화면이 두 등급을 말한다</b> — 수위 {@code CAUTION} 구간의
+     * 염도 35.3853 ppt 는 도감 여유폭 상한 35.20 을 넘어 "위험" 으로 나온다.
+     * 그래서 염도 등급도 {@code TankLevelState.stage()} 에서 가져온다({@link SalinityEstimate}).
+     *
+     * <p>{@code null} 이 나오는 경우가 셋이다.
+     * <pre>
+     * 보충통          어항 수위가 아니라 보충통 잔량이라 어항 등급과 무관하다
+     * 암모니아        등급이 {@code status} 칸에 이름 그대로 있어 한 번 더 접을 이유가 없다
+     * 어종 0행        수온·pH 는 도감이 없으면 판정 기준이 없다 — 수위·염도는 영향받지 않는다
+     * </pre>
+     */
+    private Stage stageOf(SensorType sensorType, BigDecimal value,
+                          Map<SensorType, ThresholdBand> bands, TankLevelState levelState) {
+
+        // 수위와 염도는 물리 등급이 정본이다. 도감을 보지 않으므로 어종이 0행이어도 등급이 나온다.
+        if (sensorType == SensorType.WATER_LEVEL || sensorType == SensorType.SALINITY) {
+            return levelState == null ? null : levelState.stage();
+        }
+
+        ThresholdBand band = bands.get(sensorType);
+        return band == null || value == null ? null : Stage.of(band.classify(value));
     }
 
     /**

@@ -76,28 +76,46 @@ class AlertMessageFactoryTest {
         }
 
         @Test
-        @DisplayName("염분은 숫자를 쓰지 않는다 — 단위가 세 갈래로 갈려 있어 오해를 부른다")
+        @DisplayName("염도는 숫자를 쓰지 않는다 — 단위가 세 갈래로 갈려 있어 오해를 부른다")
         void salinityHasNoNumber() {
             AlertMessage m = AlertMessageFactory.entered(
                     SensorType.SALINITY, AlertStage.CAUTION, Direction.ABOVE,
                     new BigDecimal("34.0"), new BigDecimal("26.6"), new BigDecimal("33.2"));
 
-            assertThat(m.title()).isEqualTo("염분 상승 주의");
+            assertThat(m.title()).isEqualTo("염도 상승 주의");
             assertThat(m.body()).isEqualTo(
-                    "염분이 주의 단계입니다. 증발로 농도가 높아졌을 수 있어요."
-                            + " 물 보충이 필요한지 확인해 주세요.");
+                    "염도가 주의 단계입니다. 증발로 농도가 높아졌을 수 있어요.");
             assertThat(m.body()).doesNotContain("34.0").doesNotContain("26.6");
         }
 
         @Test
-        @DisplayName("염분이 낮으면 과보충을 의심한다")
+        @DisplayName("🔴 수위와 염도 문구가 겹치지 않는다 — 한 사건에 둘이 함께 나간다(S15P11E205-258)")
+        void waterLevelAndSalinityMessagesDoNotOverlap() {
+            // 수위는 원인과 조치를, 염도는 결과만 말한다. 둘 다 "보충해 주세요" 를 말하면
+            // 사용자는 같은 문장을 두 번 읽는다.
+            AlertMessage 수위 = AlertMessageFactory.entered(
+                    SensorType.WATER_LEVEL, AlertStage.CAUTION, Direction.BELOW, null, null, null);
+            AlertMessage 염도 = AlertMessageFactory.entered(
+                    SensorType.SALINITY, AlertStage.CAUTION, Direction.ABOVE,
+                    new BigDecimal("35.3853"), null, null);
+
+            assertThat(수위.title()).isEqualTo("수위 하락 주의");
+            assertThat(염도.title()).isEqualTo("염도 상승 주의");
+
+            assertThat(수위.body()).as("원인 쪽이 조치를 말한다").contains("보충해 주세요");
+            assertThat(염도.body()).as("결과만 말한다").doesNotContain("보충해");
+            assertThat(수위.body()).isNotEqualTo(염도.body());
+        }
+
+        @Test
+        @DisplayName("염도가 낮으면 과보충을 의심한다")
         void salinityDown() {
             AlertMessage m = AlertMessageFactory.entered(
                     SensorType.SALINITY, AlertStage.DANGER, Direction.BELOW, null, null, null);
 
-            assertThat(m.title()).isEqualTo("염분 하락 위험");
+            assertThat(m.title()).isEqualTo("염도 하락 위험");
             assertThat(m.body()).isEqualTo(
-                    "염분이 위험 단계입니다. 물이 과하게 보충됐을 수 있어요. 염도를 확인해 주세요.");
+                    "염도가 위험 단계입니다. 물이 과하게 보충됐을 수 있어요.");
         }
 
         @Test

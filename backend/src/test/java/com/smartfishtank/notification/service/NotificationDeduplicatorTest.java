@@ -4,6 +4,7 @@ import com.smartfishtank.notification.entity.NotificationType;
 import com.smartfishtank.notification.entity.SensorType;
 import com.smartfishtank.notification.infra.FcmProperties;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
@@ -97,6 +98,43 @@ class NotificationDeduplicatorTest {
                 .setIfAbsent(keys.capture(), anyString(), any(Duration.class));
 
         // 수온과 pH 가 동시에 이상일 때 둘 다 와야 한다. 키가 같으면 하나가 유실된다.
+        assertThat(keys.getAllValues()).doesNotHaveDuplicates();
+    }
+
+    @Test
+    @DisplayName("🔴 수위와 염도가 서로를 삼키지 않는다 — 한 사건에 둘이 함께 나간다(S15P11E205-258)")
+    void 수위와_염도는_서로_막지_않는다() {
+        통과();
+
+        // 염도는 수위에서 역산한 값이라 두 알림이 <b>같은 순간</b>에 발생한다.
+        // 다른 센서 쌍(수온·pH)과 달리 이쪽은 동시 발생이 예외가 아니라 규칙이다 —
+        // 키가 같으면 매번 하나가 조용히 사라진다.
+        deduplicator.shouldSend(TANK_ID, NotificationType.SENSOR_ABNORMAL, SensorType.WATER_LEVEL);
+        deduplicator.shouldSend(TANK_ID, NotificationType.SENSOR_ABNORMAL, SensorType.SALINITY);
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(ops, org.mockito.Mockito.times(2))
+                .setIfAbsent(keys.capture(), anyString(), any(Duration.class));
+
+        assertThat(keys.getAllValues()).doesNotHaveDuplicates();
+        assertThat(keys.getAllValues().get(0)).endsWith(":WATER_LEVEL");
+        assertThat(keys.getAllValues().get(1)).endsWith(":SALINITY");
+    }
+
+    @Test
+    @DisplayName("🔴 보충통은 수위와 키를 공유하지 않는다 — PushType 은 접지만 억제 키는 센서 축이다")
+    void 보충통은_어항수위와_키가_다르다() {
+        통과();
+
+        // PushType.of 는 FRESHWATER_LEVEL 을 WATER_LEVEL 로 접는다(FE 목록에 없어서).
+        // 억제 키는 그 접힌 값이 아니라 SensorType 을 쓰므로 둘이 서로를 막지 않는다.
+        deduplicator.shouldSend(TANK_ID, NotificationType.SENSOR_ABNORMAL, SensorType.WATER_LEVEL);
+        deduplicator.shouldSend(TANK_ID, NotificationType.SENSOR_ABNORMAL, SensorType.FRESHWATER_LEVEL);
+
+        ArgumentCaptor<String> keys = ArgumentCaptor.forClass(String.class);
+        verify(ops, org.mockito.Mockito.times(2))
+                .setIfAbsent(keys.capture(), anyString(), any(Duration.class));
+
         assertThat(keys.getAllValues()).doesNotHaveDuplicates();
     }
 

@@ -58,7 +58,7 @@ class ReportPromptBuilderTest {
         assertThat(prompt)
                 .contains("흰동가리 1마리")
                 .contains("적정 수온 24.0 ~ 26.0 ℃")
-                .contains("적정 염분 26.60 ~ 33.20 ppt");   // 🔴 psu 가 아니다
+                .contains("적정 염도 26.60 ~ 33.20 ppt");   // 🔴 psu 가 아니다
     }
 
     @Test

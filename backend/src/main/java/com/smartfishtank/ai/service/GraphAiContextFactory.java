@@ -171,6 +171,7 @@ public class GraphAiContextFactory {
             case TEMPERATURE -> SensorType.TEMPERATURE;
             case PH -> SensorType.PH;
             case AMMONIA -> SensorType.AMMONIA;
+            case SALINITY -> SensorType.SALINITY;
             case ACTIVITY -> null;
         };
     }
@@ -248,21 +249,55 @@ public class GraphAiContextFactory {
      * <p>등급형은 대표값이 평균이 아니라 <b>그 칸에서 가장 위험했던 등급</b>이다
      * ({@code GraphHistoryResponse.Point#level}). 연속형은 평균을 쓴다 — 칸마다 최고·최저까지
      * 주면 10칸 × 3값이라 입력이 통계 표처럼 커지고, 정작 <b>흐름</b>이 안 보인다.
+     *
+     * <p>계단형(염도)은 {@code avg} 가 {@code null} 이라 연속형 규칙을 그대로 쓰면
+     * <b>모든 칸이 걸러져 추이가 통째로 빈다</b> — 표본이 있는데 "추이 없음" 이 되는 것은
+     * 사실과 다르다. 그래서 최저~최고로 적는다({@link #stepLabel}).
      */
     private static List<TrendPoint> trendOf(GraphHistoryResponse history,
                                             GraphMetric metric, SensorType sensorType) {
         List<TrendPoint> points = new ArrayList<>(history.points().size());
 
         for (GraphHistoryResponse.Point point : history.points()) {
-            String value = metric.isLevel()
-                    ? levelLabel(point.level())
-                    : number(point.avg(), metric, sensorType);
+            String value;
+            if (metric.isLevel()) {
+                value = levelLabel(point.level());
+            } else if (metric.isStep()) {
+                value = stepLabel(point, metric, sensorType);
+            } else {
+                value = number(point.avg(), metric, sensorType);
+            }
 
             if (value != null) {
                 points.add(new TrendPoint(kst(point.bucketStart()), value));
             }
         }
         return points;
+    }
+
+    /**
+     * 계단형 버킷 한 칸의 표기. <b>평균을 만들어 넣지 않는다.</b>
+     *
+     * <pre>
+     * min == max   "36.2900"        그 칸 내내 수위 상태가 한 가지였다
+     * min != max   "26.3927~36.2900" 그 칸에 상태가 바뀌었다
+     * </pre>
+     *
+     * <p>두 번째 모양이 중요하다 — 평균 하나로 접으면 "상태가 바뀌었다" 는 사실이 사라지고,
+     * 모델은 그 자리를 서서히 변한 것으로 설명한다. 염도는 계단이라 그건 거짓이다.
+     */
+    private static String stepLabel(GraphHistoryResponse.Point point,
+                                    GraphMetric metric, SensorType sensorType) {
+        String min = number(point.min(), metric, sensorType);
+        String max = number(point.max(), metric, sensorType);
+
+        if (min == null) {
+            return max;
+        }
+        if (max == null || min.equals(max)) {
+            return min;
+        }
+        return min + "~" + max;
     }
 
     // ================================================================= 어종

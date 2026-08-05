@@ -14,6 +14,7 @@ import com.smartfishtank.notification.entity.NotificationType;
 import com.smartfishtank.notification.entity.PushType;
 import com.smartfishtank.notification.service.AlertMessageFactory;
 import com.smartfishtank.notification.service.AlertNotifier;
+import com.smartfishtank.sensor.domain.TankLevelState;
 import com.smartfishtank.sensor.entity.AmmoniaLevel;
 import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.entity.SensorType;
@@ -47,6 +48,17 @@ import org.springframework.stereotype.Service;
  *
  * <p>떨림 억제(완화만 쿨타임 · 발송 성공 시에만 갱신 · streak 카운터)는 <b>하지 않기로 했다.</b>
  * 데모 버전이라 단순화한 것이다. 되살리지 마라.
+ *
+ * <h2>수위·염도는 지속 알림을 보내지 않는다 (S15P11E205-258)</h2>
+ *
+ * <p>둘의 등급이 같은 {@link TankLevelState} 에서 나오고 그건 접점 두 개가 만드는 3값이라
+ * <b>등급이 같으면 값도 글자까지 같다.</b> 창 주기마다 같은 문장을 다시 보내는 것은 정보가 0 이다.
+ * 그래서 <b>등급이 바뀔 때만 1회</b> 나간다 — 근거는 {@link #continuedAlert} 에 있다.
+ *
+ * <p>연속값 센서(수온·pH)는 그대로다. 값이 계속 움직이므로 재알림에 정보가 있다.
+ *
+ * <p>⚠️ 한 사건에 <b>알림이 두 개</b> 나간다(수위·염도). 억제 키에 센서가 들어 있어 서로를
+ * 삼키지 않는다 — {@code SensorJudge} javadoc 의 마지막 절에 근거가 있다.
  *
  * <p><b>유실 대응</b> — 직전 상태가 없으면 이상일 때만 발송한다. 무조건 보내면
  * 앱을 재시작할 때마다 "정상으로 돌아왔습니다" 가 뜬금없이 뜬다.
@@ -120,11 +132,20 @@ public class AlertPipeline {
         try {
             Map<SensorType, ThresholdBand> bands = thresholdResolver.resolve(tankId);
 
+            // 🔴 염도 등급의 출처다. 도감으로 재지 않으므로 이것 없이는 염도를 판정할 수 없다.
+            //    같은 배치에서 뽑는 이유는 두 가지다 —
+            //    ① 염도 행에는 등급이 안 적혀 있다(status='DERIVED'). 값에서 되돌리려면
+            //       기준 염도가 필요하고, 그러면 5초마다 tank_setting 을 한 번 더 읽는다.
+            //    ② 두 행의 생성 조건이 같다. TelemetryMapper 는 접점 두 개가 모두 있을 때만
+            //       WATER_LEVEL 행을 만들고, 염도 행은 거기에 기준값 조건이 하나 더 붙는다 —
+            //       즉 염도 행이 있으면 수위 행은 반드시 있다.
+            TankLevelState levelState = levelStateOf(rows);
+
             for (SensorReading reading : rows) {
                 // 한 센서가 터져도 나머지 센서는 판정해야 한다.
                 // 수온 판정이 실패했다고 암모니아 경보까지 사라지면 안 된다.
                 try {
-                    processOne(tankId, reading, bands);
+                    processOne(tankId, reading, bands, levelState);
                 } catch (RuntimeException e) {
                     log.error("[alert] 센서 판정 실패 (tankId={} sensor={})",
                             tankId, reading.getSensorType(), e);
@@ -135,8 +156,24 @@ public class AlertPipeline {
         }
     }
 
-    private void processOne(long tankId, SensorReading reading, Map<SensorType, ThresholdBand> bands) {
-        Optional<Judgement> judged = sensorJudge.judge(reading, bands);
+    /**
+     * 이 배치의 수위 등급. 수위 행이 없거나 코드를 못 읽으면 {@code null} 이다.
+     *
+     * <p>{@code null} 이면 염도가 판정되지 않는다 — 도감으로 대신 재면 수위와 다른 등급이
+     * 나와 두 알림이 서로 다른 말을 한다({@code SensorJudge} javadoc).
+     */
+    private TankLevelState levelStateOf(List<SensorReading> rows) {
+        for (SensorReading row : rows) {
+            if (row.getSensorType() == SensorType.WATER_LEVEL) {
+                return TankLevelState.ofLevelCode(row.getValue());
+            }
+        }
+        return null;
+    }
+
+    private void processOne(long tankId, SensorReading reading, Map<SensorType, ThresholdBand> bands,
+                            TankLevelState levelState) {
+        Optional<Judgement> judged = sensorJudge.judge(reading, bands, levelState);
         if (judged.isEmpty()) {
             return;   // 판정 대상이 아니다
         }
@@ -162,7 +199,7 @@ public class AlertPipeline {
         //    정상에서 튄 것과 주의에서 올라온 것은 같은 위험이라도 다른 문장이어야 한다.
         //    Redis 에 상태가 없으면(최초·TTL 만료·장애) 처음 벗어난 것으로 다룬다 —
         //    방향까지 담은 쪽이 정보가 많아 덜 잃는다.
-        Stage prevStage = previousStage(previous, sensorType);
+        Stage prevStage = previousStage(previous, judgement);
 
         if (!isTransition(previous, judgement)) {
             continuedAlert(tankId, previous, judgement);
@@ -282,6 +319,25 @@ public class AlertPipeline {
         //    상태 연장이 발송 성공 여부에 매달리면 안 된다.
         judgeStateStore.touch(tankId);
 
+        // 🔴 수위는 여기서 끝난다 — 등급이 바뀔 때만 1회다(S15P11E205-258).
+        //
+        //    연속값 센서의 "아직 위험합니다" 는 값이 움직이므로 재알림에 정보가 있다.
+        //    수위는 접점 두 개가 만드는 3값이라 <b>등급이 그대로면 문장이 글자까지 똑같다.</b>
+        //    5초 주기로 같은 말을 반복하는 것은 정보가 0 이고, 사용자는 그걸 알림 끄기로 답한다.
+        //
+        //    지속 알림은 measuredValue 로 "지금 26.4 입니다" 를 만드는데 수위는 그 값이
+        //    null 이라(등급 코드를 값으로 내보내지 않는다) 문장을 만들 재료도 없다.
+        //
+        //    touch 보다 뒤인 것이 중요하다. TTL 연장을 건너뛰면 1시간 뒤 키가 만료돼
+        //    다음 샘플이 "최초 발생" 으로 읽히고, 끄려던 알림이 1시간마다 되살아난다.
+        //    염도도 같다 — 등급이 수위에서 오므로 등급이 그대로면 값도 글자까지 같다.
+        if (judgement.sensorType() == SensorType.WATER_LEVEL
+                || judgement.sensorType() == SensorType.SALINITY) {
+            log.debug("[alert] 등급 유지 — 지속 알림을 보내지 않는다 (tankId={} sensor={} 등급={})",
+                    tankId, judgement.sensorType(), judgement.grade());
+            return;
+        }
+
         Long alertId = previous.map(JudgeState::alertId).orElse(null);
 
         // 행이 없으니 행의 시각도 없다. 지금이 이 알림이 나가는 시각이다.
@@ -388,8 +444,30 @@ public class AlertPipeline {
      *
      * <p>모르는 값이면 {@code null} 을 돌려 "처음 벗어난 것" 으로 다룬다. 여기서 던지면
      * 문구 하나 때문에 경보가 통째로 사라진다.
+     *
+     * <p>🔴 <b>수위·염도는 {@code sev} 가 {@code WaterGrade} 이름이 아니다.</b> 거기 들어 있는 것은
+     * {@link TankLevelState} 이름({@code NORMAL}·{@code CAUTION}·{@code DANGER})이라
+     * {@code WaterGrade.valueOf("CAUTION")} 이 실패한다. 그쪽 enum 이 {@code grade()} 로
+     * 변환을 들고 있으므로 그것을 태운다 — 매핑을 여기 다시 쓰지 않는다.
      */
-    private Stage previousStage(Optional<JudgeState> previous, SensorType sensorType) {
+    private Stage previousStage(Optional<JudgeState> previous, Judgement judgement) {
+        SensorType sensorType = judgement.sensorType();
+
+        if (sensorType == SensorType.WATER_LEVEL || sensorType == SensorType.SALINITY) {
+            return previous.map(JudgeState::sev)
+                    .filter(sev -> sev != null && !sev.isBlank())
+                    .map(sev -> {
+                        try {
+                            return TankLevelState.valueOf(sev).stage();
+                        } catch (IllegalArgumentException e) {
+                            log.warn("[alert] 알 수 없는 직전 등급 — 최초 발생으로 다룬다 (sensor={} sev={})",
+                                    sensorType, sev);
+                            return null;
+                        }
+                    })
+                    .orElse(null);
+        }
+
         return previous.map(JudgeState::sev)
                 .filter(sev -> sev != null && !sev.isBlank())
                 .map(sev -> {

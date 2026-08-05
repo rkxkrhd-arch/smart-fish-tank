@@ -52,58 +52,57 @@ class SalinityCalculatorTest {
     }
 
     @Test
-    @DisplayName("두 접점 모두 잠기면 과수위라 염도가 baseline 보다 낮다")
-    void overfillIsLessSalineThanBaseline() {
-        BigDecimal overfill = estimate(TankLevelState.OVERFILL);
-
-        assertThat(overfill).isLessThan(BASELINE_PPT);
+    @DisplayName("정상 등급의 염도는 정확히 기준 염도다 — '정상이면 기준값' 이 이 계층의 계약이다")
+    void normalEqualsBaseline() {
+        // BASELINE_LEVEL_CM 을 위 접점과 같게 두었으므로 NORMAL 의 대표 높이가 기준 수위다.
+        // 이 단언이 깨지면 두 상수의 불변식이 어긋났다는 뜻이다(WaterLevelGeometry javadoc).
+        assertThat(estimate(TankLevelState.NORMAL)).isEqualByComparingTo(BASELINE_PPT);
     }
 
     @Test
-    @DisplayName("아래만 잠기면 정상 구간이라 염도가 baseline 근처다")
-    void normalStaysNearBaseline() {
-        BigDecimal normal = estimate(TankLevelState.NORMAL);
-
-        // BASELINE_LEVEL_CM 을 두 접점의 중점으로 잡아 뒀으므로 정확히 baseline 이 된다.
-        // 임시 상수가 결과를 왜곡하지 않는다는 사실을 여기서 고정한다.
-        assertThat(normal).isEqualByComparingTo(BASELINE_PPT);
+    @DisplayName("주의 등급은 물이 줄어 염도가 기준보다 높다")
+    void cautionIsMoreSalineThanBaseline() {
+        assertThat(estimate(TankLevelState.CAUTION)).isGreaterThan(BASELINE_PPT);
     }
 
     @Test
-    @DisplayName("두 접점 모두 노출되면 증발이 진행돼 염도가 baseline 보다 높다")
-    void lowIsMoreSalineThanBaseline() {
-        BigDecimal low = estimate(TankLevelState.LOW);
-
-        assertThat(low).isGreaterThan(BASELINE_PPT);
+    @DisplayName("위험 등급은 더 줄어 주의보다도 높다")
+    void dangerIsMostSaline() {
+        assertThat(estimate(TankLevelState.DANGER))
+                .isGreaterThan(estimate(TankLevelState.CAUTION));
     }
 
     @Test
-    @DisplayName("세 상태의 염도는 과수위 < 정상 < 저수위 순으로 단조다")
-    void threeStatesAreMonotonic() {
+    @DisplayName("🔴 세 등급의 염도가 정상 < 주의 < 위험 순으로 단조다 — 뒤집히면 방향이 거짓이 된다")
+    void threeGradesAreMonotonic() {
         // 접점 높이가 어떤 값으로 바뀌어도 이 순서는 깨지지 않아야 한다.
-        // 뒤집히면 "물이 줄었는데 염도가 내려간다" 는 물리적으로 틀린 값이 나간다.
-        assertThat(estimate(TankLevelState.OVERFILL))
-                .isLessThan(estimate(TankLevelState.NORMAL));
+        // 2026-08-05 까지 정확히 이것이 뒤집혀 있었다 — 정상에 세 값 중 가장 낮은 26.3927 이
+        // 들어가 "물이 줄었는데 염도가 내려간다" 를 저장하고 있었다.
         assertThat(estimate(TankLevelState.NORMAL))
-                .isLessThan(estimate(TankLevelState.LOW));
+                .isLessThan(estimate(TankLevelState.CAUTION));
+        assertThat(estimate(TankLevelState.CAUTION))
+                .isLessThan(estimate(TankLevelState.DANGER));
     }
 
     @Test
     @DisplayName("염도는 세 값만 가진다 — 연속값이 아니라 3단 계단이다")
     void yieldsExactlyThreeDistinctValues() {
         // 접점이 두 개뿐이라는 정밀도의 한계가 그대로 결과에 나타난다.
-        // 5구간 밴드 중 최대 3개까지만 점등되는 근본 이유다.
         assertThat(java.util.Set.of(
-                estimate(TankLevelState.OVERFILL),
                 estimate(TankLevelState.NORMAL),
-                estimate(TankLevelState.LOW))).hasSize(3);
+                estimate(TankLevelState.CAUTION),
+                estimate(TankLevelState.DANGER))).hasSize(3);
     }
 
     @Test
-    @DisplayName("센서 고장 조합으로는 염도를 산출하지 않는다")
-    void faultProducesNothing() {
-        // 고장난 센서로 만든 값을 흘려보내면 자동제어와 알림이 그것을 믿는다.
-        assertThat(SalinityCalculator.estimatePpt(BASELINE_PPT, TankLevelState.FAULT)).isEmpty();
+    @DisplayName("모든 등급이 염도를 갖는다 — 예전에는 고장 조합에서 값이 통째로 비었다")
+    void everyGradeProducesAValue() {
+        // FAULT 가 있던 시절에는 그 조합에서 행을 만들지 않았고, 등급이 뒤집혀 있어서
+        // 실제로는 주의 구간 1148건이 통째로 비어 있었다. 이제 빈 등급이 없다.
+        for (TankLevelState state : TankLevelState.values()) {
+            assertThat(SalinityCalculator.estimatePpt(BASELINE_PPT, state))
+                    .as("%s 는 염도를 가져야 한다", state).isPresent();
+        }
     }
 
     @Test

@@ -111,7 +111,7 @@ class SalinityBaselineApiTest extends OnboardingTestSupport {
                 """).andExpect(status().isOk());
 
         assertThat(storedPpt())
-                .as("SG 가 그대로 저장되면 염분 판정이 전부 CRITICAL 로 뜬다")
+                .as("SG 가 그대로 저장되면 염도 판정이 전부 CRITICAL 로 뜬다")
                 .isEqualByComparingTo("33.20");
     }
 
