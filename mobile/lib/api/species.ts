@@ -15,7 +15,12 @@ export type Species = {
   minTankLiter: number | null;
   /** 공격성. 합사 판단에 쓴다. */
   aggression: "PEACEFUL" | "SEMI_AGGRESSIVE" | "AGGRESSIVE" | null;
-  /** 도감 설명. 합사 후보 목록의 한 줄 설명으로 쓴다. */
+  /**
+   * 도감 설명. **지금 화면에 쓰지 않는다.**
+   *
+   * 시드 원문이라 `[OATA:MODERATE] 영역성 있음…` 처럼 출처·등급 태그가 앞에 붙어 있어
+   * 그대로 보여주면 읽히지 않는다. 쓰려면 태그를 떼는 처리가 먼저다.
+   */
   careNote: string | null;
 };
 

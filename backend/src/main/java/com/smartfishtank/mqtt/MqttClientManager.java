@@ -142,7 +142,7 @@ public class MqttClientManager implements MqttCallbackExtended {
         //    그래서 운영에서는 구독 로그만 찍히고 메시지가 오지 않는다 — 코드 문제가 아니다.
         //    infra/mosquitto/acl 의 "[EC2 요청 필요]" 블록 참조.
         List<String> topics = new ArrayList<>(List.of(
-                MqttTopics.commandResult(), MqttTopics.feederStatus(), MqttTopics.telemetry(),
+                MqttTopics.commandResult(), MqttTopics.telemetry(),
                 MqttTopics.ai(), MqttTopics.heartbeat()));
         topics.addAll(ActuatorTopics.deviceStateTopics());
 
@@ -203,14 +203,11 @@ public class MqttClientManager implements MqttCallbackExtended {
                 heartbeatService.handle(payload);
             } else if (MqttTopics.commandResult().equals(topic)) {
                 feederInboundService.handleResult(payload);
-            } else if (MqttTopics.feederStatus().equals(topic)) {
-                // retain=true 라 구독 직후와 앱 재시작 때마다 옛 메시지가 다시 들어온다.
-                // 핸들러가 이벤트를 남기지 않고 상태만 맞추는 이유다.
-                feederInboundService.handleStatus(payload);
             } else if (ActuatorTopics.isDeviceState(topic)) {
                 // 토픽 3개를 else-if 3개로 펼치지 않는다 — 어느 장치인지는 핸들러가 판정한다.
-                // feederStatus 와 같은 이유로 retain 재전송이 잦지만, 여기도 이벤트를 남기지 않고
-                // 상태만 맞추므로 중복 수신이 문제가 되지 않는다(같은 값이면 UPDATE 도 생략한다).
+                // retain=true 라 구독 직후와 앱 재시작 때마다 옛 메시지가 다시 들어오지만,
+                // 이벤트를 남기지 않고 상태만 맞추므로 중복 수신이 문제가 되지 않는다
+                // (같은 값이면 UPDATE 도 생략한다).
                 actuatorStateService.handle(topic, payload);
             }
         } catch (Exception e) {

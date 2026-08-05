@@ -99,13 +99,19 @@ class FeedingSettingApiTest extends OnboardingTestSupport {
     }
 
     @Test
-    @DisplayName("active=false 로 저장하면 publishable 도 false 다")
-    void inactiveIsNotPublishable() throws Exception {
+    @DisplayName("🔴 active=false 여도 값이 갖춰졌으면 publishable 이다 (S15P11E205-257)")
+    void inactiveIsStillPublishable() throws Exception {
+        // 이전에는 active=false 면 publishable=false 였고, 그래서 자동 급여를 끌 때
+        // config/feeder/schedules 에 빈 배열이 발행됐다. 계약서 99-100행이 그것을 금지한다 —
+        // 빈 배열은 기기에 저장된 급여량까지 지우고, 수동 급여 명령에는 급여량이 실리지 않으므로
+        // (계약서 129행) 저장값이 사라지면 수동 급여도 못 한다.
+        //
+        // 이제 publishable 은 "내려보낼 값이 갖춰졌는가" 이고 ON/OFF 는 control/config 가 맡는다.
         putFeeding("""
                 {"feedTime":"09:30","amountG":3.00,"active":false}
                 """)
                 .andExpect(jsonPath("$.data.active").value(false))
-                .andExpect(jsonPath("$.data.publishable").value(false))
+                .andExpect(jsonPath("$.data.publishable").value(true))
                 // 값 자체는 남는다 — 다시 켤 때 사용자가 재입력하지 않아도 된다.
                 .andExpect(jsonPath("$.data.feedTime").value("09:30"));
     }

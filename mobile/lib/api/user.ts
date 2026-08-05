@@ -32,7 +32,7 @@ export type CheckUserResult =
  * 온보딩 입력을 저장하고 서버가 발급한 번호들을 받는다.
  *
  * salinity는 서버에서 선택값이지만 앱은 항상 보낸다.
- * tank_setting.baseline_salinity에 저장되며 염분 추정의 기준값으로 쓰인다.
+ * tank_setting.baseline_salinity에 저장되며 염도 추정의 기준값으로 쓰인다.
  */
 export async function createUser(
   payload: CreateUserPayload,

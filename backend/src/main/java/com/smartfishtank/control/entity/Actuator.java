@@ -35,9 +35,18 @@ import static lombok.AccessLevel.PROTECTED;
  * 소유다. 같은 테이블에 엔티티가 둘 생기면 머지 충돌이 나거나 소유가 흐려진다.
  * {@code TankLivestockRepository.java:37-38} 이 같은 이유로 같은 선택을 했다.
  *
- * <p>🔴 {@code feed_g_per_sec} 은 <b>현재 NULL 이다</b>(V20260802_195 시드가 NULL 로 넣는다).
- * HW 실측값을 받지 못했다. 이 값이 없으면 그램을 모터 회전 초로 바꿀 수 없어
- * 급여 명령이 발행되지 않는다 — {@code FeedAmountConverter} 참고.
+ * <h2>🔴 {@code feed_g_per_sec} 은 더 이상 쓰이지 않는다 (S15P11E205-257)</h2>
+ *
+ * <p>그램 → 모터 회전 시간 환산이 <b>기기 몫으로 넘어갔다</b>
+ * ({@code FEEDER_MQTT_CONTRACT.md} 56행 — Pico 가 자기 {@code gramsPerSecond} 보정값으로 계산한다).
+ * 백엔드는 그램을 그대로 발행하므로 이 계수를 읽지 않는다.
+ *
+ * <p>덕분에 오래 막혀 있던 경로가 풀렸다 — 이 컬럼은 실측값을 받지 못해 계속 {@code NULL} 이었고
+ * (V20260802_195 시드가 NULL 로 넣는다) 그래서 <b>모든 급여 명령이 환산 단계에서 거부됐다.</b>
+ *
+ * <p><b>컬럼과 필드는 남겨 둔다.</b> 아무도 읽지 않는 nullable 컬럼이라 해가 없고,
+ * 드롭은 새 마이그레이션이 필요하다 — 이미 적용된 {@code V20260802_195} 를 편집하면
+ * Flyway 가 {@code flyway_schema_history} 에 저장한 체크섬과 어긋나 <b>모든 환경의 부팅이 막힌다.</b>
  */
 @Entity
 @Table(name = "actuator")
@@ -67,7 +76,12 @@ public class Actuator {
     @Column(name = "current_state")
     private ActuatorState currentState;
 
-    /** 1초 돌렸을 때 나오는 사료의 그램 수. <b>실측 전이라 NULL 이다.</b> */
+    /**
+     * 1초 돌렸을 때 나오는 사료의 그램 수.
+     *
+     * <p>🔴 <b>읽는 코드가 없다</b>({@code S15P11E205-257} — 환산은 기기가 한다).
+     * 값도 NULL 이다. 새로 읽지 마라 — 클래스 javadoc 참고.
+     */
     @Column(name = "feed_g_per_sec")
     private BigDecimal feedGPerSec;
 
@@ -84,7 +98,7 @@ public class Actuator {
      * "언제 왜 바뀌었는지" 를 추적할 수 없다. 상태 변경은 이 메서드 하나로만 일어난다.
      *
      * @return 실제로 값이 바뀌었으면 {@code true}. 같은 값이면 {@code false} 이고
-     *         {@code updatedAt} 도 건드리지 않는다 — {@code status/feeder} 는 retain=true 라
+     *         {@code updatedAt} 도 건드리지 않는다 — 장치 상태 토픽은 retain=true 라
      *         앱이 재시작할 때마다 같은 값이 다시 들어오는데, 그때마다 UPDATE 를 날릴 이유가 없다
      */
     public boolean changeState(ActuatorState next, LocalDateTime now) {

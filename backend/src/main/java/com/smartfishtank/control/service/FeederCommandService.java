@@ -3,6 +3,7 @@ package com.smartfishtank.control.service;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.smartfishtank.control.dto.FeedResult;
+import com.smartfishtank.control.dto.FeedingSettings;
 import com.smartfishtank.control.dto.FeederCommandMessage;
 import com.smartfishtank.control.entity.Actuator;
 import com.smartfishtank.control.entity.ActuatorType;
@@ -10,6 +11,7 @@ import com.smartfishtank.control.entity.DeviceCommand;
 import com.smartfishtank.control.entity.DispatchStatus;
 import com.smartfishtank.control.repository.ActuatorRepository;
 import com.smartfishtank.control.repository.DeviceCommandRepository;
+import com.smartfishtank.control.repository.FeedingSettingRepository;
 import com.smartfishtank.common.exception.BusinessException;
 import com.smartfishtank.common.exception.ErrorCode;
 import com.smartfishtank.mqtt.MqttClientManager;
@@ -22,9 +24,6 @@ import org.springframework.stereotype.Service;
 import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
-import java.time.ZonedDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.Optional;
 
 /**
  * 수동 급여 명령 발행 — {@code smartfishtank/e205/commands/feeder}.
@@ -41,21 +40,28 @@ import java.util.Optional;
  * <p>🔴 <b>이 클래스에 {@code @Transactional} 을 붙이지 마라.</b> 트랜잭션 안에서 MQTT 발행을 하면
  * 발행이 성공한 뒤 커밋이 실패했을 때 <b>사료는 나갔는데 기록이 없는</b> 상태가 된다.
  * 저장과 발행은 별개 시스템이라 하나의 트랜잭션으로 묶을 수 없다.
+ *
+ * <h2>🔴 급여량을 명령에 싣지 않는다 (S15P11E205-257)</h2>
+ *
+ * <p>계약서({@code FEEDER_MQTT_CONTRACT.md} 3장)가 명령 페이로드를
+ * {@code {"commandId","action"}} 두 필드로 고정했다. 기기는
+ * {@code config/feeder/schedules} 로 저장해 둔 {@code targetGrams} 로 급여한다.
+ *
+ * <p>그래서 <b>백엔드는 환산을 하지 않고</b>({@code FeedAmountConverter} 삭제,
+ * {@code actuator.feed_g_per_sec} 미사용) 대신 <b>저장값이 있는지만 확인</b>한다.
+ * 없으면 기기가 {@code SCHEDULE_NOT_CONFIGURED} 로 실패할 것이 확실하므로 발행하지 않는다 —
+ * 헛발행을 해서 기기 로그에 실패를 남기는 것보다 사용자에게 이유를 말하는 편이 낫다.
  */
 @Service
 @RequiredArgsConstructor
 @Slf4j
 public class FeederCommandService {
 
-    private static final long TANK_ID = 1L;
-    private static final DateTimeFormatter ISO_KST =
-            DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ssXXX");
-
     private final MqttClientManager mqttClientManager;
     private final ObjectMapper objectMapper;
     private final ActuatorRepository actuatorRepository;
     private final DeviceCommandRepository deviceCommandRepository;
-    private final FeedAmountConverter feedAmountConverter;
+    private final FeedingSettingRepository feedingSettingRepository;
 
     /**
      * 지금 급여한다.
@@ -65,40 +71,38 @@ public class FeederCommandService {
      * {@code dispatch_status} 로 드러난다. <b>관측 가능한 잘못이 관측 불가능한 잘못보다 낫다.</b>
      * 게다가 payload 에 {@code commandId} 가 들어가야 해서 순서가 강제되기도 한다.
      *
-     * @param tankId  어항. 현재는 1 만 유효하다
+     * @param tankId   어항. 현재는 1 만 유효하다
      * @param issuedBy 누른 사람. {@code device_command.issued_by} 가 NOT NULL 이라 필수다
-     * @param amountG 급여량(그램). {@code null} 이면 서버 기본값(0.5g — 임의값)
      * @throws BusinessException 급여기 행이 없으면 {@code ACTUATOR_NOT_FOUND}
      */
-    public FeedResult feedNow(Long tankId, Long issuedBy, BigDecimal amountG) {
+    public FeedResult feedNow(Long tankId, Long issuedBy) {
         Actuator feeder = actuatorRepository.findByTankIdAndType(tankId, ActuatorType.FEEDER)
                 .orElseThrow(() -> new BusinessException(ErrorCode.ACTUATOR_NOT_FOUND));
 
-        BigDecimal requested = amountG != null ? amountG : feedAmountConverter.defaultAmountG();
+        FeedingSettings settings = feedingSettingRepository.find(tankId)
+                .orElseGet(FeedingSettings::none);
         LocalDateTime now = LocalDateTime.now(ZoneOffset.UTC);
 
-        // 🔴 계수가 없으면 발행하지 않는다.
-        // durationSec 없는 명령을 보내면 급여기가 무엇을 할지 알 수 없다 — 0초일 수도, 무한일 수도 있다.
-        // feed_g_per_sec 이 NULL 인 동안(HW 실측 대기) 이 경로는 항상 여기서 끝난다.
-        // 버그가 아니라 정직한 미완성이다. 실측값이 오면 그날부터 자동으로 흐른다.
-        Optional<BigDecimal> durationSec =
-                feedAmountConverter.toDurationSec(requested, feeder.getFeedGPerSec());
-        if (durationSec.isEmpty()) {
-            String reason = "급여량 환산 계수(feed_g_per_sec)가 없어 명령을 만들 수 없습니다";
+        // 🔴 저장된 급여량이 없으면 발행하지 않는다.
+        // 명령에 급여량을 싣지 않으므로(계약서 3장) 기기는 config/feeder/schedules 로 받아 둔
+        // targetGrams 로 급여한다. 한 번도 저장하지 않았다면 기기에도 값이 없어
+        // SCHEDULE_NOT_CONFIGURED 로 실패할 것이 확실하다.
+        if (!settings.isPublishable()) {
+            String reason = "급여량이 저장되지 않아 급여할 수 없습니다. 급여 설정을 먼저 저장해주세요.";
             DeviceCommand rejected = deviceCommandRepository.save(
                     DeviceCommand.rejectedFeed(tankId, feeder.getActuatorId(), issuedBy, reason, now));
-            log.warn("[feeder] 급여 거부 commandId={} amountG={} — {}",
-                    rejected.getCommandId(), requested, reason);
+            log.warn("[feeder] 급여 거부 commandId={} — 저장된 급여량 없음 (tank_setting.feed_amount_g)",
+                    rejected.getCommandId());
             return FeedResult.rejected(rejected.getCommandId(), reason);
         }
 
         DeviceCommand command = deviceCommandRepository.save(
                 DeviceCommand.pendingFeed(tankId, feeder.getActuatorId(), issuedBy, now));
 
-        DispatchStatus dispatched = publish(command.getCommandId(), durationSec.get());
+        DispatchStatus dispatched = publish(command.getCommandId());
         deviceCommandRepository.updateDispatchStatus(command.getCommandId(), dispatched);
 
-        return FeedResult.dispatched(command.getCommandId(), dispatched, requested, durationSec.get());
+        return FeedResult.dispatched(command.getCommandId(), dispatched, settings.amountG());
     }
 
     /**
@@ -117,12 +121,10 @@ public class FeederCommandService {
      *
      * <p>최종 판정은 {@code commands/result} 가 한다 — <b>Publish 성공 ≠ 실행 성공</b>.
      */
-    private DispatchStatus publish(Long commandId, BigDecimal durationSec) {
-        String issuedAt = ZonedDateTime.now(ZoneOffset.ofHours(9)).format(ISO_KST);
+    private DispatchStatus publish(Long commandId) {
         String json;
         try {
-            json = objectMapper.writeValueAsString(
-                    FeederCommandMessage.feedNow(commandId, durationSec, issuedAt));
+            json = objectMapper.writeValueAsString(FeederCommandMessage.feedNow(commandId));
         } catch (JsonProcessingException e) {
             // record 직렬화라 현실적으로 나지 않지만, 나면 발행 자체를 못 했으므로 확실한 실패다.
             log.error("[feeder] 명령 직렬화 실패 commandId={}", commandId, e);
@@ -130,9 +132,10 @@ public class FeederCommandService {
         }
 
         try {
-            // retain=false — 걸면 재접속한 기기가 옛 FEED_NOW 를 다시 받아 유령 급여가 난다.
+            // retain=false — 걸면 재접속한 기기가 옛 명령을 다시 받아 유령 급여가 난다.
+            // 펌웨어도 retained 명령을 RETAINED_COMMAND_NOT_ALLOWED 로 거부한다(main.py:616-620).
             mqttClientManager.publish(MqttTopics.feederCommand(), json, false);
-            log.info("[feeder] 명령 발행 commandId={} durationSec={}", commandId, durationSec);
+            log.info("[feeder] 명령 발행 commandId={}", commandId);
             return DispatchStatus.SENT;
         } catch (MqttException e) {
             if (e.getReasonCode() == MqttException.REASON_CODE_CLIENT_NOT_CONNECTED) {

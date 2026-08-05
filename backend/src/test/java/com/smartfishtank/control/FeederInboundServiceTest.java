@@ -83,8 +83,6 @@ class FeederInboundServiceTest {
         // 이게 통과하지 않으면 운영에서 MQTT 수신이 통째로 멈춘다.
         assertThatCode(() -> service.handleResult("{not json"))
                 .doesNotThrowAnyException();
-        assertThatCode(() -> service.handleStatus("<<>>"))
-                .doesNotThrowAnyException();
 
         verify(alertNotifier, never()).notifyTankMembers(any());
     }
@@ -96,7 +94,7 @@ class FeederInboundServiceTest {
         doThrow(new RuntimeException("FCM down"))
                 .when(alertNotifier).notifyTankMembers(any());
 
-        assertThatCode(() -> service.handleResult("{\"commandId\":12,\"status\":\"SUCCESS\"}"))
+        assertThatCode(() -> service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}"))
                 .doesNotThrowAnyException();
 
         // 알림이 실패해도 상태 갱신은 계속돼야 한다.
@@ -109,20 +107,10 @@ class FeederInboundServiceTest {
         givenFeederExists();
 
         assertThatCode(() -> service.handleResult(
-                "{\"commandId\":12,\"status\":\"SUCCESS\",\"somethingNew\":true}"))
+                "{\"commandId\":\"feed-12\",\"success\":true,\"somethingNew\":true}"))
                 .doesNotThrowAnyException();
 
         assertThat(captureNotification().type()).isEqualTo(NotificationType.FEEDING_DONE);
-    }
-
-    @Test
-    @DisplayName("모르는 상태 문자열은 UNKNOWN 으로 두고 예외를 던지지 않는다")
-    void unknownStateStringBecomesUnknown() {
-        givenFeederExists();
-
-        // ActuatorState.valueOf 를 직접 부르면 여기서 IllegalArgumentException 이 난다.
-        assertThatCode(() -> service.handleStatus("{\"state\":\"JAMMED\"}"))
-                .doesNotThrowAnyException();
     }
 
     // =====================================================================
@@ -130,11 +118,11 @@ class FeederInboundServiceTest {
     // =====================================================================
 
     @Test
-    @DisplayName("SUCCESS 면 FEEDING_DONE 을 발송한다")
+    @DisplayName("success=true 면 FEEDING_DONE 을 발송한다")
     void successSendsFeedingDone() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":12,\"status\":\"SUCCESS\"}");
+        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
 
         AlertNotification sent = captureNotification();
         assertThat(sent.type()).isEqualTo(NotificationType.FEEDING_DONE);
@@ -144,11 +132,12 @@ class FeederInboundServiceTest {
     }
 
     @Test
-    @DisplayName("🔴 SUCCESS 가 아니면 전부 FEEDING_FAILED 다 — 모르는 값을 성공으로 오인하지 않는다")
-    void unknownStatusSendsFeedingFailed() {
+    @DisplayName("🔴 success=false 면 FEEDING_FAILED 다 — reason 이 와도 성공으로 오인하지 않는다")
+    void failureSendsFeedingFailed() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":12,\"status\":\"TIMEOUT\"}");
+        service.handleResult(
+                "{\"commandId\":\"feed-12\",\"success\":false,\"reason\":\"SCHEDULE_NOT_CONFIGURED\"}");
 
         AlertNotification sent = captureNotification();
         assertThat(sent.type()).isEqualTo(NotificationType.FEEDING_FAILED);
@@ -156,11 +145,24 @@ class FeederInboundServiceTest {
     }
 
     @Test
+    @DisplayName("🔴 success 필드가 아예 없으면 실패로 본다 — 커밋된 펌웨어는 아직 status 를 보낸다")
+    void missingSuccessFieldIsFailure() {
+        givenFeederExists();
+
+        // 계약서 5장은 success 를 필수로 규정하지만 커밋된 펌웨어는 status 문자열을 보낸다
+        // (main.py:479-491). 모르는 모양을 성공으로 오인하면 "급여 완료" 알림이 헛나가고
+        // 사용자는 사료가 나왔다고 믿는다.
+        service.handleResult("{\"commandId\":\"feed-12\",\"status\":\"SUCCESS\"}");
+
+        assertThat(captureNotification().type()).isEqualTo(NotificationType.FEEDING_FAILED);
+    }
+
+    @Test
     @DisplayName("알림에 alertId 가 없다 — 급여는 alert 행을 만들지 않는다")
     void notificationHasNoAlertId() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":12,\"status\":\"SUCCESS\"}");
+        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
 
         // FE 가 알림을 탭했을 때 상세로 갈 대상이 없다. 알림함으로 보내야 한다.
         assertThat(captureNotification().alertId()).isNull();
@@ -175,7 +177,7 @@ class FeederInboundServiceTest {
     void turnsFeederOffAfterResult() {
         givenFeederExists();
 
-        service.handleResult("{\"commandId\":12,\"status\":\"SUCCESS\"}");
+        service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}");
 
         ArgumentCaptor<Actuator> saved = ArgumentCaptor.forClass(Actuator.class);
         verify(actuatorRepository).save(saved.capture());
@@ -188,7 +190,7 @@ class FeederInboundServiceTest {
         when(actuatorRepository.findByTankIdAndType(1L, ActuatorType.FEEDER))
                 .thenReturn(Optional.empty());
 
-        assertThatCode(() -> service.handleResult("{\"commandId\":12,\"status\":\"SUCCESS\"}"))
+        assertThatCode(() -> service.handleResult("{\"commandId\":\"feed-12\",\"success\":true}"))
                 .doesNotThrowAnyException();
 
         // 급여는 실제로 일어났다. actuator 행이 없는 것은 우리 시드 문제이고
@@ -197,19 +199,4 @@ class FeederInboundServiceTest {
         verify(actuatorRepository, never()).save(any());
     }
 
-    @Test
-    @DisplayName("status/feeder 는 알림을 보내지 않고 상태만 바꾼다")
-    void statusUpdatesStateWithoutNotification() {
-        givenFeederExists();
-
-        service.handleStatus("{\"state\":\"ON\",\"feedLocked\":false}");
-
-        // retain=true 라 재시작할 때마다 같은 메시지가 다시 온다.
-        // 여기서 알림을 보내면 앱을 재시작할 때마다 "급여 완료" 가 다시 나간다.
-        verify(alertNotifier, never()).notifyTankMembers(any());
-
-        ArgumentCaptor<Actuator> saved = ArgumentCaptor.forClass(Actuator.class);
-        verify(actuatorRepository).save(saved.capture());
-        assertThat(saved.getValue().getCurrentState()).isEqualTo(ActuatorState.ON);
-    }
 }

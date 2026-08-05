@@ -9,9 +9,12 @@ import { colors } from "@/constants/theme";
 export type WaterParam = {
   id: string;
   label: string;
+  /** 표시할 값. 못 받았으면 `"—"` 다. 0 이나 그럴듯한 기본값으로 채우지 않는다. */
   value: string;
+  /** 값이 없으면 단위도 숨긴다 — `"— °C"` 는 값이 있는 것처럼 읽힌다. */
   unit: string;
-  stage: AlertStage;
+  /** `null` 이면 값을 못 받은 것이다. "정상" 과 구분된다. */
+  stage: AlertStage | null;
   icon: keyof typeof Ionicons.glyphMap;
   iconBg: string;
   iconColor: string;

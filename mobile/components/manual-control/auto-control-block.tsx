@@ -3,21 +3,25 @@ import { StyleSheet, Switch, View } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
-import { AutoControl } from "@/constants/manual-control";
 
 /**
  * 자동제어 한 줄.
  *
- * 센서 단위라 "무엇이 움직이는지"를 부제로 같이 보여준다.
+ * 센서 축 단위라 "무엇이 움직이는지"를 부제로 같이 보여준다.
  * "수온 자동제어" 만 있으면 히터가 켜지는 건지 냉각팬이 켜지는 건지 알 수 없다.
  */
 export function AutoControlBlock({
-  control,
+  icon,
+  label,
+  sub,
   on,
   onChange,
   disabled = false,
 }: {
-  control: AutoControl;
+  icon: keyof typeof Ionicons.glyphMap;
+  label: string;
+  /** 이 설정이 실제로 움직이는 장치 이름. */
+  sub: string;
   on: boolean;
   onChange: (value: boolean) => void;
   /** 저장이 날아가 있는 동안 잠근다. 연타로 서버 상태가 엇갈리는 걸 막는다. */
@@ -26,12 +30,12 @@ export function AutoControlBlock({
   return (
     <View style={styles.row}>
       <View style={styles.iconChip}>
-        <Ionicons name={control.icon} size={18} color={colors.white} />
+        <Ionicons name={icon} size={18} color={colors.white} />
       </View>
 
       <View style={styles.textBox}>
-        <Text style={styles.label}>{control.label}</Text>
-        <Text style={styles.devices}>{control.devices}</Text>
+        <Text style={styles.label}>{label}</Text>
+        <Text style={styles.sub}>{sub}</Text>
       </View>
 
       <Switch
@@ -73,7 +77,7 @@ const styles = StyleSheet.create({
     color: colors.iconDark,
   },
 
-  devices: {
+  sub: {
     fontSize: 11,
     fontFamily: "Pretendard-Medium",
     color: colors.textMuted,

@@ -40,18 +40,18 @@ export function SpeciesSelectCard({
         onToggle={onToggle}
       />
 
-      {selected.map((s, i) => {
+      {selected.map((s) => {
         const count = counts[s.speciesId] ?? 1;
         return (
           <View key={s.speciesId}>
             <View style={styles.divider} />
 
             <View style={styles.stepperRow}>
+              {/* 이름만 둔다. careNote 는 시드가 넣은 원문이라 앞에 [OATA:MODERATE] 같은
+                  출처·등급 태그가 그대로 붙어 있고, 마릿수를 고르는 줄에서는 읽히지 않는다.
+                  합사 판단 근거는 결과 카드(result-card.tsx)가 따로 보여준다. */}
               <View style={styles.stepperText}>
                 <Text style={styles.stepperLabel}>{s.commonName}</Text>
-                {/* 줄 수를 자르지 않는다. "합사 가능 / 주의" 같은 판단 근거가
-                    노트 뒷부분에 있어서, 잘리면 정작 볼 말이 안 보인다. */}
-                {s.careNote && <Text style={styles.note}>{s.careNote}</Text>}
               </View>
 
               <View style={styles.stepper}>
@@ -116,12 +116,6 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontFamily: "Pretendard-SemiBold",
     color: colors.menuIconBg,
-  },
-
-  note: {
-    fontSize: 12,
-    color: colors.textMuted,
-    marginTop: 4,
   },
 
   divider: {
