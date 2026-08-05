@@ -1,22 +1,15 @@
 package com.smartfishtank.control.controller;
 
 import com.smartfishtank.common.response.ApiResponse;
-import com.smartfishtank.control.dto.FeedRequest;
 import com.smartfishtank.control.dto.FeedResponse;
 import com.smartfishtank.control.dto.FeedResult;
-import com.smartfishtank.control.dto.FeedingSettings;
-import com.smartfishtank.control.repository.FeedingSettingRepository;
 import com.smartfishtank.control.service.FeederCommandService;
-import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
-import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
-
-import java.math.BigDecimal;
 
 /**
  * 수동 급여 — {@code POST /api/v1/tanks/{tankId}/feed}.
@@ -24,18 +17,19 @@ import java.math.BigDecimal;
  * <p>예약과 무관하게 <b>지금</b> 사료를 내보낸다. 예약 설정은
  * {@link FeedingSettingController}({@code /feeding}) 가 담당한다.
  *
- * <h2>급여량 폴백 사슬 (S15P11E205-249)</h2>
+ * <h2>🔴 요청 본문이 없어졌다 (S15P11E205-257)</h2>
  *
- * <pre>
- * ① 요청 본문 amountG            FE 가 화면에서 입력한 값 (2026-08-04 결정)
- * ② tank_setting.feed_amount_g   저장된 급여 설정
- * ③ 서버 기본값 0.5g              feeder.default-amount-g — 임의값
- * </pre>
+ * <p>이전에는 {@code {"amountG":0.5}} 를 받아 폴백 사슬(본문 → 저장된 설정 → 서버 기본값 0.5g)로
+ * 급여량을 정하고 초로 환산해 발행했다. 계약서({@code FEEDER_MQTT_CONTRACT.md} 3장)가
+ * 그 구조를 없앴다 — <b>명령 페이로드에 급여량이 없고</b> 기기가
+ * {@code config/feeder/schedules} 로 저장해 둔 {@code targetGrams} 로 급여한다.
  *
- * <p>세 단계가 필요한 이유 — 급여기는 <b>초</b> 단위로만 받는다. 양이 없으면 명령을 만들 수 없고,
- * 0초를 보낼지 무한을 보낼지 알 수 없다. 그래서 어디서든 값을 얻어야 한다.
+ * <p>그래서 급여량의 원천은 <b>{@code tank_setting.feed_amount_g} 하나</b>다.
+ * 본문을 계속 받으면 <b>화면이 보낸 값이 반영되지 않는데 반영된 것처럼 보인다</b> —
+ * 조용히 무시되는 파라미터는 폴백보다 나쁘다. 그래서 받지 않는다.
  *
- * <p>②를 넣은 덕에 <b>본문 없이 부르던 기존 호출이 "임의값 0.5g" 대신 사용자가 정한 값을 쓴다.</b>
+ * <p>급여량을 바꾸려면 {@code PUT /feeding} 으로 저장해야 한다. 그 저장이
+ * {@code config/feeder/schedules} 재발행을 유발하고, 그때 기기의 값이 갱신된다.
  *
  * <p>⚠️ {@code X-User-Id} 헤더는 필요하다 — {@code device_command.issued_by} 가
  * {@code NOT NULL} + user FK 라 누가 눌렀는지 없이는 행을 만들 수 없다.
@@ -48,7 +42,6 @@ import java.math.BigDecimal;
 public class FeedController {
 
     private final FeederCommandService feederCommandService;
-    private final FeedingSettingRepository feedingSettingRepository;
 
     /**
      * 지금 급여한다.
@@ -61,33 +54,13 @@ public class FeedController {
      * <p>🔴 FE 는 {@code dispatchStatus=PENDING} 을 <b>실패로 표시하면 안 된다.</b>
      * QoS 1 이라 예외가 났어도 브로커에는 도착했을 수 있다 — "모른다" 를 정직하게 표현한 값이다.
      * 실패로 보이면 사용자가 다시 눌러 사료가 두 번 나간다.
-     *
-     * <p>본문은 선택이다. 없으면 저장된 설정 → 서버 기본값 순으로 대체한다(클래스 javadoc).
      */
     @PostMapping("/feed")
     public ApiResponse<FeedResponse> feedNow(
             @PathVariable Long tankId,
-            @RequestHeader("X-User-Id") Long userId,
-            @RequestBody(required = false) @Valid FeedRequest request) {
+            @RequestHeader("X-User-Id") Long userId) {
 
-        BigDecimal amountG = resolveAmountG(tankId, request);
-
-        FeedResult result = feederCommandService.feedNow(tankId, userId, amountG);
+        FeedResult result = feederCommandService.feedNow(tankId, userId);
         return ApiResponse.ok(FeedResponse.from(result));
-    }
-
-    /**
-     * 요청 → 저장된 설정 순으로 급여량을 정한다.
-     *
-     * <p>{@code null} 을 돌려줘도 된다 — {@code FeederCommandService.feedNow} 가 서버 기본값으로 받는다.
-     * 여기서 기본값까지 결정하면 그 규칙이 두 곳에 생긴다.
-     */
-    private BigDecimal resolveAmountG(Long tankId, FeedRequest request) {
-        if (request != null && request.amountG() != null) {
-            return request.amountG();
-        }
-        return feedingSettingRepository.find(tankId)
-                .map(FeedingSettings::amountG)
-                .orElse(null);
     }
 }
