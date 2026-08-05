@@ -11,6 +11,71 @@
 >
 > HW 에 ACL 갱신을 요청해 둔 상태다. 갱신 전까지 **v2.0 신규 토픽은 로컬 `mqtt-local` 에서만 통하고 EC2 에서는 조용히 버려진다.**
 > EC2 aclfile 은 HW 팀 소유다 — 직접 수정하지 않는다.
+>
+> 🔴 **위 표의 `2026-07-24 / v1` 은 그 시점의 기록이다. EC2 aclfile 은 그 뒤 갱신되었다** —
+> 2026-08-05 에 실브로커 `acl` 을 직접 읽은 결과를 [§EC2 실브로커 ACL 실측](#ec2-실브로커-acl-실측-2026-08-05) 에 남겼다. 아래 토픽 표의 `EC2 ACL` 열보다 그 절이 최신이다.
+
+## EC2 실브로커 ACL 실측 (2026-08-05)
+
+> **출처** — 2026-08-05, EC2 배포서버에서 실브로커가 읽는 aclfile
+> `/home/ubuntu/smart-fishtank/mosquitto/config/acl` (HW 스택 소유) 을 **직접 확인**.
+> `S15P11E205-257` 의 `MQTT_CONTROL_CONFIG_ENABLED=true` 적용 건을 처리하면서 측정했다.
+>
+> 🔴 **이 값은 2026-08-05 시점의 스냅샷이다. 지시가 아니다.**
+> aclfile 은 HW 팀 소유라 우리 통보 없이 바뀔 수 있다. 켜기 전에는 **다시 읽어라.**
+
+측정 범위는 **`backend_e205` 계정 한 개**다. 다른 계정(`raspi_e205` · `jetson_e205` · `frontend_e205_ro`)의 항목은 이번에 기록하지 않았다.
+
+```
+user backend_e205
+  topic read  smartfishtank/e205/telemetry
+  topic read  smartfishtank/e205/device/cooler
+  topic read  smartfishtank/e205/device/air
+  topic read  smartfishtank/e205/device/water-pump
+  topic write smartfishtank/e205/commands/feeder
+  topic write smartfishtank/e205/control/config          ← 있다
+  topic write smartfishtank/e205/config/feeder/schedules
+  topic read  smartfishtank/e205/commands/result
+  topic read  smartfishtank/e205/status/feeder
+  topic read  smartfishtank/e205/ai
+  topic read  smartfishtank/e205/heartbeat
+```
+
+브로커 로그의 **ACL 거부 0건**도 같이 확인했다.
+
+읽어낸 사실 셋:
+
+| | 실측 | 이 문서의 기존 서술과의 관계 |
+|---|---|---|
+| `control/config` write | **있다** | 이 문서 토픽 표가 옛 이름 `config/runtime` + `❌ 대기` 로 남아 있어 실측과 반대였다 → 이 MR 에서 행을 고쳤다 |
+| `device/cooler` · `device/air` · `device/water-pump` read | **셋 다 있다** | 장치 **상태** 축이다. 이 문서 표의 `commands/device/*`(BE→Pico 수동 제어)와 **다른 토픽**이다. 상태 축 계약은 [`../S15P11E205-231-actuator-status-design.md`](../S15P11E205-231-actuator-status-design.md) |
+| `state` · `status/connection` · `ack` · `commands/device/*` · `commands/emergency-stop` | **backend_e205 항목에 없었다** | 표의 `❌ 대기` 와 일치한다 |
+
+그래서 `MQTT_CONTROL_CONFIG_ENABLED=true` 는 **EC2 에서 안전하다** — 브로커가 발행을 받아들인다(write 권한 있음 · 거부 0건).
+2026-08-05 에 EC2 `.env` 를 `true` 로 바꾸고 재기동한 뒤 `PUT /api/v1/tanks/1/devices` 로 발행까지 확인했다.
+스위치 자체 설명은 `.env.example` 의 `MQTT_CONTROL_CONFIG_ENABLED` 주석에 있다.
+
+🔴 **이 측정으로 확인된 것은 브로커 단계까지다.** "발행이 성공했다" 를 "기기가 반영했다" 로 읽지 마라 —
+이 토픽에서 그 혼동이 정확히 이 플래그를 만든 이유다.
+
+펌웨어 쪽 관문(`TankSettingPublisher` javadoc ②)은 **저장소 코드 기준으로는 해소되어 있다** —
+`smartFishTank_HW/topics.py:13,19`(구독 목록에 `CONTROL_CONFIG` QoS 1) · `main.py:303`(구독) ·
+`main.py:796`(분기) · `main.py:744`(`_handle_control_config`). 단 **실기기에 그 빌드가 올라갔는지는
+이번에 확인하지 않았다** — 저장소 코드와 플래시된 펌웨어는 다를 수 있다.
+
+### 저장소 사본 `infra/mosquitto/acl` 과의 관계
+
+그 파일은 **브로커가 읽는 파일이 아니다** — 로컬 재현용이고 문서 역할만 한다.
+`S15P11E205-257`(`6c8fd1d`)이 `control/config` 의 read·write 두 줄을 더해 **실측과 맞췄다.**
+
+남은 불일치 둘은 그 파일 소유 티켓에서 정리한다 (이 문서에 기록만 해 둔다):
+
+| 사본의 서술 | 2026-08-05 실측 |
+|---|---|
+| `# EC2 aclfile 의 backend_e205 에는 device/* 항목이 **아예 없다.**` | **틀렸다.** `device/cooler` · `device/air` · `device/water-pump` read 가 셋 다 있다 |
+| `🔴 [EC2 요청 필요] control/config 발행` | **이미 적용돼 있다.** `backend_e205` 의 write 가 있고 거부 0건이다 |
+
+옛 이름 `config/runtime` 행도 read·write 양쪽에 남아 있다. 실브로커에는 그 이름이 없었다.
 
 ## 브로커
 - **실서버:** `i15e205.p.ssafy.io:1883` (HW 운영), `allow_anonymous false` + ACL 강제.
@@ -46,7 +111,7 @@
 | `smartfishtank/e205/commands/device/cooler` | 1 | ✗ | ❌ 대기 | 쿨러 수동 제어 |
 | `smartfishtank/e205/commands/emergency-stop` | 1 | ✗ | ❌ 대기 | 전체 출력 긴급정지·해제 |
 | `smartfishtank/e205/config/feeder/schedules` | 1 | ✓ | ✅ 있음 | 급여 예약 **전체 목록** |
-| `smartfishtank/e205/config/runtime` | 1 | ✓ | ❌ 대기 | 어종별 임계값·자동제어·주기 |
+| `smartfishtank/e205/control/config` | 1 | ✓ | ✅ 있음 | 자동제어 4축 + 자동급여 ON/OFF. **옛 이름 `config/runtime`** (`S15P11E205-246` 에서 개명, 펌웨어 `topics.py:13` 이 정본). ACL 은 [2026-08-05 실측](#ec2-실브로커-acl-실측-2026-08-05) 확인 |
 
 - ACL 은 `commands/device/#` 와일드카드 한 줄로 3종을 커버한다. **단 `#` 는 ACL 전용 표현이다 — 발행은 언제나 구체 토픽으로 한다.**
 - **히터는 제거됐다.** 수동 제어 대상은 air / water / cooler 3종.
@@ -71,7 +136,7 @@
 
 ## 자동제어 분담
 
-**HW 주도.** 백엔드가 `config/runtime` 으로 **어종별 임계값**을 내려보내면 HW 가 제어한다.
+**HW 주도.** 백엔드가 `control/config`(옛 이름 `config/runtime`)로 **어종별 임계값**을 내려보내면 HW 가 제어한다.
 백엔드는 **모니터링·알림** 담당.
 
 ## 급여량 단위
@@ -136,7 +201,7 @@ mosquitto_sub ... -q 1 -F "qos=%q retain=%r"   # ← -q 1 필수
 ## ⚠️ 미확정 (HW 회신 대기, 2026-07-29)
 
 - **payload 실물** — `commands/result` · `ack` · `state`, telemetry 의 `power[]` · `errors[]` · `connectivity{}`. **HW 가 정리 중.**
-- **`config/runtime` payload 스키마** — 백엔드가 어종별 임계값을 어떤 구조로 내려보낼지.
+- **`control/config` payload 스키마** — 백엔드가 어종별 임계값을 어떤 구조로 내려보낼지. 자동제어 4축 부분은 `ControlConfigMessage` 로 구현됐다(`S15P11E205-256` 이 형식 소유).
 - **`commands/result` 의 `status` 값 전체 집합** — DB ENUM 을 이걸로 정의하므로 추측 금지.
 - **예약 급여 결과 경로** — Pico 자체 실행분의 결과가 어느 토픽으로 오는지, `commandId` 자리에 무엇이 들어오는지.
 - **명령 중복 수신 방어 주체** — QoS1 재전송 시 Pico 가 `commandId` 로 거르는지. 안 거르면 사료가 두 번 나간다.
