@@ -32,8 +32,11 @@ export type ExplanationState =
 export function AiExplanation({ explanation }: { explanation: ExplanationState }) {
   return (
     <View style={styles.box}>
+      {/* 그래프의 AI 요약 카드와 **같은 아이콘·같은 색**이다(components/graph/ai-summary-card.tsx).
+          "이건 모델이 쓴 글" 이라는 표시를 화면마다 다른 모양으로 하면 사용자가 규칙 판정과
+          구별하는 법을 두 번 배워야 한다. 한쪽을 바꿀 때 다른 쪽도 같이 본다. */}
       <View style={styles.header}>
-        <Ionicons name="sparkles-outline" size={13} color={colors.aiSummaryText} />
+        <Ionicons name="sparkles" size={13} color={colors.chartLine} />
         <Text style={styles.label}>AI 해설</Text>
       </View>
 
@@ -76,8 +79,8 @@ const styles = StyleSheet.create({
 
   label: {
     fontSize: 11,
-    fontFamily: "Pretendard-SemiBold",
-    color: colors.aiSummaryText,
+    fontFamily: "Pretendard-Bold",
+    color: colors.chartLine,
   },
 
   pending: {
