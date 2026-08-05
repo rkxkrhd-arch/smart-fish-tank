@@ -57,11 +57,14 @@ public class TankSettingService {
     /**
      * 자동제어 설정 조회.
      *
-     * <p><b>설정 행이 없어도 404 가 아니라 기본값(전부 꺼짐)이다.</b>
+     * <p><b>설정 행이 없어도 404 가 아니라 기본값(전부 켜짐)이다.</b>
      * {@code tank_setting} 행은 온보딩에서 염도를 넣은 어항에만 생긴다
      * ({@code OnboardingApiTest} 의 "염도를 빼면 201 이고 tank_setting 행이 생기지 않는다" 가
      * 이 동작을 고정한다). 404 를 주면 염도를 건너뛴 사용자는 설정 화면 자체를 열 수 없고,
      * 어항은 실제로 존재하므로 {@code TANK_NOT_FOUND} 는 의미도 틀리다.
+     *
+     * <p>기본값이 <b>꺼짐이 아니라 켜짐</b>인 근거는 {@link AutoControlSettings#allOn()} 에 있다
+     * (S15P11E205-245 — 펌웨어 기본값·컬럼 기본값과 같은 규칙으로 맞췄다).
      *
      * <p>조회는 행을 만들지 않는다. 행은 {@link #updateSettings} 의 upsert 가 만든다.
      */
@@ -72,7 +75,7 @@ public class TankSettingService {
 
         return TankSettingResponse.of(
                 repository.findAutoControl(tankId)
-                        .orElseGet(AutoControlSettings::allOff));
+                        .orElseGet(AutoControlSettings::allOn));
     }
 
     /**

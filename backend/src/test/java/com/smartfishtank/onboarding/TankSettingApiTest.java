@@ -81,8 +81,19 @@ class TankSettingApiTest extends OnboardingTestSupport {
     // 조회
     // =================================================================
 
+    /**
+     * 🔴 {@code false} 3개였던 기대값을 {@code true} 3개로 뒤집었다 (S15P11E205-245).
+     *
+     * <p>폴백이 {@code AutoControlSettings.allOff()} 에서 {@code allOn()} 으로 바뀌었다.
+     * 근거는 그 메서드 javadoc 에 있다 — 요약하면 <b>행이 없을 때 기기가 실제로 하는 일이
+     * "전부 켜짐"</b> 이다. 행이 없으면 {@code control/config} 를 발행한 적이 없고,
+     * 그러면 펌웨어는 자기 {@code DEFAULT_AUTO_CONTROL}(2026-08-05 부터 전부 {@code True})로 돈다.
+     *
+     * <p>이 테스트가 지키는 것은 값 자체가 아니라 <b>404 가 아니라는 것</b>과
+     * <b>조회가 행을 만들지 않는다는 것</b>이다. 그 둘은 그대로다.
+     */
     @Test
-    @DisplayName("설정 행이 없는 어항도 200 이고 자동제어가 전부 false 다")
+    @DisplayName("설정 행이 없는 어항도 200 이고 자동제어가 전부 true 다")
     void returnsDefaultsWhenNoSettingRow() throws Exception {
         // tank_setting 행은 온보딩에서 염도를 넣은 어항에만 생긴다.
         // 404 를 주면 염도를 건너뛴 사용자가 설정 화면을 못 연다.
@@ -91,9 +102,9 @@ class TankSettingApiTest extends OnboardingTestSupport {
         mockMvc.perform(get(PATH.formatted(tankId)).header("X-User-Id", ownerId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.success").value(true))
-                .andExpect(jsonPath("$.data.autoControl.temperature").value(false))
-                .andExpect(jsonPath("$.data.autoControl.phAmmonia").value(false))
-                .andExpect(jsonPath("$.data.autoControl.waterLevel").value(false));
+                .andExpect(jsonPath("$.data.autoControl.temperature").value(true))
+                .andExpect(jsonPath("$.data.autoControl.phAmmonia").value(true))
+                .andExpect(jsonPath("$.data.autoControl.waterLevel").value(true));
 
         assertThat(settingRowCount()).as("조회는 행을 만들지 않는다").isZero();
     }

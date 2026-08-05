@@ -190,8 +190,12 @@ public final class MqttTopics {
      * <h2>🔴 retain=true 로 보내야 한다</h2>
      *
      * Pico 가 재부팅하면 브로커에 남은 마지막 값으로 복원한다. {@code retain=false} 로 보내면
-     * 재부팅할 때마다 펌웨어 기본값(전부 꺼짐, "Safe first boot")으로 돌아가고,
-     * 앱 화면은 켜져 있다고 표시한 채 실제 기기는 아무것도 하지 않는다.
+     * 재부팅할 때마다 펌웨어 기본값으로 돌아가 사용자가 저장한 값이 조용히 사라진다.
+     *
+     * <p>⚠️ 그 기본값은 2026-08-05 부터 <b>전부 켜짐</b>이다
+     * ({@code control_config.py:47} {@code DEFAULT_AUTO_CONTROL}, 전에는 전부 꺼짐 —
+     * "Safe first boot"). S15P11E205-245 가 {@code tank_setting} 컬럼 기본값을 같은 방향으로
+     * 맞췄다. 즉 이제 어긋남은 "일부러 끈 축이 다시 켜지는데 화면은 꺼짐" 쪽으로 나타난다.
      *
      * <h2>⚠️ 남은 설계 부채 — 토픽에 어항 식별자가 없다</h2>
      *

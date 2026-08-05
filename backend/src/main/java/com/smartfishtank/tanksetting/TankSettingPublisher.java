@@ -41,8 +41,13 @@ import org.springframework.stereotype.Component;
  * <h2>retain=true 인 이유</h2>
  *
  * Pico 가 재부팅하면 브로커에 남은 마지막 값으로 복원한다. {@code false} 로 보내면
- * 재부팅할 때마다 펌웨어 기본값(전부 꺼짐 — "Safe first boot")으로 돌아가고,
- * 화면은 켜져 있다고 하는데 기기는 아무것도 하지 않는다.
+ * 재부팅할 때마다 펌웨어 기본값으로 돌아가 사용자의 저장값이 조용히 사라진다.
+ *
+ * <p>⚠️ 그 기본값이 2026-08-05 에 <b>전부 켜짐</b>으로 바뀌었다
+ * ({@code control_config.py:47} {@code DEFAULT_AUTO_CONTROL} — 전에는 넷 다 {@code False}
+ * "Safe first boot" 였다. S15P11E205-245 가 DB 기본값을 같은 방향으로 맞췄다).
+ * 그래서 어긋나는 방향도 뒤집혔다 — 사용자가 <b>일부러 끈</b> 축이 재부팅 후 다시 켜지고,
+ * 화면은 꺼져 있다고 표시한다. 값이 사라지는 것은 그대로라 {@code retain=true} 의 근거도 그대로다.
  *
  * <h2>🔴 반드시 트랜잭션 바깥에서 부른다</h2>
  *
