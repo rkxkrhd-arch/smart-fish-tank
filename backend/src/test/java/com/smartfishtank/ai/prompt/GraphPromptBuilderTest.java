@@ -2,6 +2,7 @@ package com.smartfishtank.ai.prompt;
 
 import com.smartfishtank.ai.prompt.GraphContext.AlertFlow;
 import com.smartfishtank.ai.prompt.GraphContext.AlertNote;
+import com.smartfishtank.ai.prompt.GraphContext.Profile;
 import com.smartfishtank.ai.prompt.GraphContext.SpeciesNote;
 import com.smartfishtank.ai.prompt.GraphContext.TrendPoint;
 import java.util.LinkedHashMap;
@@ -74,7 +75,7 @@ class GraphPromptBuilderTest {
         GraphContext neverReceived = new GraphContext(GraphContext.SCHEMA_VERSION, 1L,
                 "TEMPERATURE", "수온", "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                 "26.8", "25.9", "25.1", "℃", null, null, null,
-                "24.0", "26.0", List.of(), List.of(), null);
+                "24.0", "26.0", List.of(), List.of(), null, null);
 
         assertThat(builder.build(neverReceived)).contains("마지막 수신 시각: 확인 안 됨");
     }
@@ -100,7 +101,7 @@ class GraphPromptBuilderTest {
         GraphContext day = new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
                 "DAY", "08-02 14:00", "08-03 14:00", 1440,
                 "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
-                "24.0", "26.0", List.of(new TrendPoint("08-03 00:00", "25.4")), List.of(), null);
+                "24.0", "26.0", List.of(new TrendPoint("08-03 00:00", "25.4")), List.of(), null, null);
 
         assertThat(builder.build(day)).contains("화면 구간(하루 단위) 추이:");
     }
@@ -138,7 +139,7 @@ class GraphPromptBuilderTest {
                     List.of(CLOWNFISH,
                             new SpeciesNote("블루탱", 2, "다소 공격적", "넓은 유영 공간이 필요합니다."),
                             new SpeciesNote("청줄청소놀래기", 1, "온순함", null)),
-                    null);
+                    null, null);
 
             String prompt = builder.build(threeSpecies);
 
@@ -154,7 +155,7 @@ class GraphPromptBuilderTest {
                     "TEMPERATURE", "수온", "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                     "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
                     "24.0", "26.0", List.of(),
-                    List.of(new SpeciesNote("흰동가리", 1, "온순함", null)), null);
+                    List.of(new SpeciesNote("흰동가리", 1, "온순함", null)), null, null);
 
             assertThat(builder.build(noNote))
                     .contains("· 흰동가리 1마리 — 성향: 온순함")
@@ -224,7 +225,7 @@ class GraphPromptBuilderTest {
                     "AMMONIA", "암모니아", "HOUR", "08-02 14:00", "08-03 14:00", 20,
                     null, null, null, "", "경고", 2, "08-03 14:00",
                     null, null, List.of(), List.of(),
-                    flow(1, null, new AlertNote("경고", null, null, "08-03 09:15")));
+                    flow(1, null, new AlertNote("경고", null, null, "08-03 09:15")), null);
 
             assertThat(builder.build(ammoniaAlert)).contains("· 08-03 09:15 — 경고");
         }
@@ -283,6 +284,128 @@ class GraphPromptBuilderTest {
     }
 
     // =================================================================
+    // 원본 24시간 특징 (S15P11E205-274)
+    // =================================================================
+
+    @Nested
+    @DisplayName("24시간 특징 절")
+    class 특징절 {
+
+        @Test
+        @DisplayName("🔴 최고·최저에 관측 시각을 괄호로 붙인다 — 이게 없으면 \"언제\" 를 쓸 수 없다")
+        void attachesObservedTimes() {
+            String prompt = builder.build(withProfile(fullProfile()));
+
+            assertThat(prompt)
+                    .contains("24시간 최고: 26.8 ℃ (08-03 14:32)")
+                    .contains("24시간 최저: 25.1 ℃ (08-03 04:11)")
+                    // 평균은 한 시점의 값이 아니라 구간의 값이다. 시각을 붙이면 거짓이 된다.
+                    .contains("24시간 평균: 25.9 ℃\n");
+        }
+
+        @Test
+        @DisplayName("특징이 없으면 괄호를 붙이지 않는다 — \"(확인 안 됨)\" 은 측정 이상으로 읽힌다")
+        void omitsParenthesisWithoutProfile() {
+            assertThat(builder.build(continuous()))
+                    .contains("24시간 최고: 26.8 ℃\n")
+                    .doesNotContain("(확인 안 됨)");
+        }
+
+        @Test
+        @DisplayName("범위 밖 체류 시간을 상한·하한 따로 준다 — 사용자가 할 조치가 정반대다")
+        void splitsOutsideDwellByDirection() {
+            String prompt = builder.build(withProfile(fullProfile()));
+
+            assertThat(prompt)
+                    .contains("적정 상한을 넘어 있던 시간: 4시간 12분(관측 시간의 17.5%)")
+                    .contains("적정 하한에 못 미친 시간: 20분(관측 시간의 1.4%)");
+        }
+
+        @Test
+        @DisplayName("🔴 체류 시간이 없으면 줄 자체를 뺀다 — \"0분\" 이 문장에 인용된다")
+        void omitsZeroDwell() {
+            Profile noDwell = new Profile("08-03 14:32", "08-03 04:11", "0.48",
+                    null, null, null, List.of(), List.of(), List.of(), null);
+
+            assertThat(builder.build(withProfile(noDwell)))
+                    .doesNotContain("적정 상한을 넘어")
+                    .doesNotContain("적정 하한에 못 미친")
+                    .doesNotContain("0분");
+        }
+
+        @Test
+        @DisplayName("🔴 급변에 부호를 붙여 준다 — 오른 것과 내린 것은 조치가 정반대다")
+        void keepsSignOnSwing() {
+            assertThat(builder.build(withProfile(fullProfile())))
+                    .contains("가장 급했던 변화(15분): 13:45~14:00 +0.91 ℃");
+        }
+
+        @Test
+        @DisplayName("변동폭에 단위를 붙인다 — 단위 없는 숫자는 모델이 다른 축으로 읽는다")
+        void spreadCarriesUnit() {
+            assertThat(builder.build(withProfile(fullProfile())))
+                    .contains("변동폭(표준편차): 0.48 ℃");
+        }
+
+        @Test
+        @DisplayName("🔴 결측 구간이 있으면 통계를 24시간으로 단정하지 말라고 못 박는다")
+        void gapsAddRule() {
+            String prompt = builder.build(withProfile(fullProfile()));
+
+            assertThat(prompt)
+                    .contains("수신이 끊긴 구간: 08-03 03:05~04:50")
+                    .contains("통계는 그 시간을 뺀 관측분이니 24시간 전체로 단정하지 마라");
+        }
+
+        @Test
+        @DisplayName("결측이 없으면 그 규칙을 붙이지 않는다 — 없는 구멍을 언급하게 된다")
+        void noGapsNoRule() {
+            assertThat(builder.build(continuous()))
+                    .doesNotContain("수신이 끊긴 구간")
+                    .doesNotContain("24시간 전체로 단정하지 마라");
+        }
+
+        @Test
+        @DisplayName("등급형은 최고 등급에 시각이 붙고 등급별 체류·이탈 시각이 나온다")
+        void levelMetricCarriesDwellAndEscapes() {
+            Profile levelProfile = new Profile("08-03 09:15", null, null, null, null, null,
+                    List.of(), List.of("위험 12분", "주의 1시간 20분", "정상 21시간"),
+                    List.of("08-03 04:12", "08-03 09:15"), null);
+
+            String prompt = builder.build(withProfile(ammonia("경고", 2), levelProfile));
+
+            assertThat(prompt)
+                    .contains("24시간 최고 등급: 경고 (08-03 09:15)")
+                    .contains("상태별 체류 시간: 위험 12분 · 주의 1시간 20분 · 정상 21시간")
+                    .contains("정상을 벗어난 시각: 08-03 04:12 · 08-03 09:15");
+        }
+
+        @Test
+        @DisplayName("🔴 최고 등급이 \"정상\" 이면 시각을 붙이지 않는다 — 창의 첫 표본 시각일 뿐이다")
+        void normalWorstLevelHasNoTime() {
+            Profile safeProfile = new Profile("08-03 00:00", null, null, null, null, null,
+                    List.of(), List.of("정상 24시간"), List.of(), null);
+
+            String prompt = builder.build(withProfile(ammonia("정상", 0), safeProfile));
+
+            assertThat(prompt)
+                    .contains("24시간 최고 등급: 정상\n")
+                    .doesNotContain("정상 (08-03 00:00)");
+        }
+
+        @Test
+        @DisplayName("활동량은 야간·주간 대비를 준다 — 휴식 패턴이 해석의 핵심이다")
+        void activityCarriesDayNight() {
+            Profile activityProfile = new Profile("08-03 19:40", "08-03 03:10", "12",
+                    null, null, null, List.of(), List.of("이상 없음 23시간"), List.of(),
+                    "야간(00~06시) 평균 21 · 그 외 시간 평균 58");
+
+            assertThat(builder.build(withProfile(activity(), activityProfile)))
+                    .contains("- 야간(00~06시) 평균 21 · 그 외 시간 평균 58");
+        }
+    }
+
+    // =================================================================
     // 규칙
     // =================================================================
 
@@ -315,14 +438,14 @@ class GraphPromptBuilderTest {
                 null, null,
                 List.of(new TrendPoint("08-03 13:00", "25.4"),
                         new TrendPoint("08-03 14:00", "26.8")),
-                List.of(), null);
+                List.of(), null, null);
     }
 
     private GraphContext withSpecies() {
         return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
                 "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                 "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
-                "24.0", "26.0", List.of(), List.of(CLOWNFISH), null);
+                "24.0", "26.0", List.of(), List.of(CLOWNFISH), null, null);
     }
 
     /** 전이 1건. 3건 이하라 접히지 않고 그대로 나열된다. */
@@ -331,7 +454,7 @@ class GraphPromptBuilderTest {
                 "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                 "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
                 "24.0", "26.0", List.of(), List.of(CLOWNFISH),
-                flow(1, null, new AlertNote("주의", "상한 초과", "26.8", "08-03 12:30")));
+                flow(1, null, new AlertNote("주의", "상한 초과", "26.8", "08-03 12:30")), null);
     }
 
     /**
@@ -354,7 +477,7 @@ class GraphPromptBuilderTest {
         return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
                 "HOUR", "08-02 14:00", "08-03 14:00", 1440,
                 "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
-                "24.0", "26.0", List.of(), List.of(CLOWNFISH), flow);
+                "24.0", "26.0", List.of(), List.of(CLOWNFISH), flow, null);
     }
 
     /** 3건 이하 흐름. 첫 전이를 따로 싣지 않는다 — recent 에 이미 있다. */
@@ -362,10 +485,54 @@ class GraphPromptBuilderTest {
         return new AlertFlow(total, new LinkedHashMap<>(), first, List.of(recent), false);
     }
 
+    /** 활동량 컨텍스트. 단위가 없고 도감 범위도 없다. */
+    private GraphContext activity() {
+        return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "ACTIVITY", "활동량",
+                "HOUR", "08-02 14:00", "08-03 14:00", 161,
+                "88", "54", "12", "", null, null, "08-03 14:00",
+                null, null, List.of(), List.of(), null, null);
+    }
+
+    /**
+     * 칸이 전부 채워진 특징. 수온 기준이고 <b>실제로 나올 수 있는 조합</b>이다 —
+     * 상한 초과와 하한 미달이 같은 24시간에 둘 다 있을 수 있다(냉각팬 과작동).
+     */
+    private Profile fullProfile() {
+        return new Profile("08-03 14:32", "08-03 04:11", "0.48",
+                "4시간 12분(관측 시간의 17.5%)", "20분(관측 시간의 1.4%)",
+                new Profile.Swing("13:45~14:00", "+0.91"),
+                List.of("08-03 03:05~04:50"), List.of(), List.of(), null);
+    }
+
+    private GraphContext withProfile(Profile profile) {
+        return withProfile(continuousWithBand(), profile);
+    }
+
+    /** 특징만 갈아 끼운다. record 라 통째로 다시 만드는 것이 유일한 방법이다. */
+    private GraphContext withProfile(GraphContext base, Profile profile) {
+        return replace(base, profile);
+    }
+
+    private GraphContext replace(GraphContext base, Profile profile) {
+        return new GraphContext(base.schemaVersion(), base.tankId(), base.metric(),
+                base.metricLabel(), base.interval(), base.from(), base.to(), base.sampleCount(),
+                base.max(), base.avg(), base.min(), base.unit(), base.worstLevel(),
+                base.abnormalCount(), base.lastReceivedAt(), base.normalMin(), base.normalMax(),
+                base.trend(), base.species(), base.alerts(), profile);
+    }
+
+    /** {@link #continuous()} 에 도감 범위를 더한 것. 체류 시간 줄은 범위가 있을 때만 의미가 있다. */
+    private GraphContext continuousWithBand() {
+        return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "TEMPERATURE", "수온",
+                "HOUR", "08-02 14:00", "08-03 14:00", 1440,
+                "26.8", "25.9", "25.1", "℃", null, null, "08-03 14:00",
+                "24.0", "26.0", List.of(), List.of(CLOWNFISH), null, null);
+    }
+
     private GraphContext ammonia(String worstLevel, Integer abnormalCount) {
         return new GraphContext(GraphContext.SCHEMA_VERSION, 1L, "AMMONIA", "암모니아",
                 "HOUR", "08-02 14:00", "08-03 14:00", 20,
                 null, null, null, "", worstLevel, abnormalCount, "08-03 14:00",
-                null, null, List.of(), List.of(), null);
+                null, null, List.of(), List.of(), null, null);
     }
 }

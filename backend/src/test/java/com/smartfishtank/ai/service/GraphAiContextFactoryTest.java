@@ -60,6 +60,17 @@ class GraphAiContextFactoryTest {
     @Mock
     private AlertRepository alertRepository;
 
+    /**
+     * 원본 24시간 특징 ({@code S15P11E205-274}).
+     *
+     * <p>🔴 <b>목이라 기본값이 {@code null} 이다.</b> 이 클래스가 검증하는 것은
+     * "조회 결과를 옮겨 담는 규칙"(시각 변환·단위·어종·알림)이고, 특징 추출은
+     * {@link GraphProfileFactory} 의 몫이다. 여기서 실제 구현을 끼우면 이 테스트가
+     * 원본 스캔 쿼리까지 붙들게 되어 <b>DB 없이는 못 도는 테스트</b>가 된다.
+     */
+    @Mock
+    private GraphProfileFactory profileFactory;
+
     @InjectMocks
     private GraphAiContextFactory factory;
 
@@ -434,6 +445,7 @@ class GraphAiContextFactoryTest {
                     new BigDecimal("9"), new BigDecimal("4"), new BigDecimal("0"), UTC_TO);
 
             assertThat(build(GraphMetric.ACTIVITY, summary, history()).alerts()).isNull();
+
             verifyNoInteractions(alertRepository);
         }
     }

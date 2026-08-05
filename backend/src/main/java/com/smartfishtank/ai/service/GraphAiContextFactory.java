@@ -3,6 +3,7 @@ package com.smartfishtank.ai.service;
 import com.smartfishtank.ai.prompt.GraphContext;
 import com.smartfishtank.ai.prompt.GraphContext.AlertFlow;
 import com.smartfishtank.ai.prompt.GraphContext.AlertNote;
+import com.smartfishtank.ai.prompt.GraphContext.Profile;
 import com.smartfishtank.ai.prompt.GraphContext.SpeciesNote;
 import com.smartfishtank.ai.prompt.GraphContext.TrendPoint;
 import com.smartfishtank.ai.prompt.PromptUnits;
@@ -113,6 +114,12 @@ public class GraphAiContextFactory {
     private final AlertRepository alertRepository;
 
     /**
+     * 원본 24시간 특징. <b>이 클래스가 유일하게 "새 SQL" 을 부르는 자리</b>이고, 그래서
+     * 별 클래스에 가둬 뒀다 — 근거는 {@link GraphProfileFactory} javadoc.
+     */
+    private final GraphProfileFactory profileFactory;
+
+    /**
      * @param summary {@code GraphQueryService.getSummary} 결과. 창은 언제나 24시간이다
      * @param history {@code GraphQueryService.getHistory} 결과. <b>사용자가 지금 보는 버킷</b>이다 —
      *                이게 있어야 요약이 화면과 맞는다
@@ -126,7 +133,7 @@ public class GraphAiContextFactory {
         //    각자 조회하게 두면 조회 하나가 세 번이 된다 — @EntityGraph 로 species 를 JOIN 해
         //    오는 쿼리라 값이 싸지 않다.
         List<TankLivestock> livestock = livestockRepository.findByTankId(tankId, Sort.unsorted());
-        Band band = Band.of(metric, sensorType, livestock);
+        Band band = Band.of(metric, livestock);
 
         return new GraphContext(
                 GraphContext.SCHEMA_VERSION,
@@ -144,11 +151,15 @@ public class GraphAiContextFactory {
                 levelLabel(summary.worstLevel()),
                 summary.abnormalCount(),
                 kst(summary.lastReceivedAt()),
-                band.min(),
-                band.max(),
+                PromptUnits.number(band.min(), sensorType),
+                PromptUnits.number(band.max(), sensorType),
                 trendOf(history, metric, sensorType),
                 speciesOf(livestock),
-                alertsOf(tankId, metric, sensorType, summary.to()));
+                alertsOf(tankId, metric, sensorType, summary.to()),
+                // 🔴 창을 요약과 <b>똑같이</b> 넘긴다. 여기서 now() 를 다시 부르면 통계에 없는
+                //    급변이 프롬프트에 실려, 모델이 화면에 없는 사건을 설명한다.
+                profileFactory.build(tankId, metric, sensorType,
+                        summary.from(), summary.to(), band.min(), band.max()));
     }
 
     // ================================================================= 지표 표기
@@ -391,7 +402,7 @@ public class GraphAiContextFactory {
      * 하한과 상한을 따로 구하면 어종 목록을 두 번 훑고, 무엇보다 교집합이 비었을 때
      * 한쪽만 {@code null} 이 되는 어긋난 상태를 만들 수 있다.
      */
-    private record Band(String min, String max) {
+    private record Band(BigDecimal min, BigDecimal max) {
 
         private static final Band NONE = new Band(null, null);
 
@@ -399,7 +410,7 @@ public class GraphAiContextFactory {
          * @return 교집합이 성립하지 않거나 도감에 범위가 없으면 양쪽이 {@code null}.
          *         <b>"확인 안 됨" 으로 적지 않는다</b> — 기준이 비어 있는 것을 모델이 이상 신호로 읽는다
          */
-        static Band of(GraphMetric metric, SensorType sensorType, List<TankLivestock> tankLivestock) {
+        static Band of(GraphMetric metric, List<TankLivestock> tankLivestock) {
             // 암모니아는 어종과 무관하게 독성이 고정이고({@code AmmoniaLevel} javadoc),
             // 활동량은 도감 항목이 아니다. 둘 다 도감 범위가 없다.
             if (metric != GraphMetric.TEMPERATURE && metric != GraphMetric.PH) {
@@ -432,8 +443,11 @@ public class GraphAiContextFactory {
                 // "적정 범위 26.0 ~ 24.0" 을 읽고 아무 값이나 이상이라고 말한다.
                 return NONE;
             }
-            return new Band(PromptUnits.number(strictMin, sensorType),
-                    PromptUnits.number(strictMax, sensorType));
+            // 🔴 원값을 그대로 담는다. 여기서 문자열로 만들면 GraphProfileFactory 가 체류 시간을
+            //    계산할 때 그것을 다시 파싱해야 하고, 자리수를 줄인 값이 임계값으로 쓰여
+            //    26.00 을 26.0 으로 반올림한 경계에서 체류 시간이 조용히 어긋난다.
+            //    표기는 프롬프트에 실을 때 한 번만 한다.
+            return new Band(strictMin, strictMax);
         }
     }
 

@@ -3,12 +3,16 @@ package com.smartfishtank.graph.repository;
 import com.smartfishtank.graph.domain.Aggregate;
 import com.smartfishtank.graph.domain.BucketAggregate;
 import com.smartfishtank.graph.domain.BucketLevel;
+import com.smartfishtank.graph.domain.OutsideDwell;
+import com.smartfishtank.graph.domain.RawProfile;
+import com.smartfishtank.graph.domain.StateDwell;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
 import java.time.LocalDateTime;
 import java.util.List;
 
@@ -198,6 +202,262 @@ public class SensorGraphRepository {
                            AND sr.measured_at >= ?
                         WINDOW w AS (ORDER BY sr.received_at)) t
                 """, Integer.class, tankId, sensorType, from, toExclusive, prunedFrom);
+    }
+
+    // =====================================================================
+    // 24시간 원본 특징 추출 (S15P11E205-274)
+    //
+    // 🔴 여기 있는 조회들은 전부 원본 24시간을 훑는다. 롤업으로 대체할 수 없는 것만 모았다 —
+    //    1시간 롤업은 버킷당 avg/min/max/count 넷만 남기므로 "최댓값이 언제였나",
+    //    "얼마나 오래 벗어나 있었나", "15분 안에 얼마나 급하게 움직였나" 가 전부 소실된다.
+    //    countAmmoniaRisingEdges 가 같은 이유로 이미 원본을 훑고 있고, 이것은 그 선례를
+    //    나머지 지표로 넓힌 것이다.
+    //
+    // 🔴 이것이 "원본을 LLM 에 다 넘긴다" 의 실제 구현이다. 읽는 범위는 24시간 전부(≈17,280행)
+    //    이고, 달라지는 것은 <b>세는 주체</b>다. 근거 전문은 RawProfile javadoc 에 있다.
+    //
+    // 체류 시간은 표본 수 × 주기로 환산하지 않는다. 각 표본에서 다음 표본까지의 실제 간격을
+    // 더하고 그 간격에 상한(GAP_CAP_SECONDS)을 씌운다 — 근거는 OutsideDwell javadoc.
+    //
+    // 프루닝 규칙은 aggregateRaw 와 같다: measured_at 하한 필수, 상한 금지.
+    // =====================================================================
+
+    /**
+     * 표본 사이 간격을 <b>체류 시간으로 인정하는 상한</b>(초).
+     *
+     * <p>센서 주기가 5초라 정상 간격은 5~10초다. 그보다 훨씬 크게 잡아 둔 값이라
+     * <b>정상 구간의 체류 시간은 손실 없이 더해지고</b>, 수신이 끊긴 구간만 잘린다.
+     *
+     * <p>🔴 상한이 없으면 <b>2시간 끊긴 뒤 첫 표본이 상한을 넘었다는 이유로 그 2시간이
+     * "상한 초과" 로 계산된다.</b> 측정하지 않은 시간에 대해 그렇게 말할 근거는 없다.
+     *
+     * <p>반대로 너무 작게(예: 6초) 잡으면 Pico 가 흔들릴 때마다 관측 시간이 과소 계산되어
+     * 비율의 분모가 줄고, 체류 <b>비율</b>이 실제보다 높게 나온다.
+     */
+    private static final int GAP_CAP_SECONDS = 60;
+
+    /** {@link RawProfile} 한 줄. 표본이 없으면 {@code samples=0} 이고 나머지가 전부 null 이다. */
+    private static final RowMapper<RawProfile> PROFILE_MAPPER = (rs, rowNum) -> {
+        long samples = rs.getLong("samples");
+        if (samples <= 0) {
+            return RawProfile.EMPTY;
+        }
+        Long observed = rs.getObject("observed_secs") == null ? null : rs.getLong("observed_secs");
+        return new RawProfile(samples, localDateTime(rs.getTimestamp("max_at")),
+                localDateTime(rs.getTimestamp("min_at")), rs.getBigDecimal("sd"), observed);
+    };
+
+    /** {@link OutsideDwell} 한 줄. {@code SUM(CASE ...)} 는 대상이 없으면 0 이 아니라 null 이다. */
+    private static final RowMapper<OutsideDwell> DWELL_MAPPER = (rs, rowNum) -> new OutsideDwell(
+            rs.getLong("above_secs"), rs.getLong("below_secs"), rs.getLong("observed_secs"));
+
+    private static final RowMapper<StateDwell> STATE_DWELL_MAPPER = (rs, rowNum) -> new StateDwell(
+            rs.getString("state"), rs.getLong("secs"));
+
+    /** {@code null} 을 {@code null} 로 지킨다 — {@code Timestamp.toLocalDateTime()} 은 NPE 다. */
+    private static LocalDateTime localDateTime(Timestamp timestamp) {
+        return timestamp == null ? null : timestamp.toLocalDateTime();
+    }
+
+    /**
+     * 원본 24시간의 <b>특징</b> 한 줄 — 최고·최저가 발생한 시각, 표준편차, 관측 시간.
+     *
+     * <h2>한 문장으로 끝내는 이유</h2>
+     *
+     * {@code MAX(value) OVER ()} 로 창 전체의 최댓값을 <b>같은 스캔에서</b> 각 행에 붙이고,
+     * {@code MIN(CASE WHEN v = hi THEN at END)} 로 그 값이 처음 나온 시각을 고른다.
+     * {@code ORDER BY value DESC LIMIT 1} 을 두 번 하면 정렬이 두 번 돌고, 무엇보다
+     * <b>표준편차·관측 시간을 위해 세 번째 스캔</b>이 필요해진다.
+     *
+     * <p>가장 이른 시각을 고르는 것은 의도다 — 근거는 {@link RawProfile#maxAt}.
+     *
+     * <p>🔴 {@code STDDEV_SAMP} 는 표본이 1건이면 {@code null} 이다(분모 n−1 = 0).
+     * {@code STDDEV_POP} 으로 바꾸지 마라 — 그쪽은 1건일 때 <b>0</b> 을 주고,
+     * 그러면 프롬프트에 "변동폭 0" 이 적혀 모델이 <b>완벽하게 안정적이었다</b>고 쓴다.
+     *
+     * @return 표본이 없으면 {@link RawProfile#EMPTY}
+     */
+    public RawProfile profileRaw(Long tankId, String sensorType,
+                                 LocalDateTime from, LocalDateTime toExclusive,
+                                 LocalDateTime prunedFrom) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COUNT(*)                                AS samples,
+                       MIN(CASE WHEN t.v = t.hi THEN t.at END) AS max_at,
+                       MIN(CASE WHEN t.v = t.lo THEN t.at END) AS min_at,
+                       STDDEV_SAMP(t.v)                        AS sd,
+                       SUM(t.gap)                              AS observed_secs
+                  FROM (SELECT sr.`value`             AS v,
+                               sr.received_at         AS at,
+                               MAX(sr.`value`) OVER () AS hi,
+                               MIN(sr.`value`) OVER () AS lo,
+                               LEAST(TIMESTAMPDIFF(SECOND, sr.received_at,
+                                                   LEAD(sr.received_at) OVER w), ?) AS gap
+                          FROM sensor_reading sr
+                         WHERE sr.tank_id     = ?
+                           AND sr.sensor_type = ?
+                           AND sr.received_at >= ?
+                           AND sr.received_at <  ?
+                           AND sr.measured_at >= ?
+                        WINDOW w AS (ORDER BY sr.received_at)) t
+                """, PROFILE_MAPPER,
+                GAP_CAP_SECONDS, tankId, sensorType, from, toExclusive, prunedFrom);
+    }
+
+    /**
+     * 값이 <b>적정 범위 밖에 머문 시간</b>. 근거와 계산 방식은 {@link OutsideDwell} javadoc.
+     *
+     * <p>🔴 <b>기준이 있을 때만 불러라.</b> 도감 범위가 없는 지표(암모니아·활동량)나 어종이
+     * 등록되지 않은 어항에서는 부를 것이 없다. {@code null} 을 임계값으로 넘기면 SQL 이
+     * {@code v > NULL} 을 만나 <b>모든 CASE 가 0 이 되고</b>, 그러면 "범위 밖에 있던 시간
+     * 0분" 이 프롬프트에 적혀 모델이 <b>기준 안에 있었다고 단정한다.</b> 기준이 없는 것과
+     * 기준 안에 있는 것은 정반대 뜻이다.
+     *
+     * @param normalMin 여유폭을 <b>더하지 않은</b> 도감 하한. 판정용 구간이 아니다
+     * @param normalMax 같은 규칙의 상한
+     */
+    public OutsideDwell dwellOutsideRaw(Long tankId, String sensorType,
+                                        LocalDateTime from, LocalDateTime toExclusive,
+                                        LocalDateTime prunedFrom,
+                                        BigDecimal normalMin, BigDecimal normalMax) {
+        return jdbcTemplate.queryForObject("""
+                SELECT COALESCE(SUM(CASE WHEN t.v > ? THEN t.gap ELSE 0 END), 0) AS above_secs,
+                       COALESCE(SUM(CASE WHEN t.v < ? THEN t.gap ELSE 0 END), 0) AS below_secs,
+                       COALESCE(SUM(t.gap), 0)                                   AS observed_secs
+                  FROM (SELECT sr.`value` AS v,
+                               LEAST(TIMESTAMPDIFF(SECOND, sr.received_at,
+                                                   LEAD(sr.received_at) OVER w), ?) AS gap
+                          FROM sensor_reading sr
+                         WHERE sr.tank_id     = ?
+                           AND sr.sensor_type = ?
+                           AND sr.received_at >= ?
+                           AND sr.received_at <  ?
+                           AND sr.measured_at >= ?
+                        WINDOW w AS (ORDER BY sr.received_at)) t
+                """, DWELL_MAPPER,
+                normalMax, normalMin, GAP_CAP_SECONDS, tankId, sensorType,
+                from, toExclusive, prunedFrom);
+    }
+
+    /**
+     * 원본 <b>15분 단위 목록</b>. 24시간이면 최대 96행이다.
+     *
+     * <h2>왜 1시간 버킷으로는 부족한가</h2>
+     *
+     * 프롬프트에 실리는 추이는 1시간 24칸인데, 그 해상도에서는 <b>급변이 평균에 묻힌다.</b>
+     * 13:40~14:10 에 0.9℃ 오르고 다시 내려온 사건은 13시·14시 평균에서 거의 보이지 않는다.
+     * 사용자가 그래프에서 눈으로 잡아내는 것이 정확히 그 모양이라, 요약이 그것을 놓치면
+     * "그래프와 다른 말을 한다" 가 된다.
+     *
+     * <p>이 목록에서 파생하는 것이 셋이다(<b>계산은 자바에서</b> 한다 —
+     * {@code GraphProfileFactory}).
+     * <pre>
+     * 가장 급한 변화   이웃 버킷 평균의 차가 가장 큰 구간
+     * 결측 구간        행이 없는 연속된 15분 칸들
+     * 야간/주간 평균   KST 시각으로 갈라 표본 수로 가중
+     * </pre>
+     *
+     * <p>🔴 <b>SQL 로 계산하지 않는 이유가 있다.</b> 이 셋은 전부 "이웃 칸과 비교" 라
+     * 윈도우 프레임과 KST 보정이 얽힌다. 자바에서 하면 컨테이너 없이 단위 테스트가 되고,
+     * 무엇보다 일 경계 절삭 규칙({@code GraphInterval.truncate})을 두 벌로 만들지 않는다 —
+     * {@code SensorGraphRepository} 가 "SQL 은 언제나 1시간까지만 자른다" 고 정해 둔 것과
+     * 같은 판단이다.
+     *
+     * <p>절삭식은 1시간 버킷과 같은 모양에서 15분을 더한 것이다. {@code DATE_FORMAT} 은
+     * 컬럼 값을 그대로 포맷할 뿐이라 세션 타임존을 타지 않는다.
+     */
+    public List<BucketAggregate> listRawQuarterBuckets(Long tankId, String sensorType,
+                                                       LocalDateTime from, LocalDateTime toExclusive,
+                                                       LocalDateTime prunedFrom) {
+        return jdbcTemplate.query("""
+                SELECT CAST(DATE_FORMAT(sr.received_at, '%Y-%m-%d %H:00:00') AS DATETIME)
+                         + INTERVAL (FLOOR(MINUTE(sr.received_at) / 15) * 15) MINUTE AS bucket_start,
+                       SUM(sr.`value`)   AS total,
+                       COUNT(sr.`value`) AS samples,
+                       MIN(sr.`value`)   AS lowest,
+                       MAX(sr.`value`)   AS highest
+                  FROM sensor_reading sr
+                 WHERE sr.tank_id     = ?
+                   AND sr.sensor_type = ?
+                   AND sr.received_at >= ?
+                   AND sr.received_at <  ?
+                   AND sr.measured_at >= ?
+                 GROUP BY bucket_start
+                 ORDER BY bucket_start
+                """, BUCKET_MAPPER, tankId, sensorType, from, toExclusive, prunedFrom);
+    }
+
+    /**
+     * 암모니아 <b>등급별 체류 시간</b>. 근거는 {@link StateDwell} javadoc.
+     *
+     * <p>{@code state} 는 {@code DECIMAL(10,4)} 서수의 문자열({@code "2.0000"})이다.
+     * 등급 이름으로 바꾸는 것은 조립부의 몫이다 — 조회 계층이 표시 문자열을 만들면
+     * {@code GraphAiContextFactory.levelLabel} 과 변환표가 두 벌이 된다.
+     *
+     * @return 서수 오름차순(= 위험도 오름차순). 표본이 없으면 빈 리스트
+     */
+    public List<StateDwell> ammoniaLevelDwell(Long tankId, String sensorType,
+                                              LocalDateTime from, LocalDateTime toExclusive,
+                                              LocalDateTime prunedFrom) {
+        return jdbcTemplate.query("""
+                SELECT CAST(t.v AS CHAR)        AS state,
+                       COALESCE(SUM(t.gap), 0)  AS secs
+                  FROM (SELECT sr.`value` AS v,
+                               LEAST(TIMESTAMPDIFF(SECOND, sr.received_at,
+                                                   LEAD(sr.received_at) OVER w), ?) AS gap
+                          FROM sensor_reading sr
+                         WHERE sr.tank_id     = ?
+                           AND sr.sensor_type = ?
+                           AND sr.received_at >= ?
+                           AND sr.received_at <  ?
+                           AND sr.measured_at >= ?
+                        WINDOW w AS (ORDER BY sr.received_at)) t
+                 GROUP BY t.v
+                 ORDER BY t.v
+                """, STATE_DWELL_MAPPER,
+                GAP_CAP_SECONDS, tankId, sensorType, from, toExclusive, prunedFrom);
+    }
+
+    /**
+     * 암모니아가 <b>정상을 벗어난 시각들</b>.
+     *
+     * <h2>🔴 {@link #countAmmoniaRisingEdges} 와 판정식이 글자까지 같아야 한다</h2>
+     *
+     * 그쪽은 "몇 번" 을 세고 이쪽은 "언제" 를 고른다. 조건이 갈리면
+     * <b>프롬프트에 "3회" 와 시각 2개가 나란히 적히고</b>, 모델은 그중 하나를 틀리게 설명한다.
+     * 파싱도 500 도 나지 않는다.
+     *
+     * <p>창의 첫 행이 이미 비SAFE 면 그 시각도 센다({@code LAG ... IS NULL}) — 세지 않으면
+     * 24시간 내내 TOXIC 이었던 최악의 경우에 <b>시각이 하나도 안 나온다.</b>
+     *
+     * @param limit 상한. 프롬프트에 몇 개를 실을지는 조립부가 다시 자르지만, 여기서도
+     *              막아 둔다 — 값이 경계에서 떨면 하루에 수십 건이 되고, 그것을 전부
+     *              들고 와서 자바에서 버리는 것은 그냥 낭비다
+     * @return 오래된 순. 표본이 없거나 이탈이 없으면 빈 리스트
+     */
+    public List<LocalDateTime> listAmmoniaEscapeTimes(Long tankId, String sensorType,
+                                                      LocalDateTime from, LocalDateTime toExclusive,
+                                                      LocalDateTime prunedFrom, int limit) {
+        return jdbcTemplate.query("""
+                SELECT t.at AS escaped_at
+                  FROM (SELECT sr.received_at AS at,
+                               CASE WHEN sr.`value` > 0
+                                     AND (LAG(sr.`value`) OVER w IS NULL
+                                          OR LAG(sr.`value`) OVER w <= 0)
+                                    THEN 1 ELSE 0
+                               END AS rising
+                          FROM sensor_reading sr
+                         WHERE sr.tank_id     = ?
+                           AND sr.sensor_type = ?
+                           AND sr.received_at >= ?
+                           AND sr.received_at <  ?
+                           AND sr.measured_at >= ?
+                        WINDOW w AS (ORDER BY sr.received_at)) t
+                 WHERE t.rising = 1
+                 ORDER BY t.at
+                 LIMIT ?
+                """,
+                (rs, rowNum) -> localDateTime(rs.getTimestamp("escaped_at")),
+                tankId, sensorType, from, toExclusive, prunedFrom, limit);
     }
 
     // =====================================================================

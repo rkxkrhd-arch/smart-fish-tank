@@ -51,6 +51,9 @@ import java.util.List;
  *                      근거는 {@link SpeciesNote} javadoc
  * @param alerts        이 창 안에 있었던 등급 변화의 <b>흐름</b>. {@code null} 이면 알림이 없었고,
  *                      그때 지시문은 원인을 아예 묻지 않는다 — 근거는 {@link AlertFlow} javadoc
+ * @param profile       원본 24시간을 훑어 얻은 특징들({@code S15P11E205-274}).
+ *                      {@code null} 이면 뽑지 못했고, 그때 해당 줄들이 프롬프트에서 빠진다 —
+ *                      근거는 {@link Profile} javadoc
  */
 public record GraphContext(
         String schemaVersion,
@@ -72,10 +75,19 @@ public record GraphContext(
         String normalMax,
         List<TrendPoint> trend,
         List<SpeciesNote> species,
-        AlertFlow alerts
+        AlertFlow alerts,
+        Profile profile
 ) {
 
-    public static final String SCHEMA_VERSION = "graph-v1";
+    /**
+     * 스냅샷 규격 버전.
+     *
+     * <p>{@code v2} 로 올렸다 — {@link Profile} 절이 추가되어 <b>모델이 보는
+     * 입력의 모양이 달라졌다</b>({@code S15P11E205-274}). 지시문 버전
+     * ({@code GraphPromptBuilder.VERSION})과 따로 두는 이유는 둘이 따로 바뀌기 때문이다 —
+     * 같은 입력에 문구만 손보는 일과 입력 자체가 늘어나는 일은 다른 사건이다.
+     */
+    public static final String SCHEMA_VERSION = "graph-v2";
 
     public GraphContext {
         trend = trend == null ? List.of() : List.copyOf(trend);
@@ -89,6 +101,96 @@ public record GraphContext(
 
     /** 버킷 하나. 시각은 <b>KST</b> 문자열, 값은 자리수를 고정한 문자열이다. */
     public record TrendPoint(String at, String value) {
+    }
+
+    /**
+     * 원본 24시간을 훑어 얻은 <b>파생 특징</b>들. 값은 전부 <b>이미 계산·서식이 끝난 문자열</b>이다.
+     *
+     * <h2>🔴 원본을 그대로 싣는 것의 대안이다</h2>
+     *
+     * 센서는 5초 주기라 24시간이면 지표당 약 17,280행이고, 그것을 프롬프트에 실으면
+     * 26만 토큰이 되어 컨텍스트도 타임아웃도 넘긴다. 자세한 근거는
+     * {@code RawProfile} javadoc 에 있다. 요지는 <b>읽는 범위는 24시간 전부이고
+     * 세는 주체가 SQL 이라는 것</b>이다.
+     *
+     * <h2>왜 문자열인가 — {@link GraphContext} 전체의 규율이다</h2>
+     *
+     * 이 record 는 <b>모델에게 준 입력의 스냅샷</b>이지 계산용 자료형이 아니다. 숫자를 담으면
+     * 자리수·단위·시간대를 프롬프트 조립부가 다시 정하게 되고, 그러면 "무엇을 보여줬는가" 가
+     * 두 곳에 흩어진다. {@code max}·{@code avg} 가 이미 문자열인 것과 같은 판단이다.
+     *
+     * <h2>{@code null} 은 "그 줄을 만들지 않는다" 는 뜻이다</h2>
+     *
+     * 🔴 <b>{@code "확인 안 됨"} 으로 채우지 마라.</b> 예를 들어 표준편차는 표본이 1건이면
+     * 구조적으로 없는 값인데, 그 자리를 "확인 안 됨" 으로 적으면 모델이 그것을
+     * <b>센서 이상 신호</b>로 읽는다({@code appendNormalRange} 가 같은 이유로 줄을 통째로 뺀다).
+     *
+     * @param maxAt      최고값이 관측된 시각(KST, {@code "08-05 14:32"}).
+     *                   🔴 <b>이것이 이 티켓의 핵심 추가다.</b> 지금까지 프롬프트에는 값만 있어
+     *                   모델이 {@code "26.4℃까지 올랐다"} 까지만 쓸 수 있었다. 사용자가 그래프에서
+     *                   찾는 정보는 <b>그게 언제였나</b> 이고, 그것 없이는 요약이 그래프보다 늘 빈약하다
+     * @param minAt      최저값이 관측된 시각(KST)
+     * @param spread     표본표준편차. 단위 없는 숫자 문자열이고 단위는 조립부가 붙인다.
+     *                   <b>평균이 같아도 출렁인 구간과 평평한 구간을 가른다</b>
+     * @param aboveBand  적정 <b>상한</b>을 넘어 있던 시간. {@code "4시간 12분(17.5%)"} 형태다.
+     *                   기준이 없으면(암모니아·활동량·어종 미등록) {@code null}
+     * @param belowBand  적정 <b>하한</b>에 못 미쳐 있던 시간. 상한과 <b>따로</b> 담는 이유는
+     *                   사용자가 할 조치가 정반대이기 때문이다 — 높으면 냉각, 낮으면 히터다
+     * @param steepest   가장 급했던 변화. {@code null} 이면 15분 칸이 하나뿐이라 비교할 이웃이 없다
+     * @param gaps       수신이 끊겼던 구간들({@code "03:05~04:50"}). 🔴 이게 있으면 통계의
+     *                   분모가 24시간이 아니라는 뜻이고, 모델이 그 사실을 문장에 밝힐 수 있다
+     * @param stateDwell 상태별 체류 시간({@code "주의 1시간 20분"}). 등급이 있는 지표만 채운다 —
+     *                   암모니아는 등급, 활동량은 행동 판정이다. 근거는 {@code StateDwell} javadoc
+     * @param escapes    정상을 벗어난 시각들({@code "04:12"}). 등급형 전용이다.
+     *                   횟수는 {@link GraphContext#abnormalCount} 가 이미 말하고, 이쪽은 <b>언제</b>다
+     * @param dayNight   야간·주간 평균 대비({@code "야간(00~06시) 평균 21 · 주간 평균 58"}).
+     *                   <b>활동량만</b> 채운다 — 어류의 휴식 패턴이 활동량 해석의 핵심이고,
+     *                   수온·pH 에는 그런 생물학적 기준이 없어 넣으면 모델이 없는 의미를 부여한다
+     */
+    public record Profile(
+            String maxAt,
+            String minAt,
+            String spread,
+            String aboveBand,
+            String belowBand,
+            Swing steepest,
+            List<String> gaps,
+            List<String> stateDwell,
+            List<String> escapes,
+            String dayNight
+    ) {
+
+        public Profile {
+            gaps = gaps == null ? List.of() : List.copyOf(gaps);
+            stateDwell = stateDwell == null ? List.of() : List.copyOf(stateDwell);
+            escapes = escapes == null ? List.of() : List.copyOf(escapes);
+        }
+
+        /** 실을 것이 하나라도 있나. 전부 비었으면 조립부가 분석 줄을 아예 만들지 않는다. */
+        public boolean isEmpty() {
+            return maxAt == null && minAt == null && spread == null
+                    && aboveBand == null && belowBand == null && steepest == null
+                    && gaps.isEmpty() && stateDwell.isEmpty() && escapes.isEmpty()
+                    && dayNight == null;
+        }
+
+        /**
+         * 가장 급했던 15분 변화 하나.
+         *
+         * <h2>🔴 왜 1시간 추이로는 안 보이는가</h2>
+         *
+         * 프롬프트의 추이는 1시간 24칸이라 <b>급변이 평균에 묻힌다.</b> 13:40~14:10 에
+         * 0.9℃ 올랐다 내려온 사건은 13시·14시 평균에서 거의 사라진다. 사용자가 그래프에서
+         * 눈으로 잡아내는 것이 정확히 그 모양이라, 요약이 이것을 놓치면
+         * <b>"그래프와 다른 말을 한다"</b> 가 된다.
+         *
+         * @param at    변화가 일어난 구간({@code "13:45~14:00"}). 시각만 적는다 —
+         *              같은 24시간 안이라 날짜가 정보를 주지 않는다
+         * @param delta <b>부호가 붙은</b> 변화량({@code "+0.91"}). 🔴 부호를 빼면 모델이
+         *              방향을 추측하고, 오른 것과 내린 것은 사용자가 할 조치가 정반대다
+         */
+        public record Swing(String at, String delta) {
+        }
     }
 
     /**
