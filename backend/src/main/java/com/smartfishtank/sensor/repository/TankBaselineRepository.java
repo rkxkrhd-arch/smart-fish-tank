@@ -1,14 +1,19 @@
 package com.smartfishtank.sensor.repository;
 
+import com.smartfishtank.sensor.domain.SalinityUnits;
+import com.smartfishtank.sensor.dto.SalinityBaseline;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 import java.math.BigDecimal;
+import java.sql.Timestamp;
+import java.time.LocalDateTime;
 import java.util.Optional;
 
 /**
- * 염분 추정의 기준값을 읽는다. {@code tank_setting.baseline_salinity} 한 컬럼만 본다.
+ * 염분 추정의 기준값을 읽고 쓴다. {@code tank_setting} 의 {@code baseline_salinity} ·
+ * {@code baseline_at} 두 컬럼만 본다.
  *
  * <h2>왜 {@code TankSettingRepository} 에 넣지 않았나</h2>
  *
@@ -19,8 +24,8 @@ import java.util.Optional;
  * <h2>🔴 단위는 ppt 다</h2>
  *
  * <p>사용자는 온보딩에서 비중(SG)으로 입력하지만 <b>저장은 ppt 로 한다</b>
- * ({@code OnboardingRepository.insertTankSetting} 이 {@code SalinityUnits.toPpt} 를 통과시킨다).
- * 여기서 다시 환산하지 않는다 — 두 곳에서 환산하면 한쪽을 고칠 때 다른 쪽이 남는다.
+ * ({@link #upsertBaselineFromSg} 이 {@link SalinityUnits#toPpt} 를 통과시킨다).
+ * 읽을 때 다시 환산하지 않는다 — 두 곳에서 환산하면 한쪽을 고칠 때 다른 쪽이 남는다.
  *
  * <p>{@code V20260804_248} 이전 데이터는 SG 로 들어가 있었다. 그 마이그레이션이 한 번
  * 환산해 두었으므로 이 메서드는 <b>항상 ppt 를 돌려준다</b>고 가정해도 된다.
@@ -51,5 +56,88 @@ public class TankBaselineRepository {
                         tankId)
                 .stream()
                 .findFirst();
+    }
+
+    /**
+     * 기준 염도와 그 값이 정해진 시각. 조회 API 가 쓴다.
+     *
+     * <p>{@link #findBaselineSalinityPpt} 와 달리 {@code baseline_salinity IS NOT NULL} 로 걸러내지
+     * 않는다 — 화면은 <b>"아직 설정되지 않았다"</b> 를 표시해야 하고, 그건 행이 없는 것과 다르다.
+     * 판정 경로는 값이 없으면 할 일이 없어서 걸러도 되지만 여기서는 정보가 줄어든다.
+     */
+    public Optional<SalinityBaseline> findBaseline(long tankId) {
+        return jdbc.query("""
+                                SELECT baseline_salinity, baseline_at
+                                  FROM tank_setting
+                                 WHERE tank_id = ?
+                                """,
+                        (rs, rowNum) -> new SalinityBaseline(
+                                rs.getBigDecimal("baseline_salinity"),
+                                rs.getTimestamp("baseline_at") == null
+                                        ? null : rs.getTimestamp("baseline_at").toLocalDateTime()),
+                        tankId)
+                .stream()
+                .findFirst();
+    }
+
+    /**
+     * 사용자가 비중계로 읽은 <b>SG</b> 를 받아 <b>ppt</b> 로 저장한다. 행이 없으면 만든다.
+     *
+     * <h2>🔴 SG → ppt 변환은 이 메서드 하나뿐이다</h2>
+     *
+     * <p>온보딩({@code OnboardingService})과 염도 수정 API 가 <b>둘 다 이것을 부른다.</b>
+     * 두 곳에서 각자 {@link SalinityUnits#toPpt} 를 부르면 한쪽을 고칠 때 다른 쪽이 남고,
+     * 그 증상이 <b>무증상</b>이다 — SG 가 그대로 저장되면 {@code ThresholdBand.classify} 가
+     * 영원히 {@code CRITICAL} 을 돌려주는데 예외도 로그도 나지 않는다
+     * ({@code V20260804_248} 주석의 근거 ②).
+     *
+     * <p>왜 SG 로 저장하지 않는가 ({@code S15P11E205-248} 의 근거 — 되돌리지 마라)
+     * <pre>
+     * ① 판정 구간이 marine_species.salinity_min/max(26.60~33.20 ppt)에서 온다.
+     *    단위가 갈리면 비교 자체가 성립하지 않는다
+     * ② SG(1.023)를 그 구간에 재면 ThresholdBand.classify 가 영원히
+     *    CRITICAL + BELOW 를 돌려준다 — 예외도 로그도 없다. 무증상 결함이다
+     * ③ SalinityCalculator.estimatePpt 가 ppt 를 받는다. 읽을 때마다 환산하면
+     *    호출자가 늘어날 때 하나는 반드시 빼먹는다
+     * ④ 증발 보존식 S1 = S0 × h0/h1 은 ppt 에서만 선형이다. SG 는 1+k·ppt 라
+     *    비율을 곱하면 1.023 × 14/12 = 1.1935 같은 불가능한 값이 나온다
+     * </pre>
+     *
+     * <p>SG 로 되돌리는 것은 <b>표시 경계에서만</b> 한다
+     * ({@code SalinityBaselineResponse} 가 {@link SalinityUnits#toSg} 를 쓴다).
+     *
+     * <p>{@code V20260804_248} 이 이전 데이터를 한 번 환산했다. 이 메서드와 그 마이그레이션이
+     * 같은 앵커({@link SalinityUnits} 의 네 상수)를 쓴다.
+     *
+     * <h2>어느 어항에 쓰는가 — 센서 어항이어야 한다</h2>
+     *
+     * <p>{@code TelemetryService} 가 {@code DEMO_TANK_ID}(=1) 의 기준값만 읽는다.
+     * 사용자마다 만들어지는 개인 어항({@code myTankId})에 쓰면 <b>저장은 성공하지만
+     * 아무도 읽지 않는다</b> — 실제로 그 사고가 있었고 {@code V20260804_248} 이
+     * tank 1 에 상수를 박아 임시로 메웠다. 호출자가 센서 어항 번호를 넘길 책임을 진다.
+     *
+     * <h2>{@code baseline_at} 을 함께 갱신한다</h2>
+     *
+     * <p>과거에 저장된 {@code SALINITY} 행들은 <b>옛 기준값</b>으로 계산된 것이고
+     * 다시 계산하지 않는다(그 시점의 사실이다). {@code baseline_at} 이 "언제부터 새 기준인지" 를
+     * 말해 주므로 두 구간을 구분할 수 있다.
+     *
+     * <p>다른 도메인의 컬럼({@code auto_control_*} · {@code feed_*})은 건드리지 않는다 —
+     * 새 행이면 각자의 기본값으로 남고 기존 행이면 그대로 둔다.
+     *
+     * @param sg 비중. {@code null} 이면 안 된다 — 호출자가 미리 걸러낸다
+     */
+    public void upsertBaselineFromSg(long tankId, BigDecimal sg, LocalDateTime now) {
+        BigDecimal ppt = SalinityUnits.toPpt(sg);
+        Timestamp at = Timestamp.valueOf(now);
+
+        jdbc.update("""
+                        INSERT INTO tank_setting (tank_id, baseline_salinity, baseline_at, updated_at)
+                        VALUES (?, ?, ?, ?)
+                        ON DUPLICATE KEY UPDATE
+                            baseline_salinity = VALUES(baseline_salinity),
+                            baseline_at       = VALUES(baseline_at),
+                            updated_at        = VALUES(updated_at)
+                        """, tankId, ppt, at, at);
     }
 }

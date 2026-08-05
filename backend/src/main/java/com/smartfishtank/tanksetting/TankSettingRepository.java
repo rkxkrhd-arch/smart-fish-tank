@@ -15,7 +15,7 @@ import java.util.Optional;
  *
  * <ol>
  *   <li><b>같은 테이블을 이미 {@code JdbcTemplate} 이 쓰고 있다</b> —
- *       {@code OnboardingRepository.insertTankSetting}. 한 테이블에 두 가지 접근 방식이 생기면
+ *       {@code TankBaselineRepository.upsertBaselineFromSg}. 한 테이블에 두 가지 접근 방식이 생기면
  *       나중에 누가 어느 쪽 영속성 컨텍스트를 보는지 추적이 어려워진다.</li>
  *   <li>{@code spring.jpa.hibernate.ddl-auto=validate} 인데 <b>MySQL {@code BOOLEAN}
  *       ({@code TINYINT(1)}) 컬럼을 매핑한 엔티티 선례가 코드베이스에 0건이다.</b>
@@ -39,7 +39,7 @@ public class TankSettingRepository {
      * 자동제어 3개 축. <b>행이 없으면 {@link Optional#empty()}</b> 다.
      *
      * <p>{@code tank_setting} 행은 없을 수 있다 — 온보딩에서 염도를 넣은 어항에만 생긴다
-     * ({@code OnboardingRepository.insertTankSetting}). 그 처리는 호출자
+     * ({@code TankBaselineRepository.upsertBaselineFromSg}). 그 처리는 호출자
      * ({@link TankSettingService})가 한다.
      *
      * <p>🔴 <b>pH·암모니아는 {@code auto_control_ph_ammonia} 한 컬럼이다</b>

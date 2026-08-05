@@ -58,7 +58,7 @@ public final class WaterLevelGeometry {
      * {@code baseline_at} 시점의 수위. ⚠️ HW 실측 대기 중인 임시값.
      *
      * <p>사용자가 비중계로 염도를 잰 그 순간의 수위다. {@code tank_setting.baseline_water_level}
-     * 컬럼이 있지만 <b>아무도 채우지 않는다</b>({@code OnboardingRepository.insertTankSetting} 은
+     * 컬럼이 있지만 <b>아무도 채우지 않는다</b>({@code TankBaselineRepository.upsertBaselineFromSg} 은
      * {@code baseline_salinity}·{@code baseline_at}·{@code updated_at} 만 쓴다). 27시간째
      * 무수신이라 baseline 시점의 수위를 관측할 방법도 없어서, 당분간 이 상수가 대신한다.
      *
