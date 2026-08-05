@@ -4,43 +4,40 @@ import java.util.List;
 
 /**
  * {@code smartfishtank/e205/config/feeder/schedules} 로 나가는 JSON.
- * <b>retain=true · 항상 전체 목록</b>.
+ * <b>retain=true · QoS 1</b> ({@code FEEDER_MQTT_CONTRACT.md} 1장).
  *
  * <pre>
- * {"configVersion":7,"schedules":[{"scheduleId":1,"time":"18:00","durationSec":2.5}]}
+ * {"configVersion":1785888123456,"schedules":[{"time":"18:00","targetGrams":0.5}]}
  * </pre>
  *
  * <p>증분(diff)을 보내면 기기가 꺼져 있던 동안의 변경을 놓쳐 <b>영영 어긋난다.</b>
  * 전체 목록이면 기기가 재접속할 때 브로커가 최신 상태를 그대로 복원해 준다.
  *
- * <p>🔴 retain=true 는 <b>덮어쓰기</b>다. 빈 목록을 발행하면 급여기의 예약이 통째로 지워진다.
- * 그래서 이 메시지는 <b>급여 설정 저장이 성공한 직후에만</b> 나간다 — 부팅 때 자동 발행하지 않는다.
+ * <h2>🔴 빈 배열을 발행하지 않는다 (S15P11E205-257)</h2>
  *
- * <h2>🔴 {@code revision} → {@code configVersion} 으로 고쳤다 (S15P11E205-249)</h2>
+ * <p>이전에는 {@code auto_control_feed=false} 일 때 {@code schedules:[]} 를 발행해
+ * "자동 급여 OFF" 를 표현했다. 계약서 99-100행이 그것을 <b>금지</b>한다 —
+ * 빈 배열은 기기에 저장된 급여량까지 지우고, 그러면 <b>수동 급여도 불가능</b>해진다
+ * (수동 급여 명령에는 급여량이 실리지 않아 기기가 이 저장값을 쓴다 — 계약서 129행).
  *
- * <p>브로커 retained 메시지를 뜯어 확인했다(2026-08-04, EC2 실측).
+ * <p>자동 급여 ON/OFF 는 {@link FeederAutoFeedMessage}({@code control/config} 의
+ * {@code feeder} 키)가 담당한다. 이 토픽은 <b>시각·급여량 저장소</b>일 뿐이고
+ * 토글 상태와 무관하게 최신값을 유지한다.
  *
- * <pre>
- * 브로커에 남아 있던 것   {"configVersion":1784877436,"schedules":[]}
- * 기기가 되돌려주는 것    status/feeder → "scheduleConfigVersion": 1784877436
- * </pre>
+ * <h2>🔴 {@code configVersion} 은 재시작해도 커져야 한다</h2>
  *
- * <p>두 값이 정확히 같다 — <b>펌웨어는 {@code configVersion} 을 읽는다.</b>
- * 우리는 {@code revision} 으로 보내고 있었고, 그러면 기기가 버전을 못 읽어
- * 같은 목록이 다시 온 것인지 새 목록인지 구분하지 못한다.
+ * <p>{@code scheduler.py:93-99} 가 <b>양의 정수 + 저장값보다 커야</b> 함을 요구하고
+ * ({@code <=} 면 {@code STALE_CONFIG_VERSION} 으로 거부), 그 값을 기기 플래시
+ * ({@code /feeder_schedules.json})에 <b>영속화</b>한다.
  *
- * <h2>1건이어도 배열이다</h2>
+ * <p>그래서 프로세스 내 카운터로는 안 된다 — 재시작하면 1부터 다시 시작하고,
+ * 기기에 이미 큰 값이 남아 있으면 <b>이후 모든 발행이 영구히 거부된다.</b>
+ * 실제로 브로커에 {@code configVersion:1784877436}(epoch 초)이 남아 있던 것이 관측됐다
+ * (2026-08-04 EC2 실측). {@code FeedingSchedulePublisher} 가 epoch 밀리초로 만든다 —
+ * 재시작해도 단조 증가하고, 관측된 값과 계약서 예시({@code 2000000001})보다 크다.
  *
- * <p>{@code S15P11E205-249} 에서 어항당 예약을 1개로 접었지만 배열 형태는 유지한다 —
- * 펌웨어 계약이기 때문이다. {@code auto_control_feed=false} 면 <b>빈 배열</b>이 나가고,
- * 그게 "자동 급여 OFF"(기기가 예약을 잊는다)의 표현이다.
- *
- * <p>🔴 <b>OFF 에서 발행을 생략하면 안 된다.</b> 이 토픽은 {@code retain=true} 라
- * 발행을 건너뛰면 브로커에 남아 있던 옛 목록이 그대로 살아 있고, 급여기가 재접속할 때
- * 그것을 받아 <b>껐는데도 계속 급여한다.</b> 빈 배열을 덮어써야 실제로 꺼진다.
- *
- * @param configVersion 발행할 때마다 올라가는 번호. 기기가 같은 번호를 또 받으면 무시해도 된다.
- *                      <b>순서 판단용이 아니라 중복 힌트</b>이고 정본은 {@code schedules} 배열이다
+ * @param configVersion 기기에 저장된 이전 값보다 <b>큰</b> 양의 정수
+ * @param schedules     전체 목록. 최대 1건이지만 <b>배열 형태는 계약</b>이다
  */
 public record FeederSchedulesMessage(
         long configVersion,

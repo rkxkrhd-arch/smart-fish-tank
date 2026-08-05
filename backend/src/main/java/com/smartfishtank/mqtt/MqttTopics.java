@@ -26,10 +26,14 @@ public final class MqttTopics {
         return BASE + "/commands/result";
     }
 
-    /** 급여기 → BE. 급여기 현재 상태(retain=true). BE는 구독. */
-    public static String feederStatus() {
-        return BASE + "/status/feeder";
-    }
+    // ⛔ feederStatus() — status/feeder 는 제거했다 (S15P11E205-257).
+    //
+    //    펌웨어가 더 이상 발행하지 않는다(smartFishTank_HW/topics.py·main.py 참조 0건,
+    //    FEEDER_MQTT_CONTRACT.md 6장이 제거를 명시). 그런데 브로커에는 옛 펌웨어가 남긴
+    //    retained 메시지가 남아 있어, 구독을 유지하면 앱이 재시작할 때마다 그 낡은 값을
+    //    다시 받아 급여기 상태를 UNKNOWN 으로 덮어썼다 — 되돌려 줄 발행자가 없으므로 영구히 남는다.
+    //
+    //    급여기 상태의 유일한 원천은 이제 commandResult() 다. 다시 추가하지 마라.
 
     /** BE → 급여기. 급여 명령(retain=false — 재부팅 시 유령 급여 방지). BE는 발행. */
     public static String feederCommand() {
@@ -78,8 +82,8 @@ public final class MqttTopics {
     /**
      * Pico → BE. Pico 자체의 생존 여부 ONLINE/OFFLINE(retain=true, LWT). BE는 구독.
      *
-     * <p>{@link #feederStatus()}({@code status/feeder})와 다르다 — 저쪽은 급여기 상태,
-     * 이쪽은 기기가 살아 있는지다. 둘 다 {@code status/} 하위라 특히 헷갈리기 쉽다.
+     * <p>이름이 비슷했던 {@code status/feeder}(급여기 상태)와 혼동하지 말 것 — 그쪽은
+     * S15P11E205-257 에서 제거했다. 이쪽은 기기가 살아 있는지를 알리는 별개의 토픽이다.
      */
     public static String statusConnection() {
         return BASE + "/status/connection";
