@@ -28,29 +28,37 @@ public final class WaterLevelGeometry {
     public static final BigDecimal LOWER_CONTACT_CM = new BigDecimal("12.0");
 
     /**
-     * 위 접점(GP9 · {@code tankAbnormal})의 바닥 기준 높이. ⚠️ HW 실측 대기 중인 임시값.
+     * 위 접점(GP8 · {@code tankNormal})의 바닥 기준 높이. ⚠️ HW 실측 대기 중인 임시값.
      *
-     * <h2>🔴 16.0 → 16.5 (2026-08-04 · S15P11E205-248)</h2>
+     * <p>🔴 <b>{@code tankNormal} 이 위다.</b> 이름이 위치를 반대로 말한다 —
+     * 근거는 {@link TankLevelState} 에 있다.
      *
-     * <p><b>물리적 근거로 바꾼 것이 아니다.</b> 판정 도달 범위 때문이다 — 이 사실을 지우지 마라.
+     * <h2>🔴 16.0 → 16.5 (2026-08-04 · S15P11E205-248) 의 근거는 2026-08-05 에 무효가 됐다</h2>
      *
-     * <p>16.0 이면 세 수위 상태가 <b>두 단계</b>로 뭉개진다. 기준 염도 30.56 ppt(SG 1.023) 기준:
+     * <p>그때는 <b>판정 도달 범위</b> 때문에 올렸다. 염도 등급을 도감 범위로 재던 시절이라
+     * 접점 비 {@code r = UPPER/LOWER} 가 1.35 미만이면 세 등급이 두 단계로 뭉개졌고,
+     * 1.333 은 그 아래로 0.017 모자랐다.
+     *
+     * <p><b>지금은 등급이 도감에서 오지 않는다.</b> 접점 조합이 곧 등급이므로
+     * ({@link TankLevelState}) 접점 높이는 <b>등급을 바꾸지 않는다</b> — 염도 값의 크기만 바꾼다.
+     * 그래서 이 상수를 "판정이 갈라지게" 조정할 이유가 사라졌다.
+     *
+     * <p>그렇다고 16.0 으로 되돌리지도 않는다. 둘 다 우리가 지어낸 임시값이고, 되돌리는 것도
+     * 근거 없는 변경이다. <b>HW 실측이 오면 그 값으로 교체한다.</b> 그때는 여유폭
+     * ({@code AlertProperties.margin.salinity})을 함께 조정할 필요도 없다 — 등급과 무관해졌으니
+     * 실측값을 그대로 넣으면 된다.
+     *
+     * <h2>세 등급의 염도 배수</h2>
+     *
+     * <p>{@link #BASELINE_LEVEL_CM} 이 이 값과 같으므로 배수가 {@code r} 하나로 정리된다.
+     *
      * <pre>
-     * UPPER 16.0 (r=1.333)          UPPER 16.5 (r=1.375)
-     *   OVERFILL  26.74  정상  ←      OVERFILL  26.39  주의(낮음) ✅
-     *   NORMAL    30.56  정상          NORMAL    30.56  정상       ✅
-     *   LOW       35.65  위험          LOW       36.29  위험(높음) ✅
+     * NORMAL   × 1                    = 기준 염도
+     * CAUTION  × 2r/(1+r) = 1.1579
+     * DANGER   × r        = 1.375
+     *
+     * 기준 30.56 ppt →  30.5600 · 35.3853 · 42.0200
      * </pre>
-     * 과수위가 정상 하한(26.60)에서 <b>0.14 ppt</b> 밖에 안 떨어져 정상 수위와 같은 단계로 나왔다.
-     * 그러면 화면에서 두 상태를 구분할 수 없고, baseline 이 조금만 흔들려도 판정이 뒤집힌다.
-     *
-     * <p>결과를 정하는 것은 절대 높이가 아니라 <b>두 접점의 비 {@code r = UPPER/LOWER}</b> 하나다
-     * ({@link #BASELINE_LEVEL_CM} 이 중점이므로 배수가 {@code (1+r)/2} 와 {@code (1+1/r)/2} 로 정리된다).
-     * {@code r} 이 1.35~1.64 면 세 단계가 모두 점등된다. 1.333 은 그 아래로 0.017 모자랐다.
-     *
-     * <p><b>HW 실측이 오면 그 값으로 교체한다.</b> 그때 {@code r} 이 1.35 미만이면 이 상수를
-     * 다시 만지지 말고 여유폭({@code AlertProperties.margin.salinity}, 현재 2.0 ppt) 쪽을 조정할 것 —
-     * 그쪽은 원래 우리가 소유한 판정 파라미터고, 접점 높이는 하드웨어 사실이다.
      */
     public static final BigDecimal UPPER_CONTACT_CM = new BigDecimal("16.5");
 
@@ -58,7 +66,7 @@ public final class WaterLevelGeometry {
      * {@code baseline_at} 시점의 수위. ⚠️ HW 실측 대기 중인 임시값.
      *
      * <p>사용자가 비중계로 염도를 잰 그 순간의 수위다. {@code tank_setting.baseline_water_level}
-     * 컬럼이 있지만 <b>아무도 채우지 않는다</b>({@code OnboardingRepository.insertTankSetting} 은
+     * 컬럼이 있지만 <b>아무도 채우지 않는다</b>({@code TankBaselineRepository.upsertBaselineFromSg} 은
      * {@code baseline_salinity}·{@code baseline_at}·{@code updated_at} 만 쓴다). 관측할 방법이
      * 없어서 당분간 이 상수가 대신한다.
      *

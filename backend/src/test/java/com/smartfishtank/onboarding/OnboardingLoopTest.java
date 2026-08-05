@@ -55,9 +55,12 @@ class OnboardingLoopTest extends OnboardingTestSupport {
         // 아래 +2 가 성립하지 않고, 애초에 "센서 어항 구성원" 검증이 무의미해진다.
         assertThat(session.myTankId()).as("내 어항과 센서 어항은 다른 어항이다").isNotEqualTo(session.sensorTankId());
 
+        // 🔴 tank_setting 이 0 이다 (S15P11E205-252). 기준 염도가 센서 어항으로 가면서
+        //    대상 행이 이미 존재하기 때문이다 — V20260804_248 이 tank 1 행을 만들어 뒀고
+        //    upsert 가 INSERT 대신 UPDATE 로 떨어진다. 행 수가 아니라 값으로 검증한다(아래).
         assertThat(countRows())
-                .as("user 1 · tank 1 · tank_member 2 · tank_livestock 2 · tank_setting 1")
-                .isEqualTo(before.plus(1, 1, 2, 2, 1));
+                .as("user 1 · tank 1 · tank_member 2 · tank_livestock 2 · tank_setting 0(기존 행 UPDATE)")
+                .isEqualTo(before.plus(1, 1, 2, 2, 0));
 
         assertThat(isMember(session.myTankId(), session.userId()))
                 .as("내 어항 구성원").isTrue();
@@ -71,9 +74,15 @@ class OnboardingLoopTest extends OnboardingTestSupport {
         //    SG 로 저장하면 ThresholdBand.classify 가 영원히 CRITICAL 을 돌려주는데
         //    예외도 로그도 없어서 이 줄이 유일한 방어선이다.
         //    앵커: V3__seed_marine_species.sql:14 — 26.60 + (1.023-1.020)×1320 = 30.56
-        assertThat(baselineSalinity(session.myTankId()))
-                .as("SG 입력을 ppt 로 환산해 저장한다 — 이 값이 1.023 이면 염도 판정이 전부 위험으로 뜬다")
+        //
+        // 🔴 대상은 센서 어항이다 (S15P11E205-261). myTankId 에 쓰면 저장은 성공하는데
+        //    TelemetryService 가 DEMO_TANK_ID(=1) 만 읽어서 아무도 그 값을 쓰지 않는다.
+        assertThat(baselineSalinity(session.sensorTankId()))
+                .as("SG 입력을 ppt 로 환산해 센서 어항에 저장한다 — 1.023 이면 염도 판정이 전부 위험으로 뜬다")
                 .isEqualByComparingTo("30.56");
+        assertThat(baselineSalinity(session.myTankId()))
+                .as("내 어항에는 기준 염도를 쓰지 않는다 — 정본은 센서 어항 한 곳이다")
+                .isNull();
 
         // 어종·마릿수가 그대로. quantity 를 안 보낸 쪽은 1 이다.
         assertThat(jdbc.queryForList("""
