@@ -92,7 +92,35 @@ public enum NotificationType {
      * 앞은 어항을 손보는 것이고 뒤는 기기를 손보는 것이라 타입을 나눴다.
      * 이 타입에는 {@code direction} 을 넣지 않는다(높낮이가 의미 없다).
      */
-    SENSOR_FAULT(DedupProfile.CONNECTIVITY);
+    SENSOR_FAULT(DedupProfile.CONNECTIVITY),
+
+    /**
+     * AI 비전이 이상 행동을 잡았다({@code S15P11E205-259}).
+     *
+     * <p>판정은 AI 파트가 하고({@code LOW}/{@code HIGH}) 우리는 <b>전이할 때만</b> 낸다.
+     * 방향은 {@code direction}({@code UP}/{@code DOWN}) 축이 들고 있다 — 이 타입에 담지 않는다.
+     * {@link NotificationType} 클래스 주석의 "직교 분해" 원칙 그대로다.
+     *
+     * <p>{@link DedupProfile#EVENT} 인 이유 — 발송 자체가 이미 상태 전이 + 최소 유지시간으로
+     * 어항당 10분에 1건이 상한이다. 5초 주기 값 자체를 억제하는 {@code SENSOR} 프로파일과
+     * 성질이 다르다.
+     */
+    BEHAVIOR_ABNORMAL(DedupProfile.EVENT),
+
+    /**
+     * AI 비전이 본 이상 행동이 해소됐다. {@code 이상 → 정상} 전이에 <b>1회</b>만 나간다.
+     *
+     * <h2>🔴 왜 {@link #BEHAVIOR_ABNORMAL} 을 재사용하지 않나</h2>
+     *
+     * {@link #DEVICE_ONLINE} 이 값을 따로 가진 이유와 같다 — 억제기 키가
+     * {@code (tankId, type, sensorType)} 이라 <b>같은 타입이면 이상과 해소가 창을 공유</b>한다.
+     * 그러면 해소 알림이 삼켜지거나, 우회시키면 다음 이상 알림이 막힌다.
+     *
+     * <p>이 알림을 낼 수 있는 것은 AI 가 {@code NORMAL} 을 <b>5초마다 계속 보내기 때문</b>이다
+     * (2026-08-05 확인). 이상일 때만 보내는 계약이었다면 해소 시점을 알 방법이 없어
+     * 타임아웃을 우리가 만들어야 했다.
+     */
+    BEHAVIOR_RECOVERED(DedupProfile.EVENT);
 
     private final DedupProfile dedupProfile;
 

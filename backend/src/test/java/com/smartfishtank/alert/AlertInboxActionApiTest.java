@@ -388,31 +388,49 @@ class AlertInboxActionApiTest extends AlertQueryTestSupport {
     }
 
     /**
-     * FE 필터 탭에 "AI 행동" 이 있지만 서버는 그 알림을 영원히 만들지 않는다 —
-     * {@code BEHAVIOR} 는 {@code alert_type} ENUM 에서 제거된 값이다(V20260730_1 · -107).
+     * 🔴 2026-08-05 에 뒤집힌 테스트다({@code S15P11E205-259}).
      *
-     * <p>그래도 400 이 아니다. 400 을 주면 사용자가 그 탭을 누르는 순간 앱이 오류 화면을 띄우는데
-     * 실제 상태는 오류가 아니라 <b>"그 종류의 알림이 없다"</b> 이다.
+     * <p>그 전까지 이 자리는 <i>"서버는 BEHAVIOR 를 영원히 만들지 않으므로 언제나 빈 결과"</i> 를
+     * 지켰다. {@code alert_type} ENUM 에서 제거된 값이었기 때문이다(V20260730_1 · -107).
+     * 컬럼과 ENUM 을 되살리면서 <b>이제 실제로 만들어진다.</b>
+     *
+     * <p>여기서 보는 것은 {@code AlertTypeResolver} 의 <b>정방향·역방향이 어긋나지 않았는가</b> 다.
+     * 한쪽만 고치면 "AI 행동 탭 목록에는 보이는데 그 탭의 전체 삭제에서는 빠지는" 상태가 되고,
+     * 그건 예외도 로그도 없이 화면에서만 드러난다.
      */
     @Test
-    @DisplayName("type=BEHAVIOR 는 400 이 아니라 빈 결과다 — 서버가 만들 수 없는 값이지 잘못된 값이 아니다")
-    void behaviorTabIsEmptyNotAnError() throws Exception {
+    @DisplayName("type=BEHAVIOR 왕복 — 목록에 잡히는 알림은 그 탭의 전체 삭제에도 잡힌다")
+    void behaviorTabRoundTrips() throws Exception {
         long[] ids = insertUserWithTank();
         insertTemperatureAlert(ids[1], utcNow(), "28.0");
+        insertBehaviorAlert(ids[1], utcNow(), "DOWN");
 
+        // 정방향 — sensor_type 이 NULL 이라 alert_type 이 응답 type 을 정한다.
         mockMvc.perform(get("/api/v1/tanks/" + ids[1] + "/alerts")
                         .param("type", "BEHAVIOR").header("X-User-Id", ids[0]))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.content.length()").value(0))
-                .andExpect(jsonPath("$.data.totalElements").value(0));
+                .andExpect(jsonPath("$.data.totalElements").value(1))
+                .andExpect(jsonPath("$.data.content[0].type").value("BEHAVIOR"))
+                // 방향이 없으면 사용자가 무엇을 할지 모른다. 저활동은 반드시 DOWN 이다.
+                .andExpect(jsonPath("$.data.content[0].direction").value("DOWN"))
+                .andExpect(jsonPath("$.data.content[0].title").value("활동량이 크게 줄었습니다"));
+
+        // 🔴 수온 탭 전체 삭제에 딸려 들어가면 안 된다. 두 축이 섞였다는 뜻이다.
+        mockMvc.perform(delete("/api/v1/tanks/" + ids[1] + "/alerts")
+                        .param("type", "TEMPERATURE").header("X-User-Id", ids[0]))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.count").value(1));
+
+        // 역방향 — 목록에 잡혔으니 그 탭의 전체 삭제에도 잡혀야 한다.
         mockMvc.perform(delete("/api/v1/tanks/" + ids[1] + "/alerts")
                         .param("type", "BEHAVIOR").header("X-User-Id", ids[0]))
                 .andExpect(status().isOk())
-                .andExpect(jsonPath("$.data.count").value(0));
+                .andExpect(jsonPath("$.data.count").value(1));
 
-        // 수온 알림은 그대로다
+        // 두 탭을 각각 지웠으니 알림함이 비어야 한다. 한 건이라도 남으면 어느 한쪽 필터가
+        // 자기 알림을 못 잡은 것이다.
         mockMvc.perform(get("/api/v1/tanks/" + ids[1] + "/alerts").header("X-User-Id", ids[0]))
-                .andExpect(jsonPath("$.data.content.length()").value(1));
+                .andExpect(jsonPath("$.data.content.length()").value(0));
     }
 
     /** 필터를 건 목록 건수와 필터를 건 안읽은개수가 같은 답을 준다. 둘이 다른 절을 쓰면 어긋난다. */

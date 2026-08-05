@@ -173,6 +173,38 @@ abstract class AlertQueryTestSupport {
     }
 
     /**
+     * AI 이상 행동 알림({@code S15P11E205-259}). <b>{@code sensor_type} 이 {@code NULL} 이다.</b>
+     *
+     * <p>활동량은 센서가 아니라 비전 결과다. 그래서 {@code AlertTypeResolver.resolve} 가
+     * 센서 분기를 건너뛰고 {@code alert_type} 으로 응답 {@code type} 을 정한다 —
+     * 이 픽스처가 {@code sensor_type} 을 채우면 그 경로를 검증하지 못한다.
+     *
+     * <p>{@code measured_value} 도 {@code NULL} 이다. 활동량은 무차원이라
+     * {@code AlertQueryService.value()} 가 {@code sensor_type} 이 없으면 어차피 키를 뺀다.
+     *
+     * @param direction {@code "DOWN"} 저활동 · {@code "UP"} 과활동 · {@code null} 회복
+     */
+    protected long insertBehaviorAlert(long tankId, LocalDateTime triggeredAt, String direction) {
+        boolean recovered = direction == null;
+        jdbc.update("""
+                INSERT INTO alert (tank_id, alert_type, sensor_type, severity, stage, direction,
+                                   status, message, triggered_at, last_alert_at, created_at)
+                VALUES (?, 'BEHAVIOR', NULL, ?, ?, ?, 'OPEN', ?, ?, ?, ?)
+                """,
+                tankId,
+                recovered ? "INFO" : "WARNING",
+                recovered ? "NORMAL" : "WARNING",
+                direction,
+                recovered ? "활동이 정상으로 돌아왔습니다"
+                        : "DOWN".equals(direction) ? "활동량이 크게 줄었습니다" : "활동량이 크게 늘었습니다",
+                triggeredAt, triggeredAt, triggeredAt);
+
+        long alertId = lastId();
+        deliverToAllMembers(alertId, tankId);
+        return alertId;
+    }
+
+    /**
      * 🔴 어종 번호를 <b>이름으로</b> 찾는다. 상수로 박으면 안 된다 —
      * {@code species_id} 는 {@code AUTO_INCREMENT} 라 환경마다 다르다(로컬 36 · EC2 39).
      */
