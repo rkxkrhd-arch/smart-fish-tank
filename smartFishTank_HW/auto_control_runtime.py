@@ -1,9 +1,71 @@
 """Connect automatic-control policy, GPIO and verified MQTT states."""
 
-from auto_control import AutoControlEngine
+import time
+
+from auto_control import AutoControlEngine, normalize_ammonia_stage
 from control_config import ControlConfig
 import config
 import topics
+
+
+def _ticks_ms():
+    function = getattr(time, "ticks_ms", None)
+    if function:
+        return function()
+    return int(time.monotonic() * 1000)
+
+
+def _ticks_diff(newer, older):
+    function = getattr(time, "ticks_diff", None)
+    if function:
+        return function(newer, older)
+    return int(newer - older)
+
+
+def _valid_number(value):
+    if value is None or value is True or value is False:
+        return False
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        return False
+    if parsed != parsed:
+        return False
+    try:
+        return abs(parsed) != float("inf")
+    except Exception:
+        return True
+
+
+def _valid_compact_reading(sensor, value):
+    if sensor in ("temperature", "ph"):
+        return _valid_number(value)
+    if sensor == "ammonia":
+        return normalize_ammonia_stage(value) is not None
+    if sensor == "waterLevel":
+        tank_normal = (
+            value.get("tankNormal")
+            if isinstance(value, dict)
+            else None
+        )
+        tank_abnormal = (
+            value.get("tankAbnormal") if isinstance(value, dict) else None
+        )
+        freshwater_available = (
+            value.get("freshwaterAvailable")
+            if isinstance(value, dict)
+            else None
+        )
+        return (
+            isinstance(value, dict)
+            and (tank_normal is True or tank_normal is False)
+            and (tank_abnormal is True or tank_abnormal is False)
+            and (
+                freshwater_available is True
+                or freshwater_available is False
+            )
+        )
+    return False
 
 
 class AutoControlRuntime:
@@ -14,6 +76,8 @@ class AutoControlRuntime:
         config_path=None,
         config_defaults=None,
         thresholds=None,
+        sensor_stale_ms=None,
+        load_saved_config=True,
     ):
         self.publish_json = publish_json
         self.controller = controller
@@ -27,24 +91,48 @@ class AutoControlRuntime:
             path=config_path,
             defaults=config_defaults,
             thresholds=thresholds,
+            load_saved=load_saved_config,
         )
         self.engine = AutoControlEngine()
         self.last_decision = self.engine.clear_disabled(self.config)
         self.pending_publish = set()
+        if sensor_stale_ms is None:
+            sensor_stale_ms = config.CONTROL_SENSOR_STALE_MS
+        self.sensor_stale_ms = max(1, int(sensor_stale_ms))
+        self.last_valid_ms = {
+            "temperature": None,
+            "ph": None,
+            "ammonia": None,
+            "waterLevel": None,
+        }
+        self.stale_sensors = set()
 
     def apply_config(self, payload):
         changed = self.config.apply(payload, persist=True)
+        for sensor in changed:
+            if (
+                sensor in self.last_valid_ms
+                and not self.config.is_enabled(sensor)
+            ):
+                self.last_valid_ms[sensor] = None
+                self.stale_sensors.discard(sensor)
         self.last_decision = self.engine.clear_disabled(self.config)
         self._apply_decision(self.last_decision)
         return changed
 
     def evaluate_compact(self, compact_payload, now_ms=None):
+        if now_ms is None:
+            now_ms = _ticks_ms()
         readings = {
             "temperature": compact_payload.get("temperature"),
             "ph": compact_payload.get("ph"),
             "ammonia": compact_payload.get("ammonia"),
             "waterLevel": compact_payload.get("waterLevel") or {},
         }
+        for sensor, value in readings.items():
+            if _valid_compact_reading(sensor, value):
+                self.last_valid_ms[sensor] = now_ms
+                self.stale_sensors.discard(sensor)
         self.last_decision = self.engine.evaluate(
             readings,
             self.config,
@@ -53,7 +141,27 @@ class AutoControlRuntime:
         self._apply_decision(self.last_decision)
         return dict(self.last_decision)
 
-    def tick(self):
+    def enforce_water_level_safety(self, levels, now_ms=None):
+        """Apply the fast fail-safe OFF path for the refill pump."""
+
+        if now_ms is None:
+            now_ms = _ticks_ms()
+        if _valid_compact_reading("waterLevel", levels):
+            self.last_valid_ms["waterLevel"] = now_ms
+            self.stale_sensors.discard("waterLevel")
+        self.last_decision = self.engine.enforce_water_level_safety(
+            levels,
+            self.config,
+        )
+        self._apply_decision(self.last_decision)
+        return dict(self.last_decision)
+
+    def tick(self, now_ms=None):
+        if now_ms is None:
+            now_ms = _ticks_ms()
+        stale_changed = self._expire_stale(now_ms)
+        if stale_changed:
+            self._apply_decision(self.last_decision)
         changes = self.controller.tick(self.last_decision)
         self._handle_changes(changes)
         self.retry_pending_states()
@@ -78,6 +186,7 @@ class AutoControlRuntime:
             "deviceHealth": self.controller.health(),
             "feedLocked": not self.can_feed(),
             "dryRun": self.controller.dry_run,
+            "staleSensors": sorted(self.stale_sensors),
         }
 
     def publish_current_states(self):
@@ -123,6 +232,21 @@ class AutoControlRuntime:
     def shutdown(self):
         self._handle_changes(self.controller.shutdown())
         self.retry_pending_states()
+
+    def _expire_stale(self, now_ms):
+        changed = False
+        for sensor, measured_ms in self.last_valid_ms.items():
+            if measured_ms is None or sensor in self.stale_sensors:
+                continue
+            if _ticks_diff(now_ms, measured_ms) < self.sensor_stale_ms:
+                continue
+            before = self.engine.resolve()
+            self.engine.clear_sensor(sensor)
+            self.stale_sensors.add(sensor)
+            if self.engine.resolve() != before:
+                changed = True
+        self.last_decision = self.engine.resolve()
+        return changed
 
     def _apply_decision(self, decision):
         changes = self.controller.apply(decision)

@@ -80,21 +80,22 @@ class ProcessedCommandStore:
         command_id = str(command_id or "")
         if not command_id:
             return
-        self.items = [
+        updated = [
             item
             for item in self.items
             if item.get("commandId") != command_id
         ]
-        self.items.append(
+        updated.append(
             {
                 "commandId": command_id,
                 "status": status,
                 "payload": payload,
             }
         )
-        if len(self.items) > self.limit:
-            self.items = self.items[-self.limit :]
-        atomic_write_json(self.path, self.items)
+        if len(updated) > self.limit:
+            updated = updated[-self.limit :]
+        atomic_write_json(self.path, updated)
+        self.items = updated
 
 
 class CriticalOutbox:
@@ -119,7 +120,8 @@ class CriticalOutbox:
         )
 
     def enqueue(self, topic, payload, qos=1, retain=False):
-        self.items.append(
+        updated = list(self.items)
+        updated.append(
             {
                 "topic": topic,
                 "payload": payload,
@@ -127,9 +129,10 @@ class CriticalOutbox:
                 "retain": bool(retain),
             }
         )
-        if len(self.items) > self.limit:
-            self.items = self.items[-self.limit :]
-        atomic_write_json(self.path, self.items)
+        if len(updated) > self.limit:
+            updated = updated[-self.limit :]
+        atomic_write_json(self.path, updated)
+        self.items = updated
 
     def flush(self, publisher, max_items=5):
         if not self.items:
@@ -148,6 +151,6 @@ class CriticalOutbox:
             remaining.pop(0)
             sent += 1
         if sent:
+            atomic_write_json(self.path, remaining)
             self.items = remaining
-            atomic_write_json(self.path, self.items)
         return sent

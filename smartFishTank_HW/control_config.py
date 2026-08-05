@@ -87,7 +87,6 @@ DEFAULT_THRESHOLDS = {
 def _atomic_write_json(path, value):
     temporary = path + ".tmp"
     backup = path + ".bak"
-
     with open(temporary, "w") as file:
         json.dump(value, file)
         try:
@@ -134,7 +133,6 @@ def _settings_from_payload(payload):
         raise ValueError("control config payload must be an object")
 
     outer_keys = set(payload)
-
     if "autoControl" in payload:
         unknown_outer = outer_keys - {"autoControl"}
         if unknown_outer:
@@ -142,7 +140,6 @@ def _settings_from_payload(payload):
                 "unknown control config key: %s"
                 % sorted(unknown_outer)[0]
             )
-
         source = payload["autoControl"]
         if not isinstance(source, dict):
             raise ValueError("autoControl must be an object")
@@ -152,29 +149,20 @@ def _settings_from_payload(payload):
     source_keys = set(source)
     supported = set(CONTROL_KEYS) | set(PAYLOAD_KEYS)
     unknown = source_keys - supported
-
     if unknown:
         raise ValueError(
             "unknown auto-control key: %s" % sorted(unknown)[0]
         )
-
     if not source:
-        raise ValueError(
-            "at least one auto-control key is required"
-        )
+        raise ValueError("at least one auto-control key is required")
 
-    device_specific = source_keys & {
-        "water",
-        "cooler",
-        "air",
-    }
+    device_specific = source_keys & {"water", "cooler", "air"}
     sensor_specific = source_keys & {
         "temperature",
         "ph",
         "ammonia",
         "waterLevel",
     }
-
     if device_specific and sensor_specific:
         raise ValueError(
             "device and legacy auto-control keys cannot be mixed"
@@ -182,27 +170,16 @@ def _settings_from_payload(payload):
 
     if device_specific or source_keys == {"feeder"}:
         updates = {}
-
         if "cooler" in source:
-            updates["temperature"] = _boolean(
-                source["cooler"]
-            )
-
+            updates["temperature"] = _boolean(source["cooler"])
         if "air" in source:
             air_enabled = _boolean(source["air"])
             updates["ph"] = air_enabled
             updates["ammonia"] = air_enabled
-
         if "water" in source:
-            updates["waterLevel"] = _boolean(
-                source["water"]
-            )
-
+            updates["waterLevel"] = _boolean(source["water"])
         if "feeder" in source:
-            updates["feeder"] = _boolean(
-                source["feeder"]
-            )
-
+            updates["feeder"] = _boolean(source["feeder"])
         return {
             key: updates[key]
             for key in CONTROL_KEYS
@@ -235,16 +212,11 @@ class ControlConfig:
     ):
         self.path = path
         self.auto_control = dict(DEFAULT_AUTO_CONTROL)
-
         if isinstance(defaults, dict):
             for key in CONTROL_KEYS:
                 if key in defaults:
-                    self.auto_control[key] = _boolean(
-                        defaults[key]
-                    )
-
+                    self.auto_control[key] = _boolean(defaults[key])
         self.thresholds = thresholds or DEFAULT_THRESHOLDS
-
         if load_saved:
             self.load()
 
@@ -254,7 +226,6 @@ class ControlConfig:
 
         recovered_from = None
         settings = None
-
         for candidate in (
             self.path,
             self.path + ".bak",
@@ -269,35 +240,28 @@ class ControlConfig:
             return False
 
         changed = False
-
         for key, parsed in settings.items():
             if self.auto_control[key] == parsed:
                 continue
-
             self.auto_control[key] = parsed
             changed = True
 
         if recovered_from != self.path:
             self.save()
-
         return changed
 
     def save(self):
         if not self.path:
             return
-
         _atomic_write_json(
             self.path,
-            {
-                "autoControl": dict(self.auto_control),
-            },
+            {"autoControl": dict(self.auto_control)},
         )
 
     def apply(self, payload, persist=True):
         updates = _settings_from_payload(payload)
 
         changed = []
-
         for key, parsed in updates.items():
             if self.auto_control[key] != parsed:
                 self.auto_control[key] = parsed
@@ -305,13 +269,10 @@ class ControlConfig:
 
         if changed and persist:
             self.save()
-
         return changed
 
     def is_enabled(self, key):
-        return bool(
-            self.auto_control.get(key, False)
-        )
+        return bool(self.auto_control.get(key, False))
 
     def snapshot(self):
         return dict(self.auto_control)
