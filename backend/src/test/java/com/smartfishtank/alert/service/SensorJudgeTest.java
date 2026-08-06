@@ -94,8 +94,8 @@ class SensorJudgeTest {
     @ParameterizedTest(name = "수위 {0} → grade {0} / stage {2}")
     @CsvSource({
             "NORMAL,  30.5600, NORMAL",
-            "CAUTION, 35.3853, CAUTION",
-            "DANGER,  42.0200, DANGER",
+            "CAUTION, 37.3154, CAUTION",
+            "DANGER,  41.2205, DANGER",
     })
     @DisplayName("🔴 염도 등급은 수위에서 온다 — 도감으로 재면 수위와 다른 등급이 나온다")
     void salinityGradeComesFromLevelState(TankLevelState state, String ppt, Stage stage) {
@@ -110,13 +110,13 @@ class SensorJudgeTest {
     @Test
     @DisplayName("🔴 도감으로 재면 주의 수위에 위험이 뜬다 — 그래서 도감을 쓰지 않는다")
     void speciesBandWouldContradictTheWaterLevel() {
-        // 주의 등급의 염도 35.3853 은 여유폭 상한 35.20 을 넘는다.
+        // 주의 등급의 염도 37.3154 은 여유폭 상한 35.20 을 넘는다.
         // 도감 축이었다면 "수위 주의" 와 "염도 위험" 이 같은 순간에 동시에 뜬다.
-        assertThat(BANDS.get(SensorType.SALINITY).classify(new BigDecimal("35.3853")))
+        assertThat(BANDS.get(SensorType.SALINITY).classify(new BigDecimal("37.3154")))
                 .as("도감 축의 결과").isEqualTo(com.smartfishtank.alert.domain.WaterGrade.CRITICAL);
 
         // 실제 판정은 수위를 따라 주의다.
-        assertThat(judge.judge(reading(SensorType.SALINITY, "35.3853", "ppt", "DERIVED"),
+        assertThat(judge.judge(reading(SensorType.SALINITY, "37.3154", "ppt", "DERIVED"),
                 BANDS, TankLevelState.CAUTION).orElseThrow().stage())
                 .isEqualTo(Stage.CAUTION);
     }
@@ -124,10 +124,10 @@ class SensorJudgeTest {
     @Test
     @DisplayName("염도는 값을 싣고 방향은 항상 상승이다 — 물이 줄면 소금이 남아 올라가기만 한다")
     void salinityCarriesValueAndRisesOnly() {
-        Judgement j = judge.judge(reading(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"),
+        Judgement j = judge.judge(reading(SensorType.SALINITY, "41.2205", "ppt", "DERIVED"),
                 BANDS, TankLevelState.DANGER).orElseThrow();
 
-        assertThat(j.measuredValue()).as("ppt 는 실제 산출값이다").isEqualByComparingTo("42.0200");
+        assertThat(j.measuredValue()).as("ppt 는 실제 산출값이다").isEqualByComparingTo("41.2205");
         assertThat(j.direction()).isEqualTo(Direction.ABOVE);
     }
 

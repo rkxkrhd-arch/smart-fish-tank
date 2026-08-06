@@ -203,7 +203,7 @@ public class SensorQueryService {
      *
      * <p>염도는 수위에서 역산한 값이라({@code SalinityCalculator}) 원인이 하나다. 그런데 등급을
      * 각자 계산하면 <b>한 사건에 화면이 두 등급을 말한다</b> — 수위 {@code CAUTION} 구간의
-     * 염도 35.3853 ppt 는 도감 여유폭 상한 35.20 을 넘어 "위험" 으로 나온다.
+     * 염도 37.3154 ppt 는 도감 여유폭 상한 35.20 을 넘어 "위험" 으로 나온다.
      * 그래서 염도 등급도 {@code TankLevelState.stage()} 에서 가져온다({@link SalinityEstimate}).
      *
      * <p>{@code null} 이 나오는 경우가 셋이다.

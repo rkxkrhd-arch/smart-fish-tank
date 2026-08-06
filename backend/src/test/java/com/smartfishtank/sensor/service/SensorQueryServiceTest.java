@@ -33,7 +33,7 @@ import static org.mockito.Mockito.when;
  *   <li>등급은 <b>알림과 같은 구간</b>에서 나온다 — 화면 배지와 푸시가 갈라질 수 없다.</li>
  *   <li>구간이 없으면 {@code null} 이다 — 모르는 것을 {@code NORMAL} 로 지어내지 않는다.</li>
  *   <li>염도의 {@code value} 는 <b>그대로 나간다</b> — 반올림해서 정밀도를 숨기지 않는다.</li>
- *   <li>염도만 {@code levelState} 를 갖는다 — {@code 26.3927} 이 측정값처럼 보이는 문제의 답이다.</li>
+ *   <li>염도만 {@code levelState} 를 갖는다 — {@code 37.3154} 가 측정값처럼 보이는 문제의 답이다.</li>
  * </ol>
  *
  * <p>스프링 컨텍스트를 띄우지 않는다. 프로젝션이 인터페이스라 mock 으로 만들 수 있어
@@ -71,15 +71,15 @@ class SensorQueryServiceTest {
     @Test
     @DisplayName("🔴 염도에 등급과 수위 상태가 함께 실린다 — 값은 그대로 두고 등급을 추가한다")
     void salinityCarriesStageAndLevelState() {
-        // 주의 등급(위 센서만 마름)에서 역산한 35.3853 ppt
+        // 주의 등급(위 센서만 마름)에서 역산한 37.3154 ppt
         given(row(SensorType.WATER_LEVEL, "1", "STATE", "CAUTION"),
-                row(SensorType.SALINITY, "35.3853", "ppt", "DERIVED"));
+                row(SensorType.SALINITY, "37.3154", "ppt", "DERIVED"));
 
         SensorLatestResponse.Item 염도 = item(SensorType.SALINITY);
 
         assertThat(염도.value())
-                .as("반올림으로 정밀도를 숨기지 않는다 — 35.4 도 여전히 측정값처럼 보인다")
-                .isEqualByComparingTo("35.3853");
+                .as("반올림으로 정밀도를 숨기지 않는다 — 37.3 도 여전히 측정값처럼 보인다")
+                .isEqualByComparingTo("37.3154");
         assertThat(염도.unit()).isEqualTo("ppt");
         assertThat(염도.status()).as("파생값 표시를 유지한다").isEqualTo("DERIVED");
         assertThat(염도.stage())
@@ -92,7 +92,7 @@ class SensorQueryServiceTest {
     @DisplayName("🔴 수위와 염도는 반드시 같은 등급이다 — 한 사건에 화면이 두 등급을 말하면 안 된다")
     void waterLevelAndSalinityShareTheGrade() {
         given(row(SensorType.WATER_LEVEL, "0", "STATE", "DANGER"),
-                row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"));
+                row(SensorType.SALINITY, "41.2205", "ppt", "DERIVED"));
 
         assertThat(item(SensorType.WATER_LEVEL).stage()).isEqualTo(Stage.DANGER);
         assertThat(item(SensorType.SALINITY).stage()).isEqualTo(Stage.DANGER);
@@ -135,7 +135,7 @@ class SensorQueryServiceTest {
         when(resolver.resolve(anyLong())).thenReturn(Map.of());
         given(row(SensorType.TEMPERATURE, "28.0", "C", "RAW"),
                 row(SensorType.WATER_LEVEL, "0", "STATE", "DANGER"),
-                row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"));
+                row(SensorType.SALINITY, "41.2205", "ppt", "DERIVED"));
 
         assertThat(item(SensorType.TEMPERATURE).stage())
                 .as("도감이 없으면 수온은 판정 기준이 없다").isNull();
@@ -147,20 +147,20 @@ class SensorQueryServiceTest {
     @Test
     @DisplayName("수위 행이 없으면 염도 등급도 없다 — 등급의 출처가 수위다")
     void withoutWaterLevelRowSalinityHasNoStage() {
-        given(row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"));
+        given(row(SensorType.SALINITY, "41.2205", "ppt", "DERIVED"));
 
         assertThat(item(SensorType.SALINITY).levelState()).isNull();
         assertThat(item(SensorType.SALINITY).stage())
                 .as("모르는 것을 NORMAL 로 지어내지 않는다").isNull();
         assertThat(item(SensorType.SALINITY).value())
-                .as("값은 그대로 나간다").isEqualByComparingTo("42.0200");
+                .as("값은 그대로 나간다").isEqualByComparingTo("41.2205");
     }
 
     @Test
     @DisplayName("🔴 옛 코드 9 는 등급을 만들지 않는다 — 접점 순서를 바로잡기 전 행이다")
     void legacyFaultCodeYieldsNoStage() {
         given(row(SensorType.WATER_LEVEL, "9", "STATE", "SENSOR_FAULT"),
-                row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"));
+                row(SensorType.SALINITY, "41.2205", "ppt", "DERIVED"));
 
         assertThat(item(SensorType.WATER_LEVEL).stage()).isNull();
         assertThat(item(SensorType.SALINITY).stage()).isNull();
@@ -182,7 +182,7 @@ class SensorQueryServiceTest {
     @Test
     @DisplayName("센서 순서는 고정이다 — DB 순서에 기대면 화면 항목이 요청마다 흔들린다")
     void orderIsStable() {
-        given(row(SensorType.SALINITY, "42.0200", "ppt", "DERIVED"),
+        given(row(SensorType.SALINITY, "41.2205", "ppt", "DERIVED"),
                 row(SensorType.TEMPERATURE, "25.0", "C", "RAW"));
 
         assertThat(service.getLatest(어항).sensors())

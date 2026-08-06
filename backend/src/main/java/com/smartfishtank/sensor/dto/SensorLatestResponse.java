@@ -48,7 +48,7 @@ public record SensorLatestResponse(
      *                   ({@code NORMAL}·{@code CAUTION}·{@code DANGER}).
      *                   <p>염도는 측정값이 아니라 접점 두 개에서 증발 보존으로 역산한 값이라
      *                   <b>관측 가능한 값이 셋뿐</b>이다({@code SalinityCalculator}). 그런데
-     *                   {@code value} 는 {@code 35.3853} 처럼 넷째 자리까지 나와 측정값처럼 보인다 —
+     *                   {@code value} 는 {@code 37.3154} 처럼 넷째 자리까지 나와 측정값처럼 보인다 —
      *                   이 칸이 그 거짓 정밀도의 해답이다. 숫자 대신 등급을 보여주면 정직해진다.
      *                   <p>수위 칸에는 넣지 않는다 — 그쪽은 {@code stage} 가 이미 같은 것을 말하고,
      *                   같은 사실을 두 칸에 실으면 한쪽만 바뀌는 사고가 난다.

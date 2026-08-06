@@ -54,8 +54,11 @@ class SalinityCalculatorTest {
     @Test
     @DisplayName("정상 등급의 염도는 정확히 기준 염도다 — '정상이면 기준값' 이 이 계층의 계약이다")
     void normalEqualsBaseline() {
-        // BASELINE_LEVEL_CM 을 위 접점과 같게 두었으므로 NORMAL 의 대표 높이가 기준 수위다.
-        // 이 단언이 깨지면 두 상수의 불변식이 어긋났다는 뜻이다(WaterLevelGeometry javadoc).
+        // NORMAL 의 대표 높이를 h0(= BASELINE_LEVEL_CM)로 고르기 때문에 성립한다.
+        // 이 단언이 깨지면 대표 높이 선택이 바뀐 것이다(WaterLevelGeometry javadoc 의 A안).
+        //
+        // ⚠️ UPPER_CONTACT_CM 과는 무관하다. 2026-08-06 실측으로 baseline 이 위 접점보다
+        //    3.0cm 높다는 것이 확인됐다 — 둘을 같게 맞춰서 이 테스트를 통과시키지 마라.
         assertThat(estimate(TankLevelState.NORMAL)).isEqualByComparingTo(BASELINE_PPT);
     }
 

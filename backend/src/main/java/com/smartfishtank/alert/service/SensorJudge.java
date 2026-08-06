@@ -52,7 +52,7 @@ import org.springframework.stereotype.Component;
  * ({@code ThresholdBand})로 재면 이렇게 된다.
  *
  * <pre>
- * 수위 CAUTION 구간의 염도 = 35.3853 ppt
+ * 수위 CAUTION 구간의 염도 = 37.3154 ppt
  * 도감 26.60~33.20 · 여유폭 2.0 → 상한 35.20
  *   → 도감으로는 <b>DANGER</b>
  * </pre>
