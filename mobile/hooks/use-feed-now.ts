@@ -148,7 +148,7 @@ export function useFeedNow(): FeedNowState {
         setMessage(
           result.amountG === null
             ? "기기가 사료를 내보내고 있어요."
-            : `${result.amountG}g 을 내보내고 있어요.`,
+            : `${result.amountG}개를 내보내고 있어요.`,
         );
 
         poll(session, result.commandId, myRun, Date.now() + POLL_TIMEOUT_MS);

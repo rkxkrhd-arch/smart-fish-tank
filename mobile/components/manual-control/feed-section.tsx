@@ -14,8 +14,8 @@ import { NumberInputModal } from "@/components/manual-control/number-input-modal
 import { TimePickerModal } from "@/components/manual-control/time-picker-modal";
 import { Text } from "@/components/text";
 import {
-  FEED_AMOUNT_MAX_G,
-  FEED_AMOUNT_MIN_G,
+  FEED_AMOUNT_MAX,
+  FEED_AMOUNT_MIN,
   INITIAL_FEED_AMOUNT,
   INITIAL_FEED_TIME,
   parseFeedAmount,
@@ -33,7 +33,7 @@ type Session = { userId: number; tankId: number };
  *
  * "지금 급여" 와 "급여 예약" 이 **같은 급여량 입력칸**을 쓴다. 어항 하나에 사료도 하나고
  * 적정량은 어종·마릿수로 정해지는 값이라, 즉시와 예약이 다를 이유가 없다. 두 칸으로 나누면
- * 사용자는 "지금은 0.5g 인데 예약은 왜 0.3g 이지" 를 스스로 관리해야 한다.
+ * 사용자는 "지금은 3개인데 예약은 왜 2개지" 를 스스로 관리해야 한다.
  *
  * <h2>설정은 훅이 소유한다</h2>
  *
@@ -92,8 +92,21 @@ export function FeedSection({
   const savedAmountG = setting?.amountG ?? null;
   const savedFeedTime = setting?.feedTime ?? null;
 
+  // 🔴 **개수로 읽을 수 없는 값은 입력칸에 올리지 않는다**(S15P11E205-276).
+  //
+  //    이 필드는 그램이던 시절의 값을 그대로 들고 있을 수 있다(`0.2`). 그걸 그대로
+  //    보여주면 "0.2 개" 라는 말이 안 되는 표시가 되고, 시트를 열면 안드로이드의 정수
+  //    키보드가 소수점을 걸러 `02` 로 뭉개진다.
+  //
+  //    반올림해서 채우지도 않는다 — 단위가 바뀌었으므로 옛 숫자는 개수로서 **근거가 없다.**
+  //    지어낸 값을 채우면 사용자가 정한 적 없는 개수로 급여가 나간다. 화면 기본값을 두고
+  //    사용자가 새로 정하게 한다. 저장 전까지 "지금 급여" 는 저장된 값으로 나가고,
+  //    그 어긋남은 `handleFeedNow` 가 알린다.
   useEffect(() => {
-    if (savedAmountG !== null) setAmount(String(savedAmountG));
+    if (savedAmountG === null) return;
+    if (parseFeedAmount(String(savedAmountG)) === null) return;
+
+    setAmount(String(savedAmountG));
   }, [savedAmountG]);
 
   useEffect(() => {
@@ -112,7 +125,7 @@ export function FeedSection({
     if (value === null) {
       Alert.alert(
         "급여량을 확인해주세요",
-        `${FEED_AMOUNT_MIN_G} ~ ${FEED_AMOUNT_MAX_G} 사이의 숫자로, 소수점 두 자리까지 입력해주세요.`,
+        `${FEED_AMOUNT_MIN} ~ ${FEED_AMOUNT_MAX} 사이의 정수로 입력해주세요.`,
       );
       return null;
     }
@@ -131,8 +144,8 @@ export function FeedSection({
     if (session === null || locked) return;
 
     // publishable=false 는 기기에 급여량이 없다는 뜻이다. 서버도 거절하므로 미리 막는다.
-    const savedG = setting?.publishable ? setting.amountG : null;
-    if (savedG === null) {
+    const savedCount = setting?.publishable ? setting.amountG : null;
+    if (savedCount === null) {
       Alert.alert(
         "급여 설정을 먼저 저장해주세요",
         "기기는 저장된 급여량으로 급여해요. 급여량과 예약 시각을 저장한 뒤에 다시 눌러주세요.",
@@ -140,16 +153,16 @@ export function FeedSection({
       return;
     }
 
-    // 저장하지 않은 초안이 남아 있으면 알려준다. 안 알리면 "3g 을 급여할까요" 로 묻고
-    // 실제로는 0.5g 이 나가는, 화면이 거짓말하는 상태가 된다.
-    const draftG = parseFeedAmount(amount);
-    const unsaved = draftG !== null && draftG !== savedG;
+    // 저장하지 않은 초안이 남아 있으면 알려준다. 안 알리면 "3개를 급여할까요" 로 묻고
+    // 실제로는 1개가 나가는, 화면이 거짓말하는 상태가 된다.
+    const draftCount = parseFeedAmount(amount);
+    const unsaved = draftCount !== null && draftCount !== savedCount;
 
     Alert.alert(
-      "지금 급여",
-      `${savedG}g 을 지금 급여할까요?` +
+      "수동 급여",
+      `${savedCount}개를 지금 급여할까요?` +
         (unsaved
-          ? `\n\n입력칸의 ${draftG}g 은 아직 저장되지 않았어요. 그 양으로 급여하려면 먼저 저장해주세요.`
+          ? `\n\n입력칸의 ${draftCount}개는 아직 저장되지 않았어요. 그 양으로 급여하려면 먼저 저장해주세요.`
           : ""),
       [
         { text: "취소", style: "cancel" },
@@ -189,7 +202,7 @@ export function FeedSection({
     // 입력칸은 위의 useEffect 가 저장된 값으로 맞춘다.
     Alert.alert(
       "급여 설정을 저장했어요",
-      `매일 ${saved.feedTime} 에 ${saved.amountG}g 을 급여합니다.` +
+      `매일 ${saved.feedTime} 에 ${saved.amountG}개를 급여합니다.` +
         // 저장만으로는 자동 급여가 켜지지 않는다(active 는 토글이 소유한다).
         // 여기서 알려주지 않으면 저장했는데 왜 안 나가느냐가 된다.
         (saved.active
@@ -212,7 +225,7 @@ export function FeedSection({
             onPress={() => setShowAmountInput(true)}
           >
             <Text style={styles.amountValue}>{amount}</Text>
-            <Text style={styles.amountUnit}>g</Text>
+            <Text style={styles.amountUnit}>개</Text>
             <Ionicons name="chevron-forward" size={14} color={colors.textMuted} />
           </TouchableOpacity>
         </ControlRow>
@@ -220,13 +233,14 @@ export function FeedSection({
         <NumberInputModal
           visible={showAmountInput}
           title="급여량"
-          hint={`${FEED_AMOUNT_MIN_G} ~ ${FEED_AMOUNT_MAX_G} 사이, 소수점 두 자리까지`}
-          unit="g"
+          hint={`사료 개수를 ${FEED_AMOUNT_MIN} ~ ${FEED_AMOUNT_MAX} 사이의 정수로 입력해주세요.`}
+          unit="개"
           value={amount}
-          maxLength={7}
+          // 개수는 네 자리까지다(FEED_AMOUNT_MAX). 소수점이 없으므로 자리수가 곧 길이다.
+          maxLength={4}
           validate={(text) =>
             parseFeedAmount(text) === null
-              ? `${FEED_AMOUNT_MIN_G} ~ ${FEED_AMOUNT_MAX_G} 사이의 숫자로, 소수점 두 자리까지 입력해주세요.`
+              ? `${FEED_AMOUNT_MIN} ~ ${FEED_AMOUNT_MAX} 사이의 정수로 입력해주세요.`
               : null
           }
           onConfirm={setAmount}
@@ -236,31 +250,16 @@ export function FeedSection({
         <View style={styles.divider} />
 
         <ControlRow icon="time-outline" label="급여 예약">
-          <View style={styles.valueRow}>
-            <TouchableOpacity
-              style={styles.timeBtn}
-              activeOpacity={0.7}
-              disabled={savingHere}
-              onPress={() => setShowTimePicker(true)}
-            >
-              <Text style={styles.timeBtnText}>{formatTime(feedTime)}</Text>
-              {/* 눌러서 고르는 곳이라는 표시. 없으면 그냥 적혀 있는 시각으로 보인다. */}
-              <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
-            </TouchableOpacity>
-
-            <TouchableOpacity
-              style={[styles.saveBtn, savingHere && styles.btnLocked]}
-              activeOpacity={0.7}
-              disabled={locked}
-              onPress={handleSaveSchedule}
-            >
-              {feeding.pending === "save" ? (
-                <ActivityIndicator size="small" color={colors.white} />
-              ) : (
-                <Text style={styles.saveBtnText}>저장</Text>
-              )}
-            </TouchableOpacity>
-          </View>
+          <TouchableOpacity
+            style={styles.timeBtn}
+            activeOpacity={0.7}
+            disabled={savingHere}
+            onPress={() => setShowTimePicker(true)}
+          >
+            <Text style={styles.timeBtnText}>{formatTime(feedTime)}</Text>
+            {/* 눌러서 고르는 곳이라는 표시. 없으면 그냥 적혀 있는 시각으로 보인다. */}
+            <Ionicons name="chevron-down" size={14} color={colors.textMuted} />
+          </TouchableOpacity>
         </ControlRow>
 
         {/* 고른 시각은 아직 초안이다 — 저장 버튼을 눌러야 서버로 간다.
@@ -275,6 +274,25 @@ export function FeedSection({
 
         <View style={styles.divider} />
 
+        {/* 🔴 저장은 **두 줄 아래**에 온다. 예전에는 급여 예약 줄 오른쪽에 붙어 있었는데,
+            그 자리에서는 시각만 저장하는 버튼으로 읽힌다 — 실제로는 급여량까지 함께
+            보내는 전체 교체다(`handleSaveSchedule`). 두 입력 아래에 가로로 깔면
+            "위의 두 값을 저장한다" 가 배치만으로 보인다. */}
+        <TouchableOpacity
+          style={[styles.saveBtn, savingHere && styles.btnLocked]}
+          activeOpacity={0.7}
+          disabled={locked}
+          onPress={handleSaveSchedule}
+        >
+          {feeding.pending === "save" ? (
+            <ActivityIndicator size="small" color={colors.white} />
+          ) : (
+            <Text style={styles.saveBtnText}>저장</Text>
+          )}
+        </TouchableOpacity>
+
+        <View style={styles.divider} />
+
         <TouchableOpacity
           style={[styles.feedNowBtn, savingHere && styles.btnLocked]}
           activeOpacity={0.7}
@@ -282,9 +300,9 @@ export function FeedSection({
           onPress={handleFeedNow}
         >
           {feedNow.busy ? (
-            <ActivityIndicator size="small" color={colors.onBorder} />
+            <ActivityIndicator size="small" color={colors.white} />
           ) : (
-            <Text style={styles.feedNowBtnText}>지금 급여</Text>
+            <Text style={styles.feedNowBtnText}>수동 급여</Text>
           )}
         </TouchableOpacity>
       </View>
@@ -299,9 +317,7 @@ export function FeedSection({
         onClose={feedNow.dismiss}
       />
 
-      <Text style={styles.note}>
-        급여량은 저장해야 기기에 반영돼요. 지금 급여와 예약이 같은 값을 씁니다.
-      </Text>
+      <Text style={styles.note}>수동 급여와 예약 급여는 같은 값을 씁니다.</Text>
     </>
   );
 }
@@ -378,12 +394,6 @@ const styles = StyleSheet.create({
     color: colors.textMuted,
   },
 
-  valueRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    gap: 8,
-  },
-
   timeBtn: {
     flexDirection: "row",
     alignItems: "center",
@@ -401,26 +411,27 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
 
+  // 저장·수동 급여는 **같은 모양이다.** 둘 다 카드 폭을 채우는 동작 버튼이고,
+  // 색을 다르게 두면 한쪽이 덜 중요한 버튼으로 읽힌다(2026-08-06 결정).
   saveBtn: {
     backgroundColor: colors.text,
-    borderRadius: 10,
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    // 저장 중 스피너로 바뀌어도 버튼 크기가 흔들리지 않게 고정한다.
-    minWidth: 58,
-    minHeight: 34,
+    borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
+    paddingVertical: 14,
+    marginVertical: 14,
+    // 저장 중 스피너로 바뀌어도 버튼 높이가 흔들리지 않게 고정한다.
+    minHeight: 48,
   },
 
   saveBtnText: {
-    fontSize: 13,
+    fontSize: 14,
     fontFamily: "Pretendard-Bold",
     color: colors.white,
   },
 
   feedNowBtn: {
-    backgroundColor: colors.onTint,
+    backgroundColor: colors.text,
     borderRadius: 12,
     alignItems: "center",
     justifyContent: "center",
@@ -432,7 +443,7 @@ const styles = StyleSheet.create({
   feedNowBtnText: {
     fontSize: 14,
     fontFamily: "Pretendard-Bold",
-    color: colors.onBorder,
+    color: colors.white,
   },
 
   btnLocked: {

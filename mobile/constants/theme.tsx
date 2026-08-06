@@ -54,3 +54,51 @@ export const colors = {
   textFaint: "#9ca3af", // 힌트/단위 텍스트, textMuted보다 더 흐린 톤
   inputBg: "#f7f9fb", // 입력창·스테퍼 마이너스 버튼 배경
 };
+
+/**
+ * 카드가 배경에서 떠 보이게 하는 그림자.
+ *
+ * 배경도 흰색이고 카드도 흰색이라(`bg` === 카드 배경) 둘을 가르는 건 1px 테두리
+ * 하나뿐이었다. 그래서 화면 전체가 종이에 인쇄한 것처럼 납작했다 — 깊이를 주는 게
+ * 이 값들의 일이다.
+ *
+ * 그림자 색을 순검정이 아니라 남색({@link colors.iconDark})으로 둔다. 흰 바탕에
+ * 검정 그림자를 깔면 회색 때가 낀 것처럼 탁해 보이는데, 화면 글자색 쪽으로 살짝
+ * 기울이면 같은 진하기에서도 맑게 떨어진다.
+ *
+ * <h2>🔴 두 가지 함정</h2>
+ *
+ * **1. iOS — 같은 View 에 `overflow: "hidden"` 을 주면 그림자가 잘린다.**
+ * iOS 에서 `overflow: hidden` 은 `masksToBounds` 라, 뷰 **바깥**에 그려지는
+ * 그림자까지 같이 잘라낸다. 내용을 둥글게 깎아야 하는 카드(카메라처럼)는 반드시
+ * 바깥 뷰에 그림자, 안쪽 뷰에 `overflow: hidden` 으로 **두 겹**으로 나눈다.
+ *
+ * **2. Android — 배경색이 없는 뷰에는 그림자가 안 나온다.**
+ * `elevation` 은 뷰의 불투명한 배경을 기준으로 그림자를 그린다. 테두리만 있고
+ * `backgroundColor` 가 없는 칸은 흰 배경 위에서 흰색처럼 보일 뿐 실제로는 투명이라,
+ * 그림자가 통째로 사라진다. 그림자를 주는 카드에는 `backgroundColor` 를 함께 둔다.
+ */
+export const shadows = {
+  /** 수질 카드·장치 칸처럼 배경 위에 얹히는 작은 카드. */
+  card: {
+    shadowColor: colors.iconDark,
+    shadowOffset: { width: 0, height: 3 },
+    shadowOpacity: 0.1,
+    shadowRadius: 10,
+    elevation: 3,
+  },
+
+  /**
+   * 카메라 미리보기처럼 화면에서 한 덩어리를 차지하는 큰 판.
+   *
+   * 카드보다 확실히 진하다. 같은 세기로 주면 큰 면적에서는 그림자가 묽어져
+   * 저 혼자 납작해 보이고, 주변 카드만 떠 있는 어긋난 화면이 된다.
+   */
+  panel: {
+    shadowColor: colors.iconDark,
+    shadowOffset: { width: 0, height: 5 },
+    shadowOpacity: 0.18,
+    shadowRadius: 16,
+    elevation: 7,
+  },
+};

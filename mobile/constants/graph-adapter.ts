@@ -118,6 +118,8 @@ export function toAmmoniaPoints(
     label: labels[i].label,
     isAnchor: labels[i].isAnchor,
     level: LEVEL_LABEL[p.level as AmmoniaLevel],
+    // 수온·pH 와 같은 함수를 쓴다 — 같은 자리에 뜨는 값이라 형식이 달라지면 안 된다.
+    at: tooltipLabel(p.bucketStart, interval),
   }));
 }
 

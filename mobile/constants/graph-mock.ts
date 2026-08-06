@@ -41,7 +41,13 @@ export type MetricSeries = {
 };
 
 export type Nh3Level = "정상" | "주의" | "경고" | "위험";
-export type Nh3Point = { label: string; level: Nh3Level; isAnchor?: boolean };
+export type Nh3Point = {
+  label: string;
+  level: Nh3Level;
+  isAnchor?: boolean;
+  /** x축을 눌렀을 때 보여줄 그 칸의 시각("8/5 21:00"). 목업에는 없다. */
+  at?: string;
+};
 
 export type Nh3Series = {
   hourTitle: string;

@@ -1,7 +1,7 @@
 import { useWindowDimensions } from "react-native";
 import { LineChart } from "react-native-gifted-charts";
 
-import { PointTooltip, TOOLTIP_WIDTH } from "@/components/graph/point-tooltip";
+import { XAxisLabelButton } from "@/components/graph/x-axis-label-button";
 import { colors } from "@/constants/theme";
 import { ChartPoint } from "@/constants/graph-mock";
 import {
@@ -57,12 +57,22 @@ export function TrendLineChart({
   unit,
   height,
   digits = 1,
+  selectedIndex,
+  onSelect,
 }: {
   points: ChartPoint[];
   unit: string;
   height: number;
   /** 값·축 라벨 소수 자리수. 서버 원값은 24.4923 처럼 길다. */
   digits?: number;
+  /**
+   * 지금 고른 칸의 **인덱스**. 없으면 `null`.
+   *
+   * 🔴 라벨로 맞추지 않는다 — 일 단위에서는 같은 시각 문자열이 여러 날에 나올 수 있어
+   *    엉뚱한 칸이 같이 선택된 것처럼 보인다.
+   */
+  selectedIndex: number | null;
+  onSelect: (index: number, point: ChartPoint) => void;
 }) {
   const { width } = useWindowDimensions();
   const viewportWidth = width - SCREEN_PADDING - CARD_PADDING - Y_AXIS_WIDTH;
@@ -77,22 +87,27 @@ export function TrendLineChart({
     (base + step * i).toFixed(digits),
   );
 
-  const data = points.map((p) => ({
+  const data = points.map((p, i) => ({
     value: p.value,
     label: p.label,
-    // 🔴 원본 점을 그대로 실어 둔다. pointerConfig 의 pointerLabelComponent 는 이 배열의
-    //    항목만 받으므로, 여기에 안 넣으면 최저·최고를 말풍선에서 꺼낼 방법이 없다.
-    point: p,
-    hideDataPoint: !p.isAnchor,
+    hideDataPoint: !p.isAnchor && i !== selectedIndex,
+    // 고른 칸은 점을 크게 띄운다 — 아래 라벨만 색이 바뀌면 그래프의 어느 지점인지 눈이 못 찾는다.
     dataPointColor: colors.chartLine,
-    dataPointRadius: 3,
+    dataPointRadius: i === selectedIndex ? 5 : 3,
     dataPointText: p.isAnchor ? `${p.value.toFixed(digits)}${unit}` : undefined,
     textColor: colors.text,
     textFontSize: 10,
     textShiftY: -8,
-    labelTextStyle: p.isAnchor
-      ? { color: colors.text, fontSize: 10, fontFamily: "Pretendard-SemiBold" }
-      : undefined,
+    // 🔴 x축 라벨을 눌러서 값을 고른다. 그래프 면을 누르는 방식은 가로 스크롤을 먹는다
+    //    (`XAxisLabelButton` 주석).
+    labelComponent: () => (
+      <XAxisLabelButton
+        label={p.label}
+        isAnchor={p.isAnchor}
+        selected={i === selectedIndex}
+        onPress={() => onSelect(i, p)}
+      />
+    ),
   }));
 
   return (
@@ -132,34 +147,14 @@ export function TrendLineChart({
       scrollToEnd
       showScrollIndicator
       nestedScrollEnabled
-      /**
-       * 짚으면 그 칸의 최고·평균·최저를 보여준다 (S15P11E205-273).
+      /*
+       * 🔴 `pointerConfig` 를 쓰지 않는다 (S15P11E205-276).
        *
-       * 🔴 `activatePointersOnLongPress` 를 켜지 않는다. 차트가 가로 ScrollView 안에 있어서
-       *    짧은 탭을 포인터가 먹으면 스크롤이 막히지만, 길게 눌러야만 뜨면 사용자가
-       *    기능이 있는지 모른다. gifted-charts 의 기본 동작(누른 채 끌기)이 둘을 만족한다.
-       *
-       * `persistPointer` 를 끈 것은 손을 떼면 말풍선이 사라지게 하려는 것이다 — 남겨 두면
-       * 다음에 탭을 옮겼을 때 이전 지표의 값이 잠깐 보인다.
+       * 값을 보여주던 방법이지만(S15P11E205-273) 누른 채 끌기를 가져가서 **가로 스크롤을
+       * 막았다** — 차트가 가로 ScrollView 안이라 둘이 같은 제스처를 놓고 다툰다.
+       * 지금은 x축 라벨의 짧은 탭으로 고르고 값은 차트 위 고정 줄에 뜬다
+       * (`PointDetailBar`). 되살리지 마라 — 스크롤이 다시 막힌다.
        */
-      pointerConfig={{
-        pointerStripHeight: plotHeight,
-        pointerStripColor: colors.border,
-        pointerStripWidth: 1,
-        pointerColor: colors.chartLine,
-        radius: 4,
-        pointerLabelWidth: TOOLTIP_WIDTH,
-        pointerLabelHeight: 62,
-        // 말풍선을 손가락 위쪽에 띄운다. 아래로 두면 손에 가려 읽을 수 없다.
-        shiftPointerLabelY: -8,
-        autoAdjustPointerLabelPosition: true,
-        persistPointer: false,
-        pointerLabelComponent: (items: { point?: ChartPoint }[]) => {
-          const point = items?.[0]?.point;
-          if (!point) return null;
-          return <PointTooltip point={point} unit={unit} digits={digits} />;
-        },
-      }}
     />
   );
 }

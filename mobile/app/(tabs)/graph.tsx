@@ -7,6 +7,11 @@ import { ActivityBarChart } from "@/components/graph/activity-bar-chart";
 import { AiSummaryCard, AI_SUMMARY_MAX_HEIGHT } from "@/components/graph/ai-summary-card";
 import { AmmoniaChart } from "@/components/graph/ammonia-chart";
 import { GraphTabs } from "@/components/graph/graph-tabs";
+import {
+  PointDetail,
+  PointDetailBar,
+  POINT_DETAIL_HEIGHT,
+} from "@/components/graph/point-detail-bar";
 import { RangeToggle } from "@/components/graph/range-toggle";
 import { RefreshRow } from "@/components/graph/refresh-row";
 import { StatSummaryBar, StatItem } from "@/components/graph/stat-summary-bar";
@@ -79,6 +84,17 @@ export default function GraphScreen() {
   const [range, setRange] = useState<RangeId>("hour");
   const [chartCardHeight, setChartCardHeight] = useState(0);
 
+  /**
+   * x축에서 고른 칸의 인덱스. 없으면 `null`.
+   *
+   * 🔴 점 자체가 아니라 **인덱스만** 들고 있다. 새로고침으로 배열이 갈리면 들고 있던 점은
+   *    화면에 없는 옛 값이 되는데, 인덱스면 지금 배열에서 다시 꺼내므로 그럴 일이 없다.
+   *
+   * 🔴 지표·구간이 바뀌면 **반드시 지운다**(아래 useEffect). 안 지우면 수온에서 고른 인덱스가
+   *    pH 차트에 그대로 남아, 누른 적 없는 칸이 선택된 채로 다른 지표의 값을 보여준다.
+   */
+  const [selectedIndex, setSelectedIndex] = useState<number | null>(null);
+
   const {
     historyOf,
     summaryOf,
@@ -101,6 +117,11 @@ export default function GraphScreen() {
 
   const serverMetric = SERVER_METRIC[metric];
   const serverInterval = SERVER_INTERVAL[range];
+
+  // 탭·구간을 옮기면 고른 칸을 버린다. 같은 인덱스라도 다른 시각·다른 지표의 값이다.
+  useEffect(() => {
+    setSelectedIndex(null);
+  }, [metric, range]);
 
   // AI 요약만 지연 로딩이다. 그 지표를 실제로 볼 때 하나만 받는다.
   //
@@ -185,7 +206,30 @@ export default function GraphScreen() {
     ];
   }, [metric, summary]);
 
-  const chartHeight = Math.max(chartCardHeight - CHART_CARD_VERTICAL_PADDING, 0);
+  // 값 줄이 카드 안에서 자리를 먼저 가져간다. 빼주지 않으면 차트가 카드를 넘겨
+  // x축 라벨이 잘리는데, 그 라벨이 곧 누르는 자리다.
+  const chartHeight = Math.max(
+    chartCardHeight - CHART_CARD_VERTICAL_PADDING - POINT_DETAIL_HEIGHT,
+    0,
+  );
+
+  const handleSelect = useCallback((index: number) => {
+    setSelectedIndex(index);
+  }, []);
+
+  // 고른 인덱스를 **지금 배열에서** 다시 꺼낸다. 새로고침으로 점이 줄면 인덱스가 범위를
+  // 벗어날 수 있어 `?? null` 로 받는다 — 그때는 값 줄이 안내 문구로 돌아간다.
+  const detail: PointDetail | null = useMemo(() => {
+    if (selectedIndex === null) return null;
+
+    if (metric === "nh3") {
+      const p = ammoniaPoints[selectedIndex];
+      return p ? { kind: "level", at: p.at, level: p.level } : null;
+    }
+
+    const p = chartPoints[selectedIndex];
+    return p ? { kind: "range", point: p } : null;
+  }, [selectedIndex, metric, chartPoints, ammoniaPoints]);
 
   function handleChartCardLayout(e: LayoutChangeEvent) {
     setChartCardHeight(e.nativeEvent.layout.height);
@@ -212,6 +256,14 @@ export default function GraphScreen() {
       </View>
 
       <View style={styles.chartCard} onLayout={handleChartCardLayout}>
+        {/* 차트 **위**에 둔다. 아래에 두면 x축 라벨을 누르는 손가락에 가린다. */}
+        <PointDetailBar
+          detail={detail}
+          unit={STAT_UNIT[metric] ?? ""}
+          digits={STAT_DIGITS[metric] ?? 1}
+          hasData={hasData}
+        />
+
         <View style={{ flex: 1, overflow: "hidden" }}>
           {chartHeight > 0 &&
             (!hasData ? (
@@ -225,9 +277,17 @@ export default function GraphScreen() {
                 key={range}
                 points={chartPoints}
                 height={chartHeight}
+                selectedIndex={selectedIndex}
+                onSelect={handleSelect}
               />
             ) : metric === "nh3" ? (
-              <AmmoniaChart key={range} points={ammoniaPoints} height={chartHeight} />
+              <AmmoniaChart
+                key={range}
+                points={ammoniaPoints}
+                height={chartHeight}
+                selectedIndex={selectedIndex}
+                onSelect={handleSelect}
+              />
             ) : (
               <TrendLineChart
                 key={`${metric}-${range}`}
@@ -235,6 +295,8 @@ export default function GraphScreen() {
                 unit={METRIC_SERIES[metric].unit}
                 digits={STAT_DIGITS[metric] ?? 1}
                 height={chartHeight}
+                selectedIndex={selectedIndex}
+                onSelect={handleSelect}
               />
             ))}
         </View>
