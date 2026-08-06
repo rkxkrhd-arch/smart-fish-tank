@@ -81,37 +81,43 @@ export function parseSalinitySg(text: string): number | null {
 export const INITIAL_FEED_TIME = new Date(2000, 0, 1, 18, 0);
 
 /**
- * 급여량 기본값(그램).
+ * 급여량 기본값(개수). **서버가 설정을 안 준 경우에만** 화면에 보이는 값이다.
  *
- * 서버 기본값과 같은 값이다(`FeedAmountConverter` — `feeder.default-amount-g:0.5`).
- * 🔴 근거가 있는 값이 아니라 **임의값**이다. 하드웨어 실측이 나오면 양쪽을 같이 바꾼다.
+ * 🔴 근거가 있는 값이 아니라 **임의값**이다. 하드웨어 실측이 나오면 바꾼다.
  */
-export const INITIAL_FEED_AMOUNT = "0.5";
+export const INITIAL_FEED_AMOUNT = "1";
 
 /**
- * 급여량 허용 범위. **백엔드 검증과 같은 규칙**이다
- * (`FeedingSettingUpdateRequest` — `@DecimalMin("0.01")`, `@Digits(integer=4, fraction=2)`,
- * DB 는 `feed_amount_g DECIMAL(6,2)`).
+ * 급여량 허용 범위(개수).
  *
- * 화면에서만 통하는 더 좁은 규칙을 새로 만들지 않는다 — 한쪽만 고쳐지는 날이 오면
+ * <h2>🔴 화면은 개수, 전송은 `amountG` 필드 그대로다</h2>
+ *
+ * 앱은 사용자가 친 **개수를 환산 없이** 그대로 `amountG` 로 보낸다. 그 숫자를 어떻게
+ * 해석할지는 기기 몫이다(2026-08-06 결정). 그래서 백엔드·펌웨어의 이름은 여전히 그램
+ * 기준이다 — `feed_amount_g DECIMAL(6,2)`, MQTT `targetGrams`,
+ * 펌웨어의 `gramsPerSecond` 보정값. **이름만 보고 여기에 그램 환산을 넣지 마라.**
+ *
+ * 범위는 **백엔드 검증 안쪽**으로 잡는다
+ * (`FeedingSettingUpdateRequest` — `@DecimalMin("0.01")`, `@Digits(integer=4, fraction=2)`).
+ * 정수 1 ~ 9999 는 그 규칙을 그대로 통과한다 — 화면에서만 통하는 규칙을 새로 만들면
  * 화면은 통과시켰는데 서버가 400 을 주는 상태가 된다.
  */
-export const FEED_AMOUNT_MIN_G = 0.01;
-export const FEED_AMOUNT_MAX_G = 9999.99;
+export const FEED_AMOUNT_MIN = 1;
+export const FEED_AMOUNT_MAX = 9999;
 
 /**
- * 입력칸의 문자열을 급여량으로 바꾼다. 규칙에 맞지 않으면 `null`.
+ * 입력칸의 문자열을 급여량(개수)으로 바꾼다. 규칙에 맞지 않으면 `null`.
  *
- * 소수 두 자리까지만 받는 이유는 DB 가 `DECIMAL(6,2)` 라서다. 세 자리를 보내면
- * 서버가 400 을 주거나(검증) 조용히 반올림되는데, 둘 다 사용자가 입력한 값과
- * 실제 급여량이 어긋나는 상태다.
+ * 🔴 **소수점을 받지 않는다.** 세는 단위라 "0.5개" 가 성립하지 않는다. 키보드가
+ * `decimal-pad` 면 점이 찍히므로 입력칸 쪽도 `number-pad` 여야 짝이 맞는다
+ * (`feed-section.tsx` 의 `keyboardType`).
  */
 export function parseFeedAmount(text: string): number | null {
   const trimmed = text.trim();
-  if (!/^\d{1,4}(\.\d{1,2})?$/.test(trimmed)) return null;
+  if (!/^\d{1,4}$/.test(trimmed)) return null;
 
   const value = Number(trimmed);
-  if (value < FEED_AMOUNT_MIN_G || value > FEED_AMOUNT_MAX_G) return null;
+  if (value < FEED_AMOUNT_MIN || value > FEED_AMOUNT_MAX) return null;
 
   return value;
 }
