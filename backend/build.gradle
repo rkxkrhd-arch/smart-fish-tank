@@ -1,5 +1,6 @@
 plugins {
     id 'java'
+    id 'jacoco'
     id 'org.springframework.boot' version '3.5.3'
     id 'io.spring.dependency-management' version '1.1.7'
 }
@@ -100,6 +101,32 @@ tasks.named('test') {
     //   ⚠️ 근본 해결은 Testcontainers 상향이다. 그건 BOM 을 건드려 다른 브랜치 테스트에
     //      영향이 가므로 이번 티켓 범위 밖으로 뒀다. 올릴 때 이 두 줄을 지우면 된다.
     systemProperty 'api.version', System.getenv().getOrDefault('DOCKER_API_VERSION', '1.41')
+
+    // 테스트를 돌리면 커버리지 리포트가 자연히 따라 나온다 (S15P11E205-268).
+    //   finalizedBy 는 의존 간선이 아니라 "끝난 뒤 실행" 이라 test 의 성공/실패 판정을 바꾸지 않는다.
+    //   Jenkins/Dockerfile 은 둘 다 `-x test` 라 test 가 제외되므로 여기는 발동조차 하지 않는다.
+    finalizedBy tasks.named('jacocoTestReport')
+}
+
+// 커버리지 "측정" 전용 — 임계값(jacocoTestCoverageVerification)은 의도적으로 붙이지 않는다.
+//   Jenkins 가 develop push 마다 빌드하고 자동 배포한다. 임계값을 걸면 커버리지 미달로
+//   빌드가 실패해 배포가 멈춘다. 현재 수치를 아무도 모르는 상태에서 임계값을 정하는 것은
+//   순서가 거꾸로다. 수치를 먼저 보고 나서 논의한다. (S15P11E205-268)
+//
+//   제외 규칙(record·DTO·config·entity)도 1차에서는 넣지 않는다. 제외를 먼저 정하면
+//   보기 좋은 값이 나올 때까지 제외 목록을 늘리게 된다 — 제외 없이 그대로 측정한다.
+//
+//   check 에 걸지 않는다 → `build` 태스크 그래프는 이 설정 전후로 동일하다.
+//   🔴 dependsOn test 를 걸지 않는다. 실측으로 확인한 함정이다(1038개 중 1개 실패한 실행):
+//   test 가 실패하면 test 에 "의존하는" 태스크는 의존성 실패로 스킵된다. finalizedBy 의
+//   "실패해도 뒤따라 실행된다" 는 성질이 그 dependsOn 하나에 무력화돼, 테스트가 하나만
+//   깨져도 커버리지 리포트가 통째로 안 나온다. 측정이 목적인 이상 그건 거꾸로다.
+//   dependsOn 이 없으면 test.exec 가 이미 있으므로 finalizer 가 그대로 돌아 리포트가 나온다.
+tasks.named('jacocoTestReport') {
+    reports {
+        html.required = true   // 사람이 본다
+        xml.required = true    // 나중에 도구가 읽는다
+    }
 }
 
 // 산출물명 고정 → -47 배포 스크립트가 jar 경로를 확정 (build.gradle 미편집)
