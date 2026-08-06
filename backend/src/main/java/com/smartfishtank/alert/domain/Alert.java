@@ -221,6 +221,41 @@ public class Alert {
     }
 
     /**
+     * AI 비전이 잡은 이상 행동 사건 하나를 만든다({@code S15P11E205-259}).
+     * 이상이든 해소든 같은 생성자를 쓴다 — {@code severity}·{@code stage}·{@code direction} 만 다르다.
+     *
+     * <h4>🔴 {@code direction} 을 받는 유일한 무센서 팩토리다</h4>
+     *
+     * {@link #device}·{@link #feeding} 은 방향에 {@code null} 을 넣는다. 여기는 <b>방향이 제목을
+     * 가른다</b> — {@code DOWN} 이면 "활동량이 크게 줄었습니다", {@code UP} 이면 "크게 늘었습니다"
+     * ({@code AlertTitleResolver.behaviorTitle}). 저활동은 폐사·질병 의심이고 과활동은 스트레스
+     * 의심이라 <b>사용자가 할 조치가 정반대</b>다. 방향을 잃으면 알림을 받고도 무엇을 할지 모른다.
+     *
+     * <p>제목 컬럼이 없어 목록 API 가 저장된 {@code stage}·{@code direction} 으로 제목을 다시
+     * 만든다. 그래서 이 두 값이 <b>푸시와 목록을 잇는 유일한 끈</b>이다 — 여기 잘못 넣으면
+     * 배너와 알림함이 서로 다른 말을 한다.
+     *
+     * <h4>센서·측정값은 {@code null} 이다</h4>
+     *
+     * <ul>
+     *   <li>{@code sensorType} — 비전 결과이지 센서 사건이 아니다. FE 축은 {@code alertType} 만으로
+     *       정해진다({@code AlertTypeResolver} 가 {@code BEHAVIOR} 를 그대로 내보내고, FE 는 그 값이
+     *       정확히 {@code "BEHAVIOR"} 일 때만 상세로 보낸다)</li>
+     *   <li>{@code measuredValue} — <b>{@code activity_level} 을 넣지 마라.</b> {@link #feeding} 이
+     *       급여량을 거부하는 것과 같은 이유다. 이 칸은 그래프·집계가 "측정값" 으로 읽는 자리인데
+     *       활동량은 <b>변환 기준이 미정</b>이라 척도가 아니다(DB 에 쌓인 0~9 는 옛 모델 잔재다).
+     *       평균을 내면 물리적으로 무의미한 숫자가 나온다</li>
+     *   <li>{@code measuredAt} — 위와 같다. 탐지 시각은 {@code vision_result.detected_at} 에 남는다</li>
+     * </ul>
+     */
+    public static Alert behavior(Long tankId, Severity severity, Stage stage,
+                                 AlertDirection direction, String message,
+                                 LocalDateTime triggeredAt) {
+        return new Alert(tankId, AlertType.BEHAVIOR, null, severity, stage, direction,
+                message, triggeredAt, null, null);
+    }
+
+    /**
      * {@code VARCHAR(255)} 를 넘지 않게 자른다.
      *
      * <p>말줄임표를 붙이지 않는다 — 그 세 글자 때문에 실제 내용이 더 잘린다.

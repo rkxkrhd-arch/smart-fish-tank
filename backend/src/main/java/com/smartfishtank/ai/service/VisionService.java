@@ -6,6 +6,7 @@ import com.smartfishtank.ai.dto.AiVisionPayload;
 import com.smartfishtank.ai.entity.VisionResult;
 import com.smartfishtank.ai.mapper.VisionMapper;
 import com.smartfishtank.ai.repository.VisionResultRepository;
+import com.smartfishtank.alert.service.BehaviorAlertPipeline;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -35,6 +36,7 @@ public class VisionService {
 
     private final ObjectMapper objectMapper;
     private final VisionResultRepository visionResultRepository;
+    private final BehaviorAlertPipeline behaviorAlertPipeline;
 
     /**
      * @param json UTF-8 로 디코딩된 payload 원문
@@ -73,8 +75,22 @@ public class VisionService {
             // 5초 주기라 ERROR 로 두면 로그가 폭발하므로 WARN 이다.
             log.warn("[vision] 저장 실패(중복 또는 FK 위반) — 폐기: tankId={} detectedAt={} correlationId={}",
                     payload.tankId(), payload.detectedAt(), payload.correlationId());
+            return;   // 저장이 안 됐으면 판정도 하지 않는다 — 아래 참조
         }
+
+        // 🔴 저장이 성공한 뒤에만 판정한다.
+        //
+        //    중복(uq_vision)은 QoS 1 재전송이라 **같은 순간을 두 번 보는 것**이다. 그때도
+        //    판정하면 전이가 두 번 잡힐 수 있고, 5초 주기라 이게 일상적으로 일어난다.
+        //    FK 위반은 존재하지 않는 어항이라 알림을 보낼 대상 자체가 없다.
+        //
+        //    🔴 process() 는 예외를 밖으로 내보내지 않는다(자기 안에서 삼킨다). 그 규율이
+        //       깨지면 여기가 Paho 콜백 스레드라 MQTT 연결이 끊기고 **vision 도 telemetry 도**
+        //       그 뒤로 아무것도 안 들어온다. 그래서 여기서 또 감싸지 않는다 —
+        //       감싸면 그쪽 규율이 느슨해져도 아무도 모르게 된다.
+        behaviorAlertPipeline.process(payload.tankId(), row.get().getAbnormalBehavior());
     }
+
 
     /**
      * JSON 파싱. <b>실패를 삼키고 {@code null} 을 돌려준다.</b>

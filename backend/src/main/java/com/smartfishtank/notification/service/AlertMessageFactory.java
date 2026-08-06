@@ -217,6 +217,40 @@ public final class AlertMessageFactory {
         return new AlertMessage("이상 행동 감지", body.toString());
     }
 
+    /**
+     * AI 이상 행동의 <b>전이</b> 문구({@code S15P11E205-259}). LLM 을 쓰지 않는다.
+     *
+     * <h4>{@link #behavior}(LLM 판)과 나뉜 이유</h4>
+     *
+     * 그쪽은 어종 이름과 LLM 한 문장이 있어야 문장이 완성되는데, 이 경로는 <b>5초 주기 MQTT
+     * 콜백</b>이다. 거기서 LLM 을 부르면 지연이 콜백을 물고 늘어져 그 사이 telemetry 수신이
+     * 밀린다. 해설은 상세 화면({@code ai-report})이 열릴 때 만드는 것이 맞다.
+     *
+     * <h4>🔴 제목을 인자로 받는다 — 여기서 만들지 않는다</h4>
+     *
+     * {@code alert} 에 제목 컬럼이 없어 목록 API 가 저장된 {@code stage}·{@code direction} 으로
+     * 제목을 <b>다시 만든다</b>({@code AlertTitleResolver.behaviorTitle}). 여기서 따로 만들면
+     * 규칙이 두 벌이 되고, 한쪽만 고쳐지는 날 <b>배너와 알림함이 다른 제목</b>을 말한다.
+     * 그래서 호출자가 목록과 같은 함수로 뽑은 제목을 그대로 넘긴다.
+     *
+     * <p>본문이 방향마다 다른 이유 — 저활동은 즉시 육안 확인, 과활동은 수질·합사 점검으로
+     * <b>사용자가 할 일이 정반대</b>다. 방향을 지우면 알림을 받고도 무엇을 할지 모른다.
+     *
+     * @param title     {@code AlertTitleResolver.resolve} 가 만든 제목
+     * @param direction {@code null} 이면 해소다. {@code BELOW} 저활동 · {@code ABOVE} 과활동
+     */
+    public static AlertMessage behaviorTransition(String title, Direction direction) {
+        if (direction == null) {
+            return new AlertMessage(title, "물고기 움직임이 평소 수준으로 돌아왔어요.");
+        }
+        if (direction == Direction.BELOW) {
+            return new AlertMessage(title,
+                    "물고기가 평소보다 덜 움직이고 있어요. 사료 반응과 체색을 눈으로 확인해 주세요.");
+        }
+        return new AlertMessage(title,
+                "물고기가 평소보다 과하게 움직이고 있어요. 수온·수질과 합사 상태를 확인해 주세요.");
+    }
+
     /** 센서가 값을 주지 못할 때. 판정이 아니라 기기 문제라 단계가 없다. */
     public static AlertMessage fault(SensorType sensorType) {
         return new AlertMessage(faultTitle(sensorType),
