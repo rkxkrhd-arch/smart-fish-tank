@@ -148,30 +148,54 @@ export default function NotificationSettingsScreen() {
         <ActivityIndicator style={styles.loading} color={colors.textMuted} />
       ) : (
       <View style={styles.card}>
-        {NOTIFICATION_SETTINGS.map((item, i) => (
-          <View key={item.id}>
-            {i > 0 && <View style={styles.divider} />}
-            <View style={[styles.row, !allowed && styles.rowDisabled]}>
-              <View
-                style={[styles.iconChip, !allowed && styles.iconChipDisabled]}
-              >
-                <Ionicons name={item.icon} size={18} color={colors.white} />
+        {NOTIFICATION_SETTINGS.map((item, i) => {
+          // 스위치가 꺼져 보이는 조건과 **같은 식**을 쓴다. 따로 계산하면 스위치는
+          // 꺼져 있는데 아이콘만 켜진 색으로 남는 조합이 생긴다.
+          const on = allowed && enabled[item.id];
+
+          return (
+            <View key={item.id}>
+              {i > 0 && <View style={styles.divider} />}
+              {/* 🔴 흐림(`rowDisabled`)은 **권한이 없을 때만**이다. 항목별 꺼짐과 뜻이 다르다 —
+                  꺼짐은 사용자가 정한 값이고, 권한 없음은 켜도 알림이 오지 않는 상태다.
+                  꺼진 줄까지 흐리게 하면 그 구분이 사라진다. */}
+              <View style={[styles.row, !allowed && styles.rowDisabled]}>
+                {/* 꺼진 줄은 아이콘 칩·글자까지 회색으로 내린다 — 수동 제어의 자동제어 줄
+                    (`components/manual-control/auto-control-block.tsx`)과 같은 규칙이다.
+                    스위치만 회색이면 줄 전체를 훑을 때 꺼진 줄도 켜져 보인다. */}
+                <View
+                  style={[
+                    styles.iconChip,
+                    { backgroundColor: on ? colors.menuIconBg : colors.offTint },
+                  ]}
+                >
+                  <Ionicons
+                    name={item.icon}
+                    size={18}
+                    color={on ? colors.white : colors.offIcon}
+                  />
+                </View>
+
+                <Text
+                  style={[
+                    styles.label,
+                    { color: on ? colors.iconDark : colors.offIcon },
+                  ]}
+                >
+                  {item.label}
+                </Text>
+
+                <Switch
+                  value={on}
+                  onValueChange={(value) => toggle(item.id, value)}
+                  disabled={!allowed || saving}
+                  trackColor={{ false: colors.offTint, true: colors.iconDark }}
+                  thumbColor={colors.white}
+                />
               </View>
-
-              <Text style={[styles.label, !allowed && styles.labelDisabled]}>
-                {item.label}
-              </Text>
-
-              <Switch
-                value={allowed && enabled[item.id]}
-                onValueChange={(value) => toggle(item.id, value)}
-                disabled={!allowed || saving}
-                trackColor={{ false: colors.offTint, true: colors.iconDark }}
-                thumbColor={colors.white}
-              />
             </View>
-          </View>
-        ))}
+          );
+        })}
       </View>
       )}
     </ScrollView>
@@ -276,14 +300,6 @@ const styles = StyleSheet.create({
     paddingVertical: 32,
   },
 
-  iconChipDisabled: {
-    backgroundColor: colors.offIcon,
-  },
-
-  labelDisabled: {
-    color: colors.textMuted,
-  },
-
   divider: {
     height: 1,
     backgroundColor: colors.border,
@@ -293,7 +309,7 @@ const styles = StyleSheet.create({
     width: 36,
     height: 36,
     borderRadius: 10,
-    backgroundColor: colors.menuIconBg,
+    // 배경·글자색은 켜짐/꺼짐에 따라 인라인으로 덮는다.
     alignItems: "center",
     justifyContent: "center",
   },
@@ -302,6 +318,5 @@ const styles = StyleSheet.create({
     flex: 1,
     fontSize: 14,
     fontFamily: "Pretendard-Bold",
-    color: colors.iconDark,
   },
 });
