@@ -9,7 +9,7 @@ import time
 from datetime import datetime, timezone
 
 from app.analytics.activity import ActivityAnalyzer
-from app.analytics.anomaly import AnomalyDetector
+from app.analytics.anomaly import ActivityStatusDetector
 from app.config import Settings
 from app.health.heartbeat import HeartbeatPublisher
 from app.messaging.mqtt_client import MqttPublisher
@@ -93,9 +93,11 @@ def run(settings: Settings) -> None:
             settings.min_normalized_speed,
             settings.max_normalized_speed,
         )
-        anomaly = AnomalyDetector(
+        status_detector = ActivityStatusDetector(
             low_activity_threshold=settings.low_activity_threshold,
+            high_activity_threshold=settings.high_activity_threshold,
             low_duration_seconds=settings.low_activity_duration_seconds,
+            high_duration_seconds=settings.high_activity_duration_seconds,
             recovery_seconds=settings.normal_recovery_seconds,
         )
 
@@ -194,7 +196,7 @@ def run(settings: Settings) -> None:
                     continue
 
                 snapshot = activity.snapshot(observed_at)
-                abnormal = anomaly.evaluate(
+                activity_status = status_detector.evaluate(
                     snapshot.activity_level,
                     reliable=snapshot.reliable,
                     observed_at=observed_at,
@@ -205,17 +207,17 @@ def run(settings: Settings) -> None:
                         tank_id=settings.tank_id,
                         detected_at=observed_at,
                         activity_level=snapshot.activity_level,
-                        abnormal_behavior=abnormal,
+                        abnormal_behavior=activity_status,
                         model=settings.model_name,
                     )
                     mid = mqtt.publish(topic, message.to_json(), retain=False)
                     LOGGER.info(
-                        "Vision queued: mid=%s activity=%s abnormal=%s "
+                        "Vision queued: mid=%s activity=%s status=%s "
                         "speed=%.5f validSeconds=%.1f detectionRatio=%.2f "
                         "correlationId=%s",
                         mid,
                         snapshot.activity_level,
-                        abnormal,
+                        activity_status.value,
                         snapshot.average_normalized_speed,
                         snapshot.valid_tracking_seconds,
                         snapshot.detection_ratio,

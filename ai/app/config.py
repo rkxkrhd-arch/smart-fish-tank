@@ -102,7 +102,9 @@ class Settings:
     max_normalized_speed: float
     publish_when_unreliable: bool
     low_activity_threshold: int
+    high_activity_threshold: int
     low_activity_duration_seconds: float
+    high_activity_duration_seconds: float
     normal_recovery_seconds: float
     log_level: str
 
@@ -194,9 +196,13 @@ class Settings:
             publish_when_unreliable=_as_bool(
                 "PUBLISH_WHEN_UNRELIABLE", False
             ),
-            low_activity_threshold=_as_int("LOW_ACTIVITY_THRESHOLD", 10),
+            low_activity_threshold=_as_int("LOW_ACTIVITY_THRESHOLD", 5),
+            high_activity_threshold=_as_int("HIGH_ACTIVITY_THRESHOLD", 90),
             low_activity_duration_seconds=_as_float(
                 "LOW_ACTIVITY_DURATION_SECONDS", 30.0
+            ),
+            high_activity_duration_seconds=_as_float(
+                "HIGH_ACTIVITY_DURATION_SECONDS", 30.0
             ),
             normal_recovery_seconds=_as_float(
                 "NORMAL_RECOVERY_SECONDS", 15.0
@@ -230,6 +236,16 @@ class Settings:
                 "MAX_NORMALIZED_SPEED must be greater than "
                 "MIN_NORMALIZED_SPEED"
             )
+        if not (
+            0
+            <= self.low_activity_threshold
+            < self.high_activity_threshold
+            <= 100
+        ):
+            raise ValueError(
+                "Activity thresholds must satisfy "
+                "0 <= LOW_ACTIVITY_THRESHOLD < HIGH_ACTIVITY_THRESHOLD <= 100"
+            )
         positive_values = {
             "INFERENCE_FPS": self.inference_fps,
             "REPORT_INTERVAL_SECONDS": self.report_interval_seconds,
@@ -245,6 +261,13 @@ class Settings:
             "VIDEO_FRAME_WAIT_TIMEOUT_SECONDS": (
                 self.video_frame_wait_timeout_seconds
             ),
+            "LOW_ACTIVITY_DURATION_SECONDS": (
+                self.low_activity_duration_seconds
+            ),
+            "HIGH_ACTIVITY_DURATION_SECONDS": (
+                self.high_activity_duration_seconds
+            ),
+            "NORMAL_RECOVERY_SECONDS": self.normal_recovery_seconds,
         }
         for name, value in positive_values.items():
             if value <= 0:

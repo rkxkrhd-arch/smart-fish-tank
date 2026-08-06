@@ -37,6 +37,18 @@ class SettingsTest(unittest.TestCase):
 
         self.assertAlmostEqual(settings.activity_speed_for_100, 0.15)
 
+    def test_rejects_overlapping_activity_thresholds(self) -> None:
+        environment = required_environment()
+        environment.update(
+            {
+                "LOW_ACTIVITY_THRESHOLD": "90",
+                "HIGH_ACTIVITY_THRESHOLD": "80",
+            }
+        )
+        with patch.dict(os.environ, environment, clear=True):
+            with self.assertRaisesRegex(ValueError, "Activity thresholds"):
+                Settings.from_env()
+
 
 if __name__ == "__main__":
     unittest.main()

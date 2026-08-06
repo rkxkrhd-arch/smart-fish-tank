@@ -73,3 +73,42 @@ python3 -m app.analytics.calibration \
 
 활동량 계산 로직, 모델, 추적 설정, 카메라 위치 또는 추론 FPS를 변경하면
 정상 데이터를 다시 수집해 P95를 재계산한다.
+
+## LOW/NORMAL/HIGH 상태
+
+MQTT 페이로드의 `abnormalBehavior` 필드명은 유지하고 값을 문자열 상태로
+전송한다.
+
+```json
+{
+  "activityLevel": 42,
+  "abnormalBehavior": "NORMAL",
+  "detectedAt": "2026-08-06T10:30:00.000+09:00"
+}
+```
+
+`detectedAt`과 하트비트의 `sentAt`은 모두 한국 표준시(KST, UTC+09:00)로
+전송한다. 내부 추적 시간 계산은 UTC를 유지하며, JSON 직렬화 시점에만
+한국시간으로 변환한다.
+
+상태 후보가 설정된 시간 이상 지속될 때만 상태를 변경한다.
+
+```env
+LOW_ACTIVITY_THRESHOLD=5
+LOW_ACTIVITY_DURATION_SECONDS=30
+HIGH_ACTIVITY_THRESHOLD=90
+HIGH_ACTIVITY_DURATION_SECONDS=30
+NORMAL_RECOVERY_SECONDS=15
+```
+
+- 신뢰할 수 없는 검출: `NORMAL`
+- 하한 이하가 지속됨: `LOW`
+- 상한 이상이 지속됨: `HIGH`
+- 정상 범위가 회복 시간 이상 지속됨: `NORMAL`
+
+MQTT 모드에서는 미탐지 상태의 `NORMAL`도 실제 전송되도록 다음 설정을
+사용한다.
+
+```env
+PUBLISH_WHEN_UNRELIABLE=true
+```
