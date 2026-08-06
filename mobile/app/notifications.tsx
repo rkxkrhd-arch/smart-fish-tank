@@ -258,6 +258,9 @@ export default function NotificationsScreen() {
   /**
    * 읽음 처리는 서버 응답을 기다리지 않는다.
    * 화면을 먼저 바꾸고 요청을 보낸다 — 실패해도 다음 조회에서 맞춰진다.
+   *
+   * 🔴 **어디로도 보내지 않는다.** 예전에는 `BEHAVIOR` 만 상세 화면으로 넘겼지만
+   *    그 화면은 지웠다(S15P11E205-284). 카드를 누르는 것은 읽음 처리가 전부다.
    */
   const handlePress = async (item: Alert) => {
     if (!item.read) {
@@ -269,10 +272,6 @@ export default function NotificationsScreen() {
 
       const userId = await getUserId();
       if (userId !== null) markAlertRead(userId, item.alertId);
-    }
-
-    if (item.type === "BEHAVIOR") {
-      router.push(`/notifications/${item.alertId}`);
     }
   };
 
