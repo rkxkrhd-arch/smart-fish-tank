@@ -1,0 +1,59 @@
+# EAS Build 에 올리지 않을 것.
+#
+# 🔴 이 파일이 있으면 EAS 는 .gitignore 대신 **이것만** 본다. 그래서 .gitignore 의
+#    내용을 그대로 옮겨 적고, 거기에 네이티브 폴더를 더한다. 한쪽만 고치면 다른 쪽이
+#    조용히 어긋난다 — .gitignore 를 고칠 일이 있으면 여기도 같이 본다.
+#
+# <h2>왜 android/ 를 빼는가 (S15P11E205-285)</h2>
+#
+# 첫 빌드에서 산출물이 설치 가능한 .apk 가 아니라 .tar.gz 로 나왔다. EAS 는 빌드 후
+# APK 를 그러모으는데, 업로드된 android/app/build/outputs 안에 **로컬 빌드가 남긴
+# app-debug.apk · app-release.apk 두 개**가 이미 있어서 여러 개가 매칭됐고 묶여 버렸다.
+# 그러면 내부 배포 설치 페이지에 QR·Install 버튼이 나오지 않는다.
+#
+# 부수 효과로 업로드가 1.3GB 였다(로컬 android/ 가 4.3GB). EAS 는 클라우드에서
+# expo prebuild 를 다시 돌리므로 로컬 네이티브 폴더를 보낼 이유가 애초에 없다.
+
+# dependencies
+node_modules/
+
+# Expo
+.expo/
+dist/
+web-build/
+expo-env.d.ts
+
+# Native
+.kotlin/
+*.orig.*
+*.jks
+*.p8
+*.p12
+*.key
+*.mobileprovision
+
+# Metro
+.metro-health-check*
+
+# debug
+npm-debug.*
+yarn-debug.*
+yarn-error.*
+
+# macOS
+.DS_Store
+*.pem
+
+# local env files
+.env
+.env*.local
+
+# typescript
+*.tsbuildinfo
+
+# generated native folders — 클라우드에서 prebuild 로 다시 만든다
+/ios
+/android
+
+# README 스크린샷. 빌드에 쓰이지 않는다
+docs/
