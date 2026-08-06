@@ -60,7 +60,7 @@ public enum Stage {
     /**
      * 표시 등급 → 암모니아 단계. {@link #of(AmmoniaGrade)} 의 역이다.
      *
-     * <h2>왜 되돌릴 수 있나</h2>
+     * <h4>왜 되돌릴 수 있나</h4>
      *
      * 암모니아만 4 → 4 라 <b>전단사</b>다. 그래서 {@code alert.stage} 만 저장돼 있어도
      * 원래 등급을 정확히 되찾을 수 있다 — {@code alert} 테이블에 {@code grade} 컬럼이 없는데도
@@ -82,7 +82,7 @@ public enum Stage {
     /**
      * 문구용 단계 이름으로 옮긴다. 4 → 4 라 손실이 없다.
      *
-     * <h2>왜 같은 뜻의 enum 이 둘인가</h2>
+     * <h4>왜 같은 뜻의 enum 이 둘인가</h4>
      *
      * 방향 때문이다. {@code alert} 패키지는 이미 {@code notification} 을 import 하고 있어서,
      * 문구를 만드는 {@code AlertMessageFactory} 가 이 {@code Stage} 를 인자로 받으면

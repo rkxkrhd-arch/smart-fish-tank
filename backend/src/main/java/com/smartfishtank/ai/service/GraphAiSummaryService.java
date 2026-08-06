@@ -65,7 +65,7 @@ public class GraphAiSummaryService {
     /**
      * 호출·해석이 실패했을 때 나가는 문장.
      *
-     * <h2>{@link NoDataMessages} 를 재사용하지 않는 이유</h2>
+     * <h4>{@link NoDataMessages} 를 재사용하지 않는 이유</h4>
      *
      * 그쪽은 <b>데이터가 없다</b>는 뜻이고("센서가 연결되면 보여드립니다") 여기는
      * <b>데이터는 있는데 요약을 못 만들었다</b>는 뜻이다. 두 문장을 합치면 센서가 멀쩡히
@@ -80,7 +80,7 @@ public class GraphAiSummaryService {
     /**
      * 프롬프트에 실을 추이 칸 수. {@code S15P11E205-274}.
      *
-     * <h2>🔴 이 값을 넘기지 않으면 24시간이 10시간이 된다</h2>
+     * <h4>🔴 이 값을 넘기지 않으면 24시간이 10시간이 된다</h4>
      *
      * {@code null} 을 주면 {@code GraphQueryService.DEFAULT_SIZE}(10)이 쓰인다. 그런데
      * 프롬프트에는 {@code "요약 구간: 최근 24시간"} 이라고 적혀 있어서, 모델은 <b>24시간
@@ -91,7 +91,7 @@ public class GraphAiSummaryService {
      * <b>새벽에 있었던 사건을 그냥 언급하지 않는다.</b> "요약이 그래프보다 빈약하다" 는
      * 인상의 1차 원인이 이것이었다.
      *
-     * <h2>24 가 두 토글에서 다 맞는다</h2>
+     * <h4>24 가 두 토글에서 다 맞는다</h4>
      *
      * <pre>
      * HOUR   24칸 = 24시간   요약 창과 <b>정확히</b> 같아진다

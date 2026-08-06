@@ -610,7 +610,7 @@ public class GraphAiContextFactory {
     /**
      * 최근 24시간 급여 기록 (S15P11E205-274). 근거는 {@link Feeding} javadoc.
      *
-     * <h2>🔴 이력의 정본은 {@code alert} 다 — {@code actuator_event} 가 아니다</h2>
+     * <h4>🔴 이력의 정본은 {@code alert} 다 — {@code actuator_event} 가 아니다</h4>
      *
      * {@code actuator_event} 는 스키마에 남아 있지만 <b>기록하는 코드가 없다</b>
      * (2026-08-04 "급여 이력이 필요 없다" 결정으로 제거됐다 —
@@ -620,7 +620,7 @@ public class GraphAiContextFactory {
      * <p>2026-08-05({@code -271})부터 {@code FeederInboundService.notifyFeedResult} 가
      * {@code Alert.feeding} 을 만든다. 수동·예약 <b>둘 다</b> 남는다.
      *
-     * <h2>절을 만드는 조건이 <b>실제 기록</b>이다</h2>
+     * <h4>절을 만드는 조건이 <b>실제 기록</b>이다</h4>
      *
      * 🔴 예약 시각만으로 절을 만들면 안 된다. {@code -271} 이전 급여는 <b>어디에도 남지
      * 않았고</b> 그 구간에서는 "예약이 있는데 기록이 없는" 모양이 되는데, 모델은 그것을

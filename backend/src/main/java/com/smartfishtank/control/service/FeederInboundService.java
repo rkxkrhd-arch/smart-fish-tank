@@ -116,7 +116,7 @@ public class FeederInboundService {
     /**
      * {@code commands/result} — 급여 실행 결과 1건. <b>사용자에게 푸시하고 장치 상태를 되돌린다.</b>
      *
-     * <h2>🔴 이력을 적재하지 않는다 (S15P11E205-249)</h2>
+     * <h4>🔴 이력을 적재하지 않는다 (S15P11E205-249)</h4>
      *
      * <p>이전에는 {@code FeederResultMapper} 로 {@code actuator_event} 행을 만들어 저장했다.
      * <b>급여 이력이 필요 없다는 결정</b>(2026-08-04)에 따라 그 경로를 제거했다.
@@ -126,7 +126,7 @@ public class FeederInboundService {
      * 저장이 거부됐다.</b> 하루 한 번 급여하는 예약이라면 첫날만 기록되고 그 뒤는 전부 유실됐다.
      * 이력을 안 남기기로 하면서 이 결함도 함께 없어졌다.
      *
-     * <h2>푸시는 실패해도 삼킨다</h2>
+     * <h4>푸시는 실패해도 삼킨다</h4>
      *
      * <p>호출자가 Paho 수신 스레드다. 여기서 예외가 새면 <b>telemetry 를 포함한 모든 수신이
      * 영구히 멈춘다.</b> 알림 한 통을 못 보내는 것과 센서가 통째로 죽는 것은 비교가 안 된다.
@@ -190,7 +190,7 @@ public class FeederInboundService {
      * 이 결과가 <b>수동 급여</b>의 것인가. 맞으면 그 {@code device_command.command_id} 를 준다
      * ({@code S15P11E205-271}).
      *
-     * <h2>구분의 근거는 {@code commandId} 하나다</h2>
+     * <h4>구분의 근거는 {@code commandId} 하나다</h4>
      *
      * <pre>
      * "feed-{숫자}"   수동 — 우리가 보낸 값이 그대로 돌아온 것이다
@@ -227,7 +227,7 @@ public class FeederInboundService {
     /**
      * 급여 결과를 <b>알림함에 남기고</b> 어항 구성원에게 푸시한다.
      *
-     * <h2>🔴 2026-08-05 — 여태 알림함에 안 남았다 (S15P11E205-271)</h2>
+     * <h4>🔴 2026-08-05 — 여태 알림함에 안 남았다 (S15P11E205-271)</h4>
      *
      * <p>{@code notifyTankMembers} 로 <b>푸시만</b> 보내고 {@code alert} 행을 만들지 않았다.
      * 그래서 배너는 뜨는데 <b>알림함의 급여 탭이 늘 비어 있었고</b>, 배너를 탭하면 목록으로
@@ -236,7 +236,7 @@ public class FeederInboundService {
      * <p>{@code AlertType.FEEDING} 과 {@code AlertTypeResolver} 의 양방향 매핑은 처음부터
      * 있었다. 만드는 코드만 없었다 — {@link Alert#feeding} 이 그 자리다.
      *
-     * <h2>부작용의 순서를 지킨다</h2>
+     * <h4>부작용의 순서를 지킨다</h4>
      *
      * <pre>
      * ① 기록 + 배달   alertRecorder.record — 한 트랜잭션

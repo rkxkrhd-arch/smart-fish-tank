@@ -52,7 +52,7 @@ public final class WaterLevelGeometry {
      * <p>🔴 <b>{@code tankNormal} 이 위다.</b> 이름이 위치를 반대로 말한다 —
      * 근거는 {@link TankLevelState} 에 있다.
      *
-     * <h2>세 등급의 염도 배수</h2>
+     * <h4>세 등급의 염도 배수</h4>
      *
      * <p>{@link #BASELINE_LEVEL_CM} 이 이 값보다 3.0cm 높으므로 배수는 접점 비 하나로 정리되지
      * <b>않는다.</b> {@code h0} 를 분자로 두고 등급별 대표 높이로 나눈다
@@ -80,7 +80,7 @@ public final class WaterLevelGeometry {
      * {@code baseline_salinity}·{@code baseline_at}·{@code updated_at} 만 쓴다). 관측할 방법이
      * 없어서 이 상수가 대신한다.
      *
-     * <h2>🔴 이 값은 {@link #UPPER_CONTACT_CM} 과 같지 않다 — 3.0cm 높다</h2>
+     * <h4>🔴 이 값은 {@link #UPPER_CONTACT_CM} 과 같지 않다 — 3.0cm 높다</h4>
      *
      * <p><b>다시 같게 맞추지 마라.</b> 2026-08-06 실측 이전에는 이 자리에 "이 값은 위 접점과
      * <b>같아야 한다</b>" 고 적혀 있었다. 관측이 없어서 위 접점을 대체값으로 썼던 것인데,
@@ -92,7 +92,7 @@ public final class WaterLevelGeometry {
      * 고르기 때문에 성립한다({@link #representativeHeightCm} 의 A안). 계약을 지키는 곳이
      * 상수에서 대표 높이 선택으로 옮겨간 것이다.
      *
-     * <h2>🟢 {@code NORMAL} 구간이 닫혔다 — 이번 실측의 부수 이득</h2>
+     * <h4>🟢 {@code NORMAL} 구간이 닫혔다 — 이번 실측의 부수 이득</h4>
      *
      * <p>증발은 한 방향이다. <b>물이 baseline(29.0) 을 넘을 수 없다.</b> 그래서 {@code h0} 를
      * 아는 순간 {@code NORMAL} 에 상한이 생긴다.
@@ -144,7 +144,7 @@ public final class WaterLevelGeometry {
      * <p>⚠️ 2026-08-06 실측 전에는 {@code NORMAL} 의 방향이 반대였다 — 구간이 위로 열려 있고
      * 대표값이 그 하한이라 염도를 <b>높게</b> 추정했다. {@code h0} 가 상한이 되면서 뒤집혔다.
      *
-     * <h2>🔴 {@code NORMAL} 대표 높이 — A안 채택 (2026-08-06)</h2>
+     * <h4>🔴 {@code NORMAL} 대표 높이 — A안 채택 (2026-08-06)</h4>
      *
      * <pre>
      * A안(채택)  대표 = {@code h0} = 29.00   배수 1.0000  → 30.5600 ppt

@@ -76,7 +76,7 @@ public class FeedingSchedulePublisher {
     /**
      * {@code control/config} 발행 스위치. <b>{@code tanksetting/TankSettingPublisher} 와 같은 값을 쓴다.</b>
      *
-     * <h2>🔴 왜 이 토픽만 게이트가 있나</h2>
+     * <h4>🔴 왜 이 토픽만 게이트가 있나</h4>
      *
      * <p>{@code control/config} 가 <b>ACL 에 없다.</b> {@code infra/mosquitto/acl} 에는 옛 이름
      * {@code config/runtime} 만 있고({@code :34}, {@code :69}) 토픽이

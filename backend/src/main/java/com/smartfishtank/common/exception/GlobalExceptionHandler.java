@@ -81,7 +81,7 @@ public class GlobalExceptionHandler {
      * (FE 가 운영 서버에서 실제로 확인했다). 그러면 앱이 "서버가 죽었다" 와
      * "아직 안 만든 기능이다" 를 구분할 수 없다.
      *
-     * <h2>실제로 던져지는 것은 {@code NoResourceFoundException} 하나다</h2>
+     * <h4>실제로 던져지는 것은 {@code NoResourceFoundException} 하나다</h4>
      *
      * Spring Boot 3.5.3 / spring-webmvc 6.2.8 기준으로 소스를 대조해 확인했다.
      *

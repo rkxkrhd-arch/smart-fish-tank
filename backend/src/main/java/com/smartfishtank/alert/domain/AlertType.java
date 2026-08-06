@@ -55,7 +55,7 @@ public enum AlertType {
     /**
      * AI 비전이 잡은 이상 행동. 원천은 {@code vision_result.abnormal_behavior} 다.
      *
-     * <h2>🔴 -107 이 지웠던 값이다. 다시 지우기 전에 읽어라</h2>
+     * <h4>🔴 -107 이 지웠던 값이다. 다시 지우기 전에 읽어라</h4>
      *
      * V20260730_1 이 이 값을 제거하며 적은 사유는 <i>"트리거 소스인
      * {@code vision_result.abnormal_behavior} 가 사라져 영원히 만들어질 수 없는 값"</i> 이었다.
@@ -64,7 +64,7 @@ public enum AlertType {
      *
      * <p><b>지우려면 판정 주체가 어디로 갔는지부터 확인해라.</b> 그때는 없었고 지금은 있다.
      *
-     * <h2>이 값이 없으면 상세 화면에 갈 수 없다</h2>
+     * <h4>이 값이 없으면 상세 화면에 갈 수 없다</h4>
      *
      * 활동량 알림은 센서가 아니라 비전 결과라 {@code sensor_type} 이 {@code null} 이다. 그러면
      * {@code AlertTypeResolver.resolve} 가 센서 분기를 건너뛰어 <b>{@code alertType} 이 유일한

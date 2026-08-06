@@ -180,7 +180,7 @@ public final class MqttTopics {
      * {@code smartFishTank_HW/topics.py} 의 {@code CONTROL_CONFIG} 가 이미 그 이름으로
      * 구현돼 있어 우리가 따라가는 쪽이 맞다.
      *
-     * <h2>페이로드는 불리언 넷뿐이다</h2>
+     * <h4>페이로드는 불리언 넷뿐이다</h4>
      *
      * <pre>
      * {"autoControl": {"temperature": true, "ph": true, "ammonia": true, "waterLevel": true}}
@@ -191,7 +191,7 @@ public final class MqttTopics {
      * 잘못된 메시지가 안전 한계를 못 바꾸게 한 설계다.
      * 2026-08-02 결론(판정 임계값은 백엔드 소유, 제어 동작점은 펌웨어 소유)과도 맞는다.
      *
-     * <h2>🔴 retain=true 로 보내야 한다</h2>
+     * <h4>🔴 retain=true 로 보내야 한다</h4>
      *
      * Pico 가 재부팅하면 브로커에 남은 마지막 값으로 복원한다. {@code retain=false} 로 보내면
      * 재부팅할 때마다 펌웨어 기본값으로 돌아가 사용자가 저장한 값이 조용히 사라진다.
@@ -201,7 +201,7 @@ public final class MqttTopics {
      * "Safe first boot"). S15P11E205-245 가 {@code tank_setting} 컬럼 기본값을 같은 방향으로
      * 맞췄다. 즉 이제 어긋남은 "일부러 끈 축이 다시 켜지는데 화면은 꺼짐" 쪽으로 나타난다.
      *
-     * <h2>⚠️ 남은 설계 부채 — 토픽에 어항 식별자가 없다</h2>
+     * <h4>⚠️ 남은 설계 부채 — 토픽에 어항 식별자가 없다</h4>
      *
      * {@link #BASE} 의 {@code e205} 는 팀 코드라 {@code tank_id} 와 무관하다.
      * 어항이 2대가 되는 순간 <b>마지막 PUT 이 전체 어항의 하드웨어 설정을 덮어쓴다.</b>

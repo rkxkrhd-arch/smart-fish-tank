@@ -252,13 +252,13 @@ public class SensorJudge {
     /**
      * 암모니아는 연속값이 아니라 단계다.
      *
-     * <h2>등급을 4단계 그대로 들고 다니는 이유</h2>
+     * <h4>등급을 4단계 그대로 들고 다니는 이유</h4>
      *
      * {@code Severity} 는 3값이라 {@code ALARM} 과 {@code TOXIC} 이 둘 다 {@code CRITICAL} 로 접힌다.
      * 전이 판정을 {@code Severity} 로 하면 <b>{@code ALARM → TOXIC} 악화가 "변화 없음" 으로 보여
      * 알림이 사라진다.</b> 그래서 {@code grade} 에는 4단계 이름을 그대로 넣는다.
      *
-     * <h2>매핑 근거</h2>
+     * <h4>매핑 근거</h4>
      *
      * <pre>
      * SAFE   0.02ppm   정상

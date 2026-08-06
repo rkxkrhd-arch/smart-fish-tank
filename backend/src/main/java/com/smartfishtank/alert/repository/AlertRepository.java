@@ -23,18 +23,18 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
     /**
      * 그래프 AI 요약이 <b>원인을 물어도 되는지</b> 판단할 근거 (S15P11E205-251).
      *
-     * <h2>왜 이 조회가 필요한가</h2>
+     * <h4>왜 이 조회가 필요한가</h4>
      *
      * 알림이 없는 구간에 원인을 물으면 모델은 <b>없는 이상을 만들어낸다</b>
      * ({@code GraphContext.AlertNote} javadoc). 그래서 지시문에 원인 항목을 넣을지 말지를
      * 이 결과의 <b>빈 여부</b>로 정한다. 실제 근거로도 그대로 쓰인다.
      *
-     * <h2>🔴 {@code sensorType} 은 {@code notification.entity} 쪽이다</h2>
+     * <h4>🔴 {@code sensorType} 은 {@code notification.entity} 쪽이다</h4>
      *
      * {@code alert.sensor_type} 이 6값({@code SALINITY} 포함)이라 {@code sensor.entity} 쪽(5값)을
      * 쓰면 <b>컴파일은 통과하고 의미만 조용히 틀린다.</b> {@link Alert} 클래스 javadoc 참조.
      *
-     * <h2>🔴 건수로 자르지 않는다 — 시간 창이 유일한 경계다</h2>
+     * <h4>🔴 건수로 자르지 않는다 — 시간 창이 유일한 경계다</h4>
      *
      * 처음에는 최신 5건만 가져왔다. 그 상한이 위험한 이유는 <b>버려지는 쪽이 하필
      * "언제 나빠지기 시작했나"</b> 라는 것이다. 흐름을 설명하려면 그게 가장 필요한 정보다.
@@ -54,7 +54,7 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
      * 3건이면 그 3건을 그대로 보여주고, 50건이면 "50회 중 위험 20회" 로 접는다.
      * 접는 책임이 조회가 아니라 조립에 있어야 정확한 횟수를 말할 수 있다.
      *
-     * <h2>{@code Top200} 은 안전망이다</h2>
+     * <h4>{@code Top200} 은 안전망이다</h4>
      *
      * 정상 동작에서 닿을 값이 아니다. 이 상한이 있는 이유는 센서가 임계 위에서 초 단위로
      * 요동칠 때 한 요청이 수천 행을 읽는 것을 막기 위해서다.
@@ -74,7 +74,7 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
     /**
      * 최근 24시간 <b>급여 기록</b> (S15P11E205-274).
      *
-     * <h2>🔴 급여 이력의 정본이 이 테이블이다 — {@code actuator_event} 를 보지 마라</h2>
+     * <h4>🔴 급여 이력의 정본이 이 테이블이다 — {@code actuator_event} 를 보지 마라</h4>
      *
      * {@code actuator_event} 는 스키마에 남아 있지만 <b>아무도 쓰지 않는다.</b>
      * 2026-08-04 "급여 이력이 필요 없다" 결정으로 기록 경로가 제거됐다
@@ -96,13 +96,13 @@ public interface AlertRepository extends JpaRepository<Alert, Long> {
      * 그래서 조립부는 <b>기록이 있을 때만</b> 절을 만들고, 없을 때 "급여하지 않았다" 고
      * 적지 않는다.
      *
-     * <h2>{@code sensorType} 조건을 쓸 수 없다</h2>
+     * <h4>{@code sensorType} 조건을 쓸 수 없다</h4>
      *
      * 급여 알림은 센서에서 나온 것이 아니라 {@code sensor_type} 이 {@code NULL} 이다
      * ({@code Alert.feeding} 이 {@code null} 을 넣는다). 그래서 위의 조회에 걸리지 않고
      * {@code alert_type} 으로 따로 찾아야 한다.
      *
-     * <h2>{@code Top50} 인 이유</h2>
+     * <h4>{@code Top50} 인 이유</h4>
      *
      * 급여는 사람이 누르거나 예약이 돌 때만 생긴다 — 하루 수십 건이 될 수 없는 사건이라
      * 전이 알림과 달리 상한이 넉넉하다. 이 상한에 닿는다면 그 자체가 이상 신호다

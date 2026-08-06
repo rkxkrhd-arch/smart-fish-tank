@@ -117,7 +117,7 @@ public class LlmAnswerParser {
     /**
      * 합사 해설 응답을 읽는다. 필드는 {@code explanation} 이다.
      *
-     * <h2>왜 {@link #parseSummary} 를 재사용하지 않는가</h2>
+     * <h4>왜 {@link #parseSummary} 를 재사용하지 않는가</h4>
      *
      * 필드 이름이 다르기 때문이고, 그것이 <b>이 클래스가 지시문마다 메서드를 나누는 이유</b>다
      * ({@link com.smartfishtank.ai.llm.LlmClient} javadoc). 필드명을 인자로 받는 범용 메서드

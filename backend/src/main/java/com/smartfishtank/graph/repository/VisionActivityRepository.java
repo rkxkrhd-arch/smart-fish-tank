@@ -220,7 +220,7 @@ public class VisionActivityRepository {
     /**
      * <b>행동 판정별 체류 시간</b>. 사용자가 말하는 활동량의 "정상 · 주의 · 위험" 축이다.
      *
-     * <h2>🔴 이 값을 {@code activity_level} 로 계산하지 않는다</h2>
+     * <h4>🔴 이 값을 {@code activity_level} 로 계산하지 않는다</h4>
      *
      * {@code abnormal_behavior} 를 그대로 그룹핑한다. {@code BehaviorLevel} javadoc 이
      * 못 박은 규칙이다 — <b>판정 주체는 Jetson</b>이고 기준선("이 어항의 평소")이 그 안에 있어

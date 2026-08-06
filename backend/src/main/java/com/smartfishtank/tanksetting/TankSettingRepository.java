@@ -84,7 +84,7 @@ public class TankSettingRepository {
      * ({@link ControlConfigMessage} javadoc). 급여가 끼면 메시지 전체가 거부된다.
      * 급여 예약은 {@code config/feeder/schedules} 로 따로 나간다.
      *
-     * <h2>옛 컬럼 2개는 {@code V20260805_252} 에서 DROP 했다 (S15P11E205-252, 2단계)</h2>
+     * <h4>옛 컬럼 2개는 {@code V20260805_252} 에서 DROP 했다 (S15P11E205-252, 2단계)</h4>
      *
      * <p>{@code S15P11E205-249} 가 {@code auto_control_ph}·{@code auto_control_ammonia} 를
      * {@code auto_control_ph_ammonia} 하나로 합친 뒤, <b>배포 롤백 대비로</b> 옛 컬럼에도

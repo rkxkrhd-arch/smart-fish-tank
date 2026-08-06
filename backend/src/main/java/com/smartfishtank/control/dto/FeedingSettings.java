@@ -36,7 +36,7 @@ public record FeedingSettings(LocalTime feedTime, BigDecimal amountG, boolean ac
     /**
      * 기기에 내려보낼 값이 갖춰졌는가 — <b>시각과 급여량이 둘 다 있는가</b>.
      *
-     * <h2>🔴 {@code active} 를 보지 않는다 (S15P11E205-257)</h2>
+     * <h4>🔴 {@code active} 를 보지 않는다 (S15P11E205-257)</h4>
      *
      * <p>이전에는 {@code active &&} 가 앞에 붙어 있었고, 그래서 자동 급여를 끄면
      * {@code config/feeder/schedules} 에 <b>빈 배열</b>이 발행됐다. 계약서 99-100행이

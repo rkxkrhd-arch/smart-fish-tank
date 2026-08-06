@@ -162,7 +162,7 @@ public class AlertPipeline {
     /**
      * 이 센서로 알림을 내보내는가.
      *
-     * <h2>🔴 수위는 알리지 않는다 (S15P11E205-271 · 사용자 결정 2026-08-05)</h2>
+     * <h4>🔴 수위는 알리지 않는다 (S15P11E205-271 · 사용자 결정 2026-08-05)</h4>
      *
      * <p>수위와 염도는 <b>같은 사건의 원인과 결과</b>다. 염도가 수위에서 역산한 파생값이라
      * ({@code SalinityCalculator}) 두 등급이 정의상 항상 함께 움직이고, 그래서 물이 한 번
@@ -315,7 +315,7 @@ public class AlertPipeline {
      *
      * <p>정상일 때는 부르지 않는다. 그러면 "정상입니다" 가 10분마다 오게 된다.
      *
-     * <h2>여기서는 {@code alert} 행을 만들지 않는다 — 대신 직전 행의 id 를 재사용한다</h2>
+     * <h4>여기서는 {@code alert} 행을 만들지 않는다 — 대신 직전 행의 id 를 재사용한다</h4>
      *
      * {@code alert} 행은 <b>전이의 기록</b>이다. 지속 알림마다 행을 만들면 5초 주기라
      * 행이 폭증하고, 같은 사건이 목록에 여러 줄로 보여 <b>사용자가 상황이 악화된 것으로
@@ -328,13 +328,13 @@ public class AlertPipeline {
      * <p>상태가 없거나 Redis 를 못 읽었으면 id 도 없다. 그때는 {@code alertId} 없이 보낸다
      * ({@code AlertNotifier} 가 {@code null} 키를 생략한다).
      *
-     * <h2>다만 상태의 TTL 은 여기서 민다</h2>
+     * <h4>다만 상태의 TTL 은 여기서 민다</h4>
      *
      * 그러지 않으면 위 문장이 <b>1시간을 넘기는 순간 거짓이 된다</b> — 키가 만료돼 다음 샘플이
      * 최초 발생으로 오판되고, 행이 하나 더 생겨 목록에 같은 사건이 두 줄로 보인다.
      * {@code JudgeStateStore#touch} 참고. (S15P11E205-189, 2026-08-01 실증)
      *
-     * <h2>{@code last_alert_at} 은 건드리지 않는다</h2>
+     * <h4>{@code last_alert_at} 은 건드리지 않는다</h4>
      *
      * 갱신하려면 <b>실제로 발송됐는지</b>를 알아야 하는데 {@code notifyTankMembers} 가
      * {@code void} 라 알 수 없다. 발송 여부와 무관하게 갱신하면 5초마다 UPDATE 가 나가고
@@ -554,7 +554,7 @@ public class AlertPipeline {
      * <p>공통 필드({@code type}·{@code tankId}·{@code severity}·{@code alertId}·
      * {@code sensorType}·{@code measuredAt})는 {@code AlertNotifier} 가 채운다. 여기서 넣지 않는다.
      *
-     * <h2>{@code unit} 은 표시용 기호다 — {@code "C"} 가 아니라 {@code "℃"}</h2>
+     * <h4>{@code unit} 은 표시용 기호다 — {@code "C"} 가 아니라 {@code "℃"}</h4>
      *
      * payload 는 <b>표시 계약</b>이다. FE 가 목록에 그대로 붙이므로 사람이 읽는 기호를 보낸다.
      * {@code sensor_reading.unit}({@code "C"})은 저장용 기계값이라 여기 쓰지 않는다.
@@ -563,12 +563,12 @@ public class AlertPipeline {
      * <p>⚠️ pH·암모니아의 {@code unitSymbol()} 은 <b>빈 문자열</b>이다 — 단위가 없는 값이라서다.
      * 키를 지우지 않고 빈 문자열 그대로 보낸다. 키가 있다 없다 하면 FE 가 그것부터 분기해야 한다.
      *
-     * <h2>{@code direction} 은 {@code UP}/{@code DOWN} 이다</h2>
+     * <h4>{@code direction} 은 {@code UP}/{@code DOWN} 이다</h4>
      *
      * 내부 어휘 {@code ABOVE}/{@code BELOW} 를 그대로 내보내지 않는다. 계약을 구현 어휘에
      * 묶으면 내부 이름을 바꾸는 순간 앱의 분기가 조용히 실패한다.
      *
-     * <h2>암모니아에는 {@code value}·{@code unit} 을 넣지 않는다</h2>
+     * <h4>암모니아에는 {@code value}·{@code unit} 을 넣지 않는다</h4>
      *
      * {@code sensor_reading} 의 암모니아 값은 서수(0~3)이고 단위는 {@code "LEVEL"} 이다.
      * 그대로 실으면 FE 는 {@code value=2 · unit=LEVEL} 을 받는다 — 화면에 띄울 숫자가 아니다.

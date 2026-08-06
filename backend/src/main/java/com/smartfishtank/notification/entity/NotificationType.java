@@ -47,7 +47,7 @@ public enum NotificationType {
     /**
      * 기기 연결 복구. {@code 오프라인 → 온라인} 전이에 <b>1회</b>만 나간다({@code S15P11E205-230}).
      *
-     * <h2>🔴 왜 {@link #DEVICE_OFFLINE} 을 재사용하지 않고 값을 하나 더 만들었나</h2>
+     * <h4>🔴 왜 {@link #DEVICE_OFFLINE} 을 재사용하지 않고 값을 하나 더 만들었나</h4>
      *
      * 억제기 키가 {@code (tankId, type, sensorType)} 이라 <b>같은 타입을 쓰면 끊김과 복구가
      * 60분 창을 공유한다.</b> 그러면 둘 중 하나가 반드시 망가진다.
@@ -110,7 +110,7 @@ public enum NotificationType {
     /**
      * AI 비전이 본 이상 행동이 해소됐다. {@code 이상 → 정상} 전이에 <b>1회</b>만 나간다.
      *
-     * <h2>🔴 왜 {@link #BEHAVIOR_ABNORMAL} 을 재사용하지 않나</h2>
+     * <h4>🔴 왜 {@link #BEHAVIOR_ABNORMAL} 을 재사용하지 않나</h4>
      *
      * {@link #DEVICE_ONLINE} 이 값을 따로 가진 이유와 같다 — 억제기 키가
      * {@code (tankId, type, sensorType)} 이라 <b>같은 타입이면 이상과 해소가 창을 공유</b>한다.

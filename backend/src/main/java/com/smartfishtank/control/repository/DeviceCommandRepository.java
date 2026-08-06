@@ -34,7 +34,7 @@ public interface DeviceCommandRepository extends JpaRepository<DeviceCommand, Lo
      * 기기가 보내 온 <b>실행 결과</b>를 명령에 기록한다({@code S15P11E205-271}).
      * 앱의 급여 모달이 이 값을 폴링한다.
      *
-     * <h2>🔴 {@code execution_result IS NULL} 조건이 중복 배달을 막는다</h2>
+     * <h4>🔴 {@code execution_result IS NULL} 조건이 중복 배달을 막는다</h4>
      *
      * <p>{@code commands/result} 는 QoS 1 이라 <b>같은 결과가 두 번 도착할 수 있다.</b>
      * 조건이 없으면 두 번째 배달이 같은 행을 다시 쓰고, 호출자가 그걸 새 사건으로 보고

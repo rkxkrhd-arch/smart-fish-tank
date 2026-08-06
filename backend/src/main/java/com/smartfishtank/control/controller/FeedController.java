@@ -70,7 +70,7 @@ public class FeedController {
      * 급여 명령 1건의 현재 상태 — {@code GET /feed/commands/{commandId}}
      * ({@code S15P11E205-271}). <b>급여 버튼을 누른 모달이 이걸 폴링한다.</b>
      *
-     * <h2>왜 폴링인가</h2>
+     * <h4>왜 폴링인가</h4>
      *
      * <p>실행 결과는 기기가 <b>몇 초 뒤</b> {@code commands/result} 로 알려 준다. 그때까지
      * {@code POST /feed} 를 붙잡아 두면(롱폴링) 기기가 꺼져 있을 때 요청이 통째로 매달리고,

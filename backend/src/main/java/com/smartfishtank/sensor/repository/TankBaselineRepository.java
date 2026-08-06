@@ -84,7 +84,7 @@ public class TankBaselineRepository {
     /**
      * 사용자가 비중계로 읽은 <b>SG</b> 를 받아 <b>ppt</b> 로 저장한다. 행이 없으면 만든다.
      *
-     * <h2>🔴 SG → ppt 변환은 이 메서드 하나뿐이다</h2>
+     * <h4>🔴 SG → ppt 변환은 이 메서드 하나뿐이다</h4>
      *
      * <p>온보딩({@code OnboardingService})과 염도 수정 API 가 <b>둘 다 이것을 부른다.</b>
      * 두 곳에서 각자 {@link SalinityUnits#toPpt} 를 부르면 한쪽을 고칠 때 다른 쪽이 남고,
@@ -110,14 +110,14 @@ public class TankBaselineRepository {
      * <p>{@code V20260804_248} 이 이전 데이터를 한 번 환산했다. 이 메서드와 그 마이그레이션이
      * 같은 앵커({@link SalinityUnits} 의 네 상수)를 쓴다.
      *
-     * <h2>어느 어항에 쓰는가 — 센서 어항이어야 한다</h2>
+     * <h4>어느 어항에 쓰는가 — 센서 어항이어야 한다</h4>
      *
      * <p>{@code TelemetryService} 가 {@code DEMO_TANK_ID}(=1) 의 기준값만 읽는다.
      * 사용자마다 만들어지는 개인 어항({@code myTankId})에 쓰면 <b>저장은 성공하지만
      * 아무도 읽지 않는다</b> — 실제로 그 사고가 있었고 {@code V20260804_248} 이
      * tank 1 에 상수를 박아 임시로 메웠다. 호출자가 센서 어항 번호를 넘길 책임을 진다.
      *
-     * <h2>{@code baseline_at} 을 함께 갱신한다</h2>
+     * <h4>{@code baseline_at} 을 함께 갱신한다</h4>
      *
      * <p>과거에 저장된 {@code SALINITY} 행들은 <b>옛 기준값</b>으로 계산된 것이고
      * 다시 계산하지 않는다(그 시점의 사실이다). {@code baseline_at} 이 "언제부터 새 기준인지" 를
@@ -167,7 +167,7 @@ public class TankBaselineRepository {
      * <p>{@link #findBaselineSalinityPpt} 를 대신한다 — 기준값을 읽어 매번 곱셈하던 자리에
      * 이미 곱해 둔 값을 읽는다. 결과는 같고 계산이 일어나는 지점이 달라진다.
      *
-     * <h2>🔴 여기서 다시 계산하지 않는다</h2>
+     * <h4>🔴 여기서 다시 계산하지 않는다</h4>
      *
      * <p>컬럼이 비어 있으면 {@link Optional#empty()} 를 돌려주고 호출자가 SALINITY 행을
      * 건너뛴다. 읽는 김에 계산해 채우면 <b>저장된 값과 계산된 값 두 경로가 생기고</b>,
