@@ -36,10 +36,17 @@ export function NumberInputModal(props: {
   title: string;
   /** 입력칸 아래 회색 안내(허용 범위 등). */
   hint?: string;
-  /** 숫자 뒤에 붙는 단위(g·SG). */
+  /** 숫자 뒤에 붙는 단위(개·SG). */
   unit: string;
   value: string;
   maxLength: number;
+  /**
+   * 소수점이 필요한 값인가. 기본값은 정수만 받는 `number-pad` 다.
+   *
+   * 🔴 키보드는 `validate` 와 **짝이 맞아야 한다.** 정수만 통과시키는 칸에 소수점 키를
+   *    띄우면 사용자는 찍을 수 있는 점을 찍고 나서야 빨간 글씨로 거절당한다.
+   */
+  decimal?: boolean;
   /** 통과면 `null`, 아니면 화면에 그대로 보여줄 문구. */
   validate: (text: string) => string | null;
   onConfirm: (text: string) => void;
@@ -64,6 +71,7 @@ function NumberInputSheet({
   unit,
   value,
   maxLength,
+  decimal = false,
   validate,
   onConfirm,
   onClose,
@@ -73,6 +81,7 @@ function NumberInputSheet({
   unit: string;
   value: string;
   maxLength: number;
+  decimal?: boolean;
   validate: (text: string) => string | null;
   onConfirm: (text: string) => void;
   onClose: () => void;
@@ -97,12 +106,19 @@ function NumberInputSheet({
   return (
     <Pressable style={styles.backdrop} onPress={onClose}>
       <Pressable
-        // 🔴 키보드가 떠 있으면 그 높이만큼, 아니면 시스템 바 높이만큼 띄운다.
-        //    안드로이드의 키보드 높이는 내비게이션 바까지 포함한 값이라 둘을 더하면
-        //    시트가 필요 이상으로 붕 뜬다.
+        // 🔴 키보드 높이에 **시스템 바 높이를 더한다**(S15P11E205-276).
+        //
+        //    예전에는 `keyboard > 0 ? keyboard : insets.bottom` 이었다 — 안드로이드의
+        //    키보드 높이가 내비게이션 바를 포함한 값이라고 봤기 때문이다. 실기기
+        //    (SM-G973N, `edgeToEdgeEnabled=true`)에서는 **포함하지 않는다.** 그래서
+        //    시트가 내비 바 높이만큼 덜 올라가고, 그 높이에 걸쳐 있던 취소·확인 버튼이
+        //    키보드에 잘렸다.
+        //
+        //    엣지 투 엣지에서는 창이 내비 바 뒤까지 그려지므로 IME 인셋과 내비 바 인셋이
+        //    **각각 따로** 온다. 둘 다 피해야 버튼이 온전히 보인다.
         style={[
           styles.sheet,
-          { paddingBottom: (keyboard > 0 ? keyboard : insets.bottom) + 16 },
+          { paddingBottom: keyboard + insets.bottom + 16 },
         ]}
         onPress={(e) => e.stopPropagation()}
       >
@@ -112,7 +128,7 @@ function NumberInputSheet({
           <TextInput
             style={styles.input}
             value={draft}
-            keyboardType="decimal-pad"
+            keyboardType={decimal ? "decimal-pad" : "number-pad"}
             maxLength={maxLength}
             // 시트를 연 목적이 입력이라 바로 칠 수 있게 한다.
             autoFocus
@@ -239,7 +255,7 @@ const styles = StyleSheet.create({
     fontSize: 14,
     fontFamily: "Pretendard-SemiBold",
     color: colors.textMuted,
-    // 단위 자리를 고정한다. 없으면 g 과 SG 에서 숫자의 가운데가 서로 다른 데 놓인다.
+    // 단위 자리를 고정한다. 없으면 개 와 SG 에서 숫자의 가운데가 서로 다른 데 놓인다.
     minWidth: 28,
   },
 

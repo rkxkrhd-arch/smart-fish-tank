@@ -270,6 +270,8 @@ export default function ManualControlScreen() {
         hint={`비중(SG) ${SALINITY_SG_MIN} ~ ${SALINITY_SG_MAX}. 비중계로 잰 값을 그대로 입력해주세요.`}
         unit="SG"
         value={salinity}
+        // 비중은 소수점이 있어야 한다(1.023). 급여량과 달리 정수 키보드면 칠 수가 없다.
+        decimal
         // 서버가 SG 를 소수 다섯 자리까지 돌려준다("1.02456"). 6 이면 그 값이 잘린다.
         maxLength={7}
         validate={(text) =>
