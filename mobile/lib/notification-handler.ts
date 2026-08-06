@@ -70,20 +70,14 @@ export function useNotificationRouting() {
     if (handled.current === id) return;
     handled.current = id;
 
-    const data = response.notification.request.content.data as
-      | Record<string, string>
-      | undefined;
-
-    const alertId = data?.alertId;
-    const type = data?.type;
-
-    // 이상 행동만 상세 화면이 있다. 나머지는 목록으로 보낸다.
-    // 알림 상세 API가 나오면 전 타입을 상세로 보내도록 바꾼다.
-    if (type === "BEHAVIOR" && alertId) {
-      router.push(`/notifications/${alertId}`);
-      return;
-    }
-
+    // 🔴 종류를 가리지 않고 목록으로 보낸다.
+    //
+    //    예전에는 `BEHAVIOR` 만 `/notifications/{alertId}` 상세로 보냈다. 그 화면을
+    //    지우면서(S15P11E205-284) 이 분기를 같이 지웠다 — 남겨두면 **없는 라우트로
+    //    푸시를 보내게 된다.** 화면이 사라진 것보다 그쪽이 훨씬 나쁘다.
+    //
+    //    payload 의 `alertId` 는 여전히 온다. 목록은 어항 단위로 조회하므로 지금은
+    //    쓰지 않지만, 계약을 FE 사정으로 줄일 이유가 없어 백엔드는 그대로 둔다.
     router.push("/notifications");
   }, [response, entry, router]);
 }

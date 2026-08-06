@@ -6,9 +6,17 @@ import { colors } from "@/constants/theme";
 import { stageStyle, typeIcon } from "@/constants/alert-stage";
 import { Alert } from "@/lib/api/alerts";
 
-/** 이상 행동만 상세 화면이 있다. 나머지는 목록에서 끝난다. */
-const DETAIL_TYPE = "BEHAVIOR";
-
+/**
+ * 알림 카드.
+ *
+ * 🔴 **상세 화면이 없다.** 모든 알림이 목록에서 끝난다 — 카드를 눌러도 읽음 처리만
+ *    하고 어디로도 가지 않는다(S15P11E205-284).
+ *
+ *    예전에는 `BEHAVIOR` 만 상세로 보내면서 오른쪽에 `chevron-forward` 화살표를
+ *    그렸다. 그 상세 화면은 본문이 목업이었고 실제 API 가 붙은 적이 없다.
+ *    화살표만 남기면 **누르면 뭔가 나온다고 말해놓고 아무 일도 안 일어난다** —
+ *    없는 기능을 있는 것처럼 보이게 하는 쪽이 아예 없는 것보다 나쁘다.
+ */
 export function NotificationCard({
   item,
   onPress,
@@ -19,7 +27,6 @@ export function NotificationCard({
   /** 없으면 삭제 버튼을 그리지 않는다. */
   onDelete?: () => void;
 }) {
-  const navigable = item.type === DETAIL_TYPE;
   const style = stageStyle(item.stage);
 
   // 읽은 알림은 색을 뺀다. 단계 색을 그대로 두면 읽어도 빨간 테두리라 목록이 시끄럽다.
@@ -45,10 +52,6 @@ export function NotificationCard({
         <Text style={styles.desc}>{item.body}</Text>
         <Text style={styles.time}>{formatTime(item.triggeredAt)}</Text>
       </View>
-
-      {navigable && (
-        <Ionicons name="chevron-forward" size={18} color={colors.textMuted} />
-      )}
 
       {onDelete && (
         <TouchableOpacity
