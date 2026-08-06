@@ -49,8 +49,13 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <h2>환산은 하지 않는다</h2>
  *
- * <p>그램을 그대로 보낸다. 초로 바꾸는 것은 기기 몫이다(계약서 56행) —
+ * <p>저장된 값을 그대로 보낸다. 초로 바꾸는 것은 기기 몫이다(계약서 56행) —
  * 그래서 {@code FeedAmountConverter} 와 {@code actuator.feed_g_per_sec} 이 사라졌다.
+ *
+ * <p>🔴 <b>단위는 개수다</b>(S15P11E205-282). MQTT 키가 {@code targetPellets} 로 바뀌었지만
+ * 여기서 읽는 {@code FeedingSettings.amountG()} 와 DB 컬럼 {@code feed_amount_g} 는
+ * 그램 시절 이름 그대로다 — 펌웨어가 보지 않는 이름이라 두었다.
+ * 이름만 보고 그램 환산을 넣지 마라.
  */
 @Service
 @RequiredArgsConstructor
@@ -146,7 +151,7 @@ public class FeedingSchedulePublisher {
                     new FeederSchedulesMessage(configVersion, items));
             // retain=true — 기기가 오프라인이었어도 재접속 시 최신 목록을 받는다.
             mqttClientManager.publish(MqttTopics.feederSchedules(), json, true);
-            log.info("[feeder] 예약 발행 tankId={} configVersion={} time={} targetGrams={}",
+            log.info("[feeder] 예약 발행 tankId={} configVersion={} time={} targetPellets={}",
                     tankId, configVersion, settings.feedTime(), settings.amountG());
         } catch (JsonProcessingException e) {
             log.error("[feeder] 예약 직렬화 실패 tankId={}", tankId, e);

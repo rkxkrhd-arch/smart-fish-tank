@@ -125,7 +125,7 @@ class FeederCommandServiceTest {
     }
 
     @Test
-    @DisplayName("🔴 계약서가 금지한 필드를 보내지 않는다 — targetGrams·durationSec·type")
+    @DisplayName("🔴 계약서가 금지한 필드를 보내지 않는다 — targetPellets·durationSec·type")
     void commandOmitsForbiddenFields() throws Exception {
         givenSavedAmount("0.50");
 
@@ -133,6 +133,8 @@ class FeederCommandServiceTest {
 
         String json = capturedCommand();
         // 계약서 131-139행. 급여량이 두 곳(명령·저장값)에서 오면 어느 쪽이 이기는지 알 수 없다.
+        // 옛 이름도 계속 막는다 — 되살아나면 급여량이 두 곳에서 오게 된다.
+        assertThat(json).doesNotContain("targetPellets");
         assertThat(json).doesNotContain("targetGrams");
         assertThat(json).doesNotContain("amountGrams");
         assertThat(json).doesNotContain("durationSec");

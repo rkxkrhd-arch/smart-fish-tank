@@ -86,15 +86,17 @@ class FeedingSchedulePublisherTest {
     // =====================================================================
 
     @Test
-    @DisplayName("예약은 time·targetGrams 두 필드만 보낸다 — 그램을 초로 환산하지 않는다")
-    void schedulePayloadCarriesGrams() throws Exception {
+    @DisplayName("예약은 time·targetPellets 두 필드만 보낸다 — 환산하지 않는다")
+    void schedulePayloadCarriesPellets() throws Exception {
         given(ACTIVE);
 
         publisher.publishAll(TANK_ID);
 
         String json = captured(MqttTopics.feederSchedules());
         assertThat(json).contains("\"time\":\"18:00\"");
-        assertThat(json).contains("\"targetGrams\":0.50");
+        assertThat(json).contains("\"targetPellets\":0.50");
+        // 옛 키가 남아 있으면 펌웨어가 목록 전체를 거부한다(S15P11E205-282).
+        assertThat(json).doesNotContain("targetGrams");
 
         // 🔴 환산은 기기 몫이다(계약서 56행). durationSec 이 남아 있으면
         //    백엔드가 다시 환산 책임을 가진다는 뜻이고, 그러면 양쪽이 모두 보정해
@@ -143,7 +145,7 @@ class FeedingSchedulePublisherTest {
         String json = captured(MqttTopics.feederSchedules());
         // 계약서 99-100행 — schedules:[] 는 기기에 저장된 급여량까지 지운다.
         // 수동 급여 명령에는 급여량이 실리지 않으므로(계약서 129행) 그러면 수동 급여도 못 한다.
-        assertThat(json).contains("\"targetGrams\":0.30");
+        assertThat(json).contains("\"targetPellets\":0.30");
         assertThat(json).doesNotContain("\"schedules\":[]");
     }
 
