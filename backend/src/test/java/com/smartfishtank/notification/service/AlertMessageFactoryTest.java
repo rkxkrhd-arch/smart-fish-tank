@@ -97,7 +97,7 @@ class AlertMessageFactoryTest {
                     SensorType.WATER_LEVEL, AlertStage.CAUTION, Direction.BELOW, null, null, null);
             AlertMessage 염도 = AlertMessageFactory.entered(
                     SensorType.SALINITY, AlertStage.CAUTION, Direction.ABOVE,
-                    new BigDecimal("35.3853"), null, null);
+                    new BigDecimal("37.3154"), null, null);
 
             assertThat(수위.title()).isEqualTo("수위 하락 주의");
             assertThat(염도.title()).isEqualTo("염도 상승 주의");

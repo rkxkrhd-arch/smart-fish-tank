@@ -289,7 +289,7 @@ class AlertPipelineWaterLevelTest {
     @Test
     @DisplayName("🔴 염도 등급은 도감이 아니라 접점 조합에서 온다 — 도감으로 재면 주의가 위험이 된다")
     void salinityGradeComesFromContactsNotSpecies() {
-        // 주의 등급의 염도는 35.3853 ppt 다. 도감(26.60~33.20 · 여유폭 2.0 → 상한 35.20)으로
+        // 주의 등급의 염도는 37.3154 ppt 다. 도감(26.60~33.20 · 여유폭 2.0 → 상한 35.20)으로
         // 재면 DANGER 가 나온다 — 물이 조금 줄었을 뿐인데 "위험" 이 뜬다.
         sample(TankLevelState.CAUTION);
 
@@ -317,7 +317,7 @@ class AlertPipelineWaterLevelTest {
         ArgumentCaptor<Alert> captor = ArgumentCaptor.forClass(Alert.class);
         verify(alertRecorder, atLeastOnce()).record(captor.capture(), any());
 
-        assertThat(captor.getValue().getMeasuredValue()).isEqualByComparingTo("42.0200");
+        assertThat(captor.getValue().getMeasuredValue()).isEqualByComparingTo("41.2205");
     }
 
     @Test

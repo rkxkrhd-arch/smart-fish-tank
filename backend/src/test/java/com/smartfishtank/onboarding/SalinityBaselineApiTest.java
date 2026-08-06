@@ -147,7 +147,7 @@ class SalinityBaselineApiTest extends OnboardingTestSupport {
      * telemetry 가 끼어들어 새 기준값 + 옛 3값 조합으로 SALINITY 행이 하나 만들어진다.
      */
     @Test
-    @DisplayName("🔴 저장하면 등급별 3값이 함께 채워진다 — 30.5600 · 35.3853 · 42.0200")
+    @DisplayName("🔴 저장하면 등급별 3값이 함께 채워진다 — 30.5600 · 37.3154 · 41.2205")
     void gradesAreStoredWithBaseline() throws Exception {
         putSalinity("""
                 {"sg": 1.023}
@@ -155,8 +155,8 @@ class SalinityBaselineApiTest extends OnboardingTestSupport {
 
         BigDecimal[] grades = storedGrades();
         assertThat(grades[0]).as("정상 — 기준 그대로").isEqualByComparingTo("30.5600");
-        assertThat(grades[1]).as("주의 — × 16.5/14.25").isEqualByComparingTo("35.3853");
-        assertThat(grades[2]).as("위험 — × 16.5/12.0").isEqualByComparingTo("42.0200");
+        assertThat(grades[1]).as("주의 — × 29.0/23.75").isEqualByComparingTo("37.3154");
+        assertThat(grades[2]).as("위험 — × 29.0/21.5").isEqualByComparingTo("41.2205");
     }
 
     /**
@@ -178,8 +178,8 @@ class SalinityBaselineApiTest extends OnboardingTestSupport {
 
         BigDecimal[] grades = storedGrades();
         assertThat(grades[0]).as("정상이 새 기준을 따라야 한다").isEqualByComparingTo("33.2000");
-        assertThat(grades[2]).as("위험도 함께 — 33.20 × 16.5/12.0")
-                .isEqualByComparingTo("45.6500");
+        assertThat(grades[2]).as("위험도 함께 — 33.20 × 29.0/21.5")
+                .isEqualByComparingTo("44.7814");
     }
 
     @Test

@@ -27,32 +27,37 @@ class SalinityGradesTest {
     class 계산 {
 
         /**
-         * 🔴 이 세 숫자가 이 티켓의 계약이다. 접점 높이(12.0 · 16.5)에서 나온다.
+         * 🔴 이 세 숫자가 이 티켓의 계약이다 (S15P11E205-277 · 2026-08-06 HW 실측).
+         * 접점 높이(21.5 · 26.0)와 baseline 수위(29.0)에서 나온다.
          *
          * <pre>
-         * NORMAL   30.56 × 16.5 / 16.50 = 30.5600
-         * CAUTION  30.56 × 16.5 / 14.25 = 35.3853
-         * DANGER   30.56 × 16.5 / 12.00 = 42.0200
+         * NORMAL   30.56 × 29.0 / 29.00 = 30.5600
+         * CAUTION  30.56 × 29.0 / 23.75 = 37.3154
+         * DANGER   30.56 × 29.0 / 21.50 = 41.2205
          * </pre>
          *
-         * <p>⚠️ HW 실측이 오면 {@link WaterLevelGeometry} 의 세 상수가 바뀌고
-         * <b>이 기대값도 함께 바뀐다.</b> 그때는 이 테스트를 고치는 것이 맞다 —
-         * 다만 {@code V20260808_271} 의 백필 UPDATE 도 같이 고쳐야 한다는 신호이기도 하다.
+         * <p>⚠️ 상수가 또 바뀌면 이 기대값도 함께 바뀐다. 그때 <b>백필 마이그레이션을 만들지
+         * 마라</b> — 배포 후 기준 염도를 다시 PUT 하면 {@code upsertBaselineFromSg} 가 새 상수로
+         * 재계산한다({@link SalinityGrades} 참조).
          */
         @Test
-        @DisplayName("기준 30.5600 ppt → 30.5600 · 35.3853 · 42.0200")
+        @DisplayName("기준 30.5600 ppt → 30.5600 · 37.3154 · 41.2205")
         void 기준값에서_세_값이_나온다() {
             SalinityGrades grades = SalinityGrades.of(BASELINE).orElseThrow();
 
             assertThat(grades.normal()).isEqualByComparingTo("30.5600");
-            assertThat(grades.caution()).isEqualByComparingTo("35.3853");
-            assertThat(grades.danger()).isEqualByComparingTo("42.0200");
+            assertThat(grades.caution()).isEqualByComparingTo("37.3154");
+            assertThat(grades.danger()).isEqualByComparingTo("41.2205");
         }
 
         /**
-         * 🔴 이 계층이 지켜야 하는 계약이다 — {@code BASELINE_LEVEL_CM} 이 위 접점과 같아서
-         * 성립한다. 둘이 갈라지면 "정상인데 염도는 기준과 다르다" 가 되고, 방향이 뒤집힌 채로
-         * 배포됐던 2026-08-05 이전 상태가 바로 그것이었다.
+         * 🔴 이 계층이 지켜야 하는 계약이다 — {@code NORMAL} 의 대표 높이가 {@code h0} 라서
+         * 성립한다({@code WaterLevelGeometry.representativeHeightCm} 의 A안).
+         *
+         * <p>⚠️ 2026-08-06 실측 전에는 {@code BASELINE_LEVEL_CM} 이 위 접점과 <b>같아서</b>
+         * 성립했다. 실측으로 baseline 이 3.0cm 더 높다는 것이 확인돼 그 불변식은 깨졌지만,
+         * 계약은 대표 높이 선택으로 옮겨가 그대로 지켜진다. <b>두 상수를 다시 같게 맞춰서
+         * 이 테스트를 통과시키지 마라.</b>
          */
         @Test
         @DisplayName("🔴 정상 등급의 염도는 정확히 기준 염도다")

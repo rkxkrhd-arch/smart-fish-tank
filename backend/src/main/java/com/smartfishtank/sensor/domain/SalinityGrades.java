@@ -14,8 +14,8 @@ import java.util.Optional;
  *
  * <pre>
  * NORMAL   두 접점 모두 잠김      × 1.0000   = 기준 염도 그대로
- * CAUTION  위 접점만 노출         × 1.1579
- * DANGER   아래 접점도 노출       × 1.3750
+ * CAUTION  위 접점만 노출         × 1.2211
+ * DANGER   아래 접점도 노출       × 1.3488
  * </pre>
  *
  * <p>배수는 {@link WaterLevelGeometry} 의 접점 높이에서 나온다. 여기에 숫자를 박지 않고
@@ -31,9 +31,18 @@ import java.util.Optional;
  * 갱신을 빠뜨릴 자리가 없다.
  *
  * <p>⚠️ 남는 위험은 하나다 — {@link WaterLevelGeometry} 의 높이 상수가 바뀌면
- * <b>이미 저장된 3값이 낡는다.</b> 그때는 전 어항을 다시 백필해야 한다
- * ({@code V20260808_271} 의 UPDATE 문을 새 배수로 다시 실행). 이 비용을 감수하고
- * 컬럼으로 가기로 한 것이 2026-08-05 결정이다.
+ * <b>이미 저장된 3값이 낡는다.</b> 이 비용을 감수하고 컬럼으로 가기로 한 것이 2026-08-05 결정이다.
+ *
+ * <p>🔴 <b>그때 백필 마이그레이션을 쓰지 마라 — 순서로 해결한다.</b> {@code upsertBaselineFromSg}
+ * 가 저장 시점에 상수로 3값을 <b>다시 계산</b>하므로, 상수를 바꿔 배포한 뒤 기준 염도를 다시
+ * PUT 하면 새 상수로 굳는다.
+ *
+ * <pre>
+ * ✅ 상수 교체 → 배포 → 기준 염도 PUT   3값이 자동으로 새 상수로 계산된다
+ * ❌ 기준 염도 PUT → 상수 교체          낡은 상수로 굳는다 → 그제서야 백필이 필요해진다
+ * </pre>
+ *
+ * <p>2026-08-06 실측 반영(S15P11E205-277)이 이 순서로 처리됐다. 마이그레이션은 만들지 않았다.
  */
 public record SalinityGrades(BigDecimal normal, BigDecimal caution, BigDecimal danger) {
 

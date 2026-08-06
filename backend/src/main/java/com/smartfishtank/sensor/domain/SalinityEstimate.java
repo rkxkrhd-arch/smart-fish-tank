@@ -52,7 +52,7 @@ public record SalinityEstimate(BigDecimal ppt,
      *
      * <p>{@code stage} 를 <b>수위 등급에서 가져온다.</b> 예전에는 {@code ThresholdBand.classify}
      * (도감 범위)로 판정했는데, 접점 순서를 바로잡고 나니 두 축이 어긋나는 것이 드러났다 —
-     * 수위가 {@code CAUTION} 인 구간의 염도(35.3853 ppt)가 도감 여유폭 상한 35.20 을 넘어
+     * 수위가 {@code CAUTION} 인 구간의 염도(37.3154 ppt)가 도감 여유폭 상한 35.20 을 넘어
      * <b>같은 사건에서 수위 카드는 주의, 염도 카드는 위험</b>을 말한다.
      *
      * <p>염도는 수위에서 역산한 값이라 원인이 하나뿐이다. 원인이 하나면 등급도 하나여야 한다.

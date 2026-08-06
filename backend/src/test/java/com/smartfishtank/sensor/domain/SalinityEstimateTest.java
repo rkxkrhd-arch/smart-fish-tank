@@ -49,9 +49,9 @@ class SalinityEstimateTest {
     @Test
     @DisplayName("🔴 값이 도감 범위 밖이어도 등급은 수위가 정한다 — 두 축이 어긋나는 것을 막는다")
     void valueOutsideBandDoesNotChangeStage() {
-        // 42.02 ppt 는 도감 여유폭 상한(35.20)을 훌쩍 넘지만, 수위가 정상이라면 정상이다.
+        // 41.2205 ppt 는 도감 여유폭 상한(35.20)을 훌쩍 넘지만, 수위가 정상이라면 정상이다.
         // 반대 방향이 더 중요하다 — 수위가 위험인데 값이 도감 안에 들어와도 위험이다.
-        assertThat(SalinityEstimate.of(new BigDecimal("42.0200"), TankLevelState.NORMAL, BAND).stage())
+        assertThat(SalinityEstimate.of(new BigDecimal("41.2205"), TankLevelState.NORMAL, BAND).stage())
                 .isEqualTo(Stage.NORMAL);
         assertThat(SalinityEstimate.of(new BigDecimal("30.5600"), TankLevelState.DANGER, BAND).stage())
                 .as("값이 정상 범위라도 물이 말랐으면 위험이다").isEqualTo(Stage.DANGER);

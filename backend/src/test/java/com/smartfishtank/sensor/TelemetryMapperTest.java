@@ -392,12 +392,15 @@ class TelemetryMapperTest {
     @Test
     @DisplayName("정상 등급에서는 기준값이 그대로 나온다 — 대표 높이가 기준 수위와 같다")
     void 정상수위_기준값_유지() throws Exception {
-        // WaterLevelGeometry: NORMAL 대표높이 = BASELINE_LEVEL_CM = UPPER_CONTACT_CM = 16.5
-        // S1 = S0 × 16.5/16.5 = S0
+        // WaterLevelGeometry: NORMAL 대표높이 = BASELINE_LEVEL_CM = 29.0
+        // S1 = S0 × 29.0/29.0 = S0
         //
-        // 🔴 이 줄이 접점 상수를 고칠 때의 안전망이다. UPPER 를 바꾸고 BASELINE_LEVEL_CM 을
-        //    안 맞추면 여기가 깨진다 — 정상인데 염도가 기준과 다르게 나오는 상태를
-        //    조용히 통과시키지 않는다.
+        // 🔴 이 줄이 접점 상수를 고칠 때의 안전망이다. NORMAL 의 대표 높이를 h0 아닌 값으로
+        //    (예: 두 접점의 중점) 바꾸면 여기가 깨진다 — 정상인데 염도가 기준과 다르게 나오는
+        //    상태를 조용히 통과시키지 않는다.
+        //
+        // ⚠️ UPPER_CONTACT_CM 과는 무관하다. 2026-08-06 실측으로 baseline 이 위 접점보다
+        //    3.0cm 높다는 것이 확인됐다 — 둘을 같게 맞춰서 이 테스트를 통과시키지 마라.
         assertThat(byType(mapWithBaseline(정상수위, BASELINE_PPT)).get(SensorType.SALINITY).getValue())
                 .isEqualByComparingTo("30.5600");
     }
@@ -405,20 +408,20 @@ class TelemetryMapperTest {
     @Test
     @DisplayName("주의 등급에서는 염도가 올라간다 — 물이 줄어도 소금은 남는다")
     void 주의수위_농축() throws Exception {
-        // S1 = 30.56 × 16.5/14.25 = 35.3853
+        // S1 = 30.56 × 29.0/23.75 = 37.3154
         BigDecimal ppt = byType(mapWithBaseline(주의수위, BASELINE_PPT)).get(SensorType.SALINITY).getValue();
 
         assertThat(ppt).isGreaterThan(BASELINE_PPT);
-        assertThat(ppt).isEqualByComparingTo("35.3853");
+        assertThat(ppt).isEqualByComparingTo("37.3154");
     }
 
     @Test
     @DisplayName("위험 등급에서는 염도가 더 올라간다 — 방향이 뒤집히면 물리적으로 거짓이다")
     void 위험수위_더_농축() throws Exception {
-        // S1 = 30.56 × 16.5/12.0 = 42.0200
+        // S1 = 30.56 × 29.0/21.5 = 41.2205
         BigDecimal ppt = byType(mapWithBaseline(위험수위, BASELINE_PPT)).get(SensorType.SALINITY).getValue();
 
-        assertThat(ppt).isEqualByComparingTo("42.0200");
+        assertThat(ppt).isEqualByComparingTo("41.2205");
     }
 
     @Test
@@ -444,7 +447,7 @@ class TelemetryMapperTest {
         // 실제로는 주의 구간 1148건까지 그 경로로 빠졌다. 이제 모든 조합이 값을 갖는다.
         assertThat(rows).containsKey(SensorType.SALINITY);
         assertThat(rows.get(SensorType.SALINITY).getValue())
-                .as("페일세이프로 위험이라 염도도 가장 높게 추정한다").isEqualByComparingTo("42.0200");
+                .as("페일세이프로 위험이라 염도도 가장 높게 추정한다").isEqualByComparingTo("41.2205");
         assertThat(rows.get(SensorType.WATER_LEVEL).getStatus()).isEqualTo("DANGER");
     }
 
