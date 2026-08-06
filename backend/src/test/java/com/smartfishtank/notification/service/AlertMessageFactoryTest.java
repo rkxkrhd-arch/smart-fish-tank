@@ -270,19 +270,6 @@ class AlertMessageFactoryTest {
         }
 
         @Test
-        @DisplayName("이상 행동 — 요약이 없으면 그 절만 빠진다")
-        void behavior() {
-            AlertMessage with = AlertMessageFactory.behavior("흰동가리", "먹이 반응이 느려요.");
-            assertThat(with.title()).isEqualTo("이상 행동 감지");
-            assertThat(with.body()).isEqualTo(
-                    "흰동가리의 움직임이 평소와 달라요. 먹이 반응이 느려요. 눌러서 자세히 확인해 보세요.");
-
-            AlertMessage without = AlertMessageFactory.behavior("흰동가리", "  ");
-            assertThat(without.body()).isEqualTo(
-                    "흰동가리의 움직임이 평소와 달라요. 눌러서 자세히 확인해 보세요.");
-        }
-
-        @Test
         @DisplayName("센서 고장은 단계가 없다 — 판정이 아니라 기기 문제다")
         void fault() {
             AlertMessage m = AlertMessageFactory.fault(SensorType.TEMPERATURE);

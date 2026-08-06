@@ -53,6 +53,20 @@ public class JudgeStateStore {
     private static final String KEY_SUFFIX = ":judge";
 
     /**
+     * AI 행동 판정의 FIELD 이름({@code S15P11E205-259}).
+     *
+     * <p>행동은 센서가 아니라 {@link SensorType} 값이 없다. 그렇다고 키를 따로 파면
+     * <b>TTL 이 따로 놀아</b> 어항 하나의 상태가 센서와 행동으로 갈라져 만료된다 —
+     * 이 클래스가 Hash 를 쓰는 이유(어항 단위로 한 번에 만료)를 정면으로 깨는 일이다.
+     * 그래서 <b>같은 Hash 의 FIELD 하나</b>로 넣는다. {@link #touch} 가 그대로 둘 다 연장한다.
+     *
+     * <p>🔴 {@link SensorType} 에 같은 이름의 값을 추가하지 마라. 이 FIELD 와 충돌해
+     * 행동 상태와 센서 상태가 서로를 덮어쓴다. 지금은 {@code TEMPERATURE}·{@code PH}·
+     * {@code AMMONIA}·{@code SALINITY}·{@code WATER_LEVEL}·{@code FRESHWATER_LEVEL} 이라 안전하다.
+     */
+    private static final String BEHAVIOR_FIELD = "BEHAVIOR";
+
+    /**
      * 상태 보관 기간. 5초 주기라 정상 운영 중에는 절대 만료되지 않는다.
      *
      * <p>기기가 한 시간 넘게 멈춰 있었다면 그 사이 어항에 무슨 일이 있었는지 알 수 없으므로
@@ -71,7 +85,33 @@ public class JudgeStateStore {
      * @throws org.springframework.dao.DataAccessException Redis 장애. <b>일부러 삼키지 않는다</b>
      */
     public Optional<JudgeState> read(long tankId, SensorType sensorType) {
-        Object raw = redis.opsForHash().get(key(tankId), sensorType.name());
+        return read(tankId, sensorType.name());
+    }
+
+    /**
+     * AI 행동 판정의 직전 상태({@code S15P11E205-259}).
+     *
+     * <p>센서판과 <b>실패 정책이 같다</b> — Redis 장애를 삼키지 않고 그대로 올려보낸다.
+     * 삼키면 매 샘플이 "직전 없음 + 이상" 으로 읽혀 5초마다 알림이 나간다.
+     *
+     * @throws org.springframework.dao.DataAccessException Redis 장애. <b>일부러 삼키지 않는다</b>
+     */
+    public Optional<JudgeState> readBehavior(long tankId) {
+        return read(tankId, BEHAVIOR_FIELD);
+    }
+
+    /** 전이가 일어날 때마다 조건 없이 갱신한다. TTL 은 매번 연장된다. */
+    public void write(long tankId, SensorType sensorType, JudgeState state) {
+        write(tankId, sensorType.name(), state);
+    }
+
+    /** AI 행동 판정 상태를 갱신한다. 전이할 때만 부른다 — 지속 중에는 {@link #touch} 다. */
+    public void writeBehavior(long tankId, JudgeState state) {
+        write(tankId, BEHAVIOR_FIELD, state);
+    }
+
+    private Optional<JudgeState> read(long tankId, String field) {
+        Object raw = redis.opsForHash().get(key(tankId), field);
         if (raw == null) {
             return Optional.empty();
         }
@@ -80,17 +120,16 @@ public class JudgeStateStore {
         } catch (JsonProcessingException e) {
             // 형식이 바뀌었거나 손상됐다. 못 읽는 값은 없는 것과 같게 다룬다 —
             // 여기서 던지면 그 어항의 판정이 영구히 멈춘다.
-            log.warn("[alert] 판정 상태를 읽을 수 없다 — 없는 것으로 다룬다 (tankId={} sensor={}): {}",
-                    tankId, sensorType, raw);
+            log.warn("[alert] 판정 상태를 읽을 수 없다 — 없는 것으로 다룬다 (tankId={} field={}): {}",
+                    tankId, field, raw);
             return Optional.empty();
         }
     }
 
-    /** 전이가 일어날 때마다 조건 없이 갱신한다. TTL 은 매번 연장된다. */
-    public void write(long tankId, SensorType sensorType, JudgeState state) {
-        String key = key(tankId, sensorType);
+    private void write(long tankId, String field, JudgeState state) {
+        String key = key(tankId, field);
         try {
-            redis.opsForHash().put(key(tankId), sensorType.name(), objectMapper.writeValueAsString(state));
+            redis.opsForHash().put(key(tankId), field, objectMapper.writeValueAsString(state));
             redis.expire(key(tankId), TTL);
         } catch (JsonProcessingException e) {
             log.warn("[alert] 판정 상태 직렬화 실패 ({})", key, e);
@@ -146,7 +185,7 @@ public class JudgeStateStore {
         return KEY_PREFIX + tankId + KEY_SUFFIX;
     }
 
-    private String key(long tankId, SensorType sensorType) {
-        return key(tankId) + "#" + sensorType.name();   // 로그용 표기
+    private String key(long tankId, String field) {
+        return key(tankId) + "#" + field;   // 로그용 표기
     }
 }
