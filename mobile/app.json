@@ -2,6 +2,7 @@
   "expo": {
     "name": "Smart Fish Tank",
     "slug": "mobile",
+    "owner": "daegyu-songs-team",
     "version": "1.0.0",
     "scheme": "mobile",
     "orientation": "default",
@@ -43,6 +44,12 @@
           "defaultChannel": "default"
         }
       ]
-    ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "e6555c61-3a1f-41e5-89cb-eaed479930ca"
+      }
+    }
   }
 }
