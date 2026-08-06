@@ -7,7 +7,7 @@ import { useSafeAreaInsets } from "react-native-safe-area-context";
 import { WebView } from "react-native-webview";
 
 import { Text } from "@/components/text";
-import { colors } from "@/constants/theme";
+import { colors, shadows } from "@/constants/theme";
 
 const CAMERA_BASE_URL = process.env.EXPO_PUBLIC_CAMERA_STREAM_URL;
 
@@ -78,21 +78,25 @@ export function CameraFeed() {
 
   return (
     <>
+      {/* 바깥은 그림자만, 안쪽은 모서리 깎기만 맡는다. 한 뷰에 몰면 iOS 에서
+          `overflow: hidden` 이 그림자까지 잘라내 그림자가 사라진다. */}
       <View style={styles.container}>
-        <Stream webviewRef={webviewRef} />
+        <View style={styles.clip}>
+          <Stream webviewRef={webviewRef} />
 
-        <View style={styles.liveBadge}>
-          <View style={styles.liveDot} />
-          <Text style={styles.liveBadgeText}>LIVE</Text>
+          <View style={styles.liveBadge}>
+            <View style={styles.liveDot} />
+            <Text style={styles.liveBadgeText}>LIVE</Text>
+          </View>
+
+          <Pressable
+            style={styles.expandBtn}
+            onPress={() => setFullscreen(true)}
+            hitSlop={8}
+          >
+            <Ionicons name="expand-outline" size={16} color={colors.white} />
+          </Pressable>
         </View>
-
-        <Pressable
-          style={styles.expandBtn}
-          onPress={() => setFullscreen(true)}
-          hitSlop={8}
-        >
-          <Ionicons name="expand-outline" size={16} color={colors.white} />
-        </Pressable>
       </View>
 
       <Modal
@@ -122,12 +126,21 @@ export function CameraFeed() {
 }
 
 const styles = StyleSheet.create({
+  // 그림자 담당. 🔴 여기에 `overflow: "hidden"` 을 되돌려 놓지 마라 — iOS 에서
+  // 그림자가 잘려 사라진다. 모서리 깎기는 안쪽 `clip` 이 한다.
   container: {
     flex: 1,
     minHeight: 140,
     borderRadius: 16,
     backgroundColor: colors.black,
     marginBottom: 10,
+    ...shadows.panel,
+  },
+
+  // 모서리 깎기 담당. WebView 는 제 모서리를 스스로 깎지 못해서 부모가 잘라줘야 한다.
+  clip: {
+    flex: 1,
+    borderRadius: 16,
     overflow: "hidden",
   },
 

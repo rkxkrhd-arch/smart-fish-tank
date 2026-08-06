@@ -4,7 +4,7 @@ import { StyleSheet, View } from "react-native";
 import { StatusBadge } from "@/components/status-badge";
 import { Text } from "@/components/text";
 import { AlertStage } from "@/constants/alert-stage";
-import { colors } from "@/constants/theme";
+import { colors, shadows } from "@/constants/theme";
 
 export type WaterParam = {
   id: string;
@@ -35,21 +35,14 @@ export type WaterParam = {
  *    단서가 되면 색약 사용자에게는 아무 정보가 없는 칸이 된다 — 뱃지 글자("주의")를
  *    함께 두는 이유도 같다.
  */
-/**
- * 손볼 게 있는 칸만 테두리를 물들인다.
- *
- * 🔴 정상·모름은 회색 테두리를 그대로 쓴다. 네 칸 전부에 색 테두리를 두르면 색이
- *    "이 칸을 보라" 는 신호가 아니라 그냥 장식이 되고, 주의 하나가 떴을 때 눈에
- *    안 들어온다. 라벨 글자색은 정상도 초록으로 칠하지만(등급을 항상 읽게), 테두리는
- *    예외 신호 전용이다.
- */
-const TINTED_BORDER: AlertStage[] = ["CAUTION", "WARNING", "DANGER"];
-
 export function WaterCard({ item }: { item: WaterParam }) {
-  const borderColor =
-    item.stage !== null && TINTED_BORDER.includes(item.stage)
-      ? item.stageAccent
-      : colors.border;
+  // 등급이 있으면 테두리도 등급색이다 — 아이콘·라벨과 같은 색이라 한 칸이 한 가지
+  // 말만 한다.
+  //
+  // 🔴 정상만 회색으로 빼지 않는다. 그러면 네 칸 중 정상인 칸만 테두리 색이 없어
+  //    "아직 값을 못 받은 칸" 처럼 보인다 — 모름(`null`)과 구분이 안 된다.
+  //    모름은 회색 테두리가 맞다. 그게 유일한 예외다.
+  const borderColor = item.stage !== null ? item.stageAccent : colors.border;
 
   return (
     <View style={[styles.card, { borderColor }]}>
@@ -86,6 +79,10 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     borderColor: colors.border,
     padding: 14,
+    // 🔴 여기에 `overflow: "hidden"` 을 넣지 마라. iOS 에서 그림자까지 잘려나간다
+    //    (constants/theme.tsx 의 shadows 주석). 지금은 카드 밖으로 삐져나가는
+    //    내용이 없어서 필요도 없다.
+    ...shadows.card,
   },
 
   top: {
