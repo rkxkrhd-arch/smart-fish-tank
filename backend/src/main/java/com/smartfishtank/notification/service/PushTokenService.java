@@ -48,7 +48,7 @@ public class PushTokenService {
     }
 
     /**
-     * 만료로 판명된 토큰을 정리한다. {@link FcmSender} 가 돌려준 목록을 그대로 넘기면 된다.
+     * 만료로 판명된 토큰을 정리한다. {@link com.smartfishtank.notification.infra.FcmSender FcmSender} 가 돌려준 목록을 그대로 넘기면 된다.
      */
     @Transactional
     public void removeDeadTokens(List<String> fcmTokens) {

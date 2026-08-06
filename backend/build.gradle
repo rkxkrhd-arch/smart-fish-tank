@@ -129,6 +129,18 @@ tasks.named('jacocoTestReport') {
     }
 }
 
+// 주석이 한글이므로 인코딩을 플랫폼 기본에 맡기지 않는다 (S15P11E205-278).
+//   encoding = 소스를 읽을 때 · charSet = HTML 로 쓸 때. 둘 다 있어야 깨지지 않는다.
+//   로컬은 UTF-8 이라 없어도 통과하지만, Jenkins 처럼 로케일이 다른 환경에서는 한글이 깨진다.
+//
+//   🔴 javadoc 을 check·build 에 걸지 않는다. Jenkins 가 develop push 마다 빌드하고 자동
+//   배포하므로, 주석 문법 하나가 배포를 멈추게 하는 구조는 만들지 않는다. 문서는 필요할 때
+//   `./gradlew javadoc` 으로 직접 뽑는다.
+tasks.named('javadoc') {
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
+}
+
 // 산출물명 고정 → -47 배포 스크립트가 jar 경로를 확정 (build.gradle 미편집)
 tasks.named('bootJar') {
     archiveFileName = 'app.jar'

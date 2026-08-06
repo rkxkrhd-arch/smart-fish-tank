@@ -188,7 +188,7 @@ public class Alert {
      * 급여 사건 하나를 만든다({@code S15P11E205-271}). 완료든 실패든 같은 생성자를 쓴다 —
      * {@code severity}·{@code stage} 만 다르다({@code INFO/NORMAL} ↔ {@code WARNING/CAUTION}).
      *
-     * <h2>🔴 여태 이 행이 만들어지지 않았다</h2>
+     * <h4>🔴 여태 이 행이 만들어지지 않았다</h4>
      *
      * <p>{@code FeederInboundService} 가 {@code AlertNotifier.notifyTankMembers} 로 <b>푸시만</b>
      * 보냈다. 그래서 배너는 뜨는데 <b>알림함은 비어 있었다</b> — 배너를 탭하면 목록으로 가는데
@@ -197,7 +197,7 @@ public class Alert {
      * <p>{@link AlertType#FEEDING} 은 처음부터 열려 있었고 {@code AlertTypeResolver} 도 양방향
      * 매핑을 갖고 있었다. <b>만드는 코드만 없었다.</b>
      *
-     * <h2>센서·방향·측정값이 모두 {@code null} 이다</h2>
+     * <h4>센서·방향·측정값이 모두 {@code null} 이다</h4>
      *
      * <p>빠뜨린 것이 아니라 이 사건에 없는 값이다. {@link #device} 와 같은 이유다.
      *

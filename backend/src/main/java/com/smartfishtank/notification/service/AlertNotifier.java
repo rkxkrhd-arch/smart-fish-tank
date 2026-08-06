@@ -71,7 +71,7 @@ public class AlertNotifier {
     /**
      * 억제 창을 건너뛸 수 있는 형태.
      *
-     * <h2>왜 우회가 필요한가</h2>
+     * <h4>왜 우회가 필요한가</h4>
      *
      * {@link NotificationDeduplicator} 의 키는 {@code (tankId, type, sensorType)} 이고
      * <b>{@code severity} 가 들어 있지 않다.</b> 그래서 그대로 두면 이렇게 된다.
@@ -97,7 +97,7 @@ public class AlertNotifier {
     /**
      * <b>이 알림을 실제로 배달받은 사람</b>에게만 보낸다. {@code -253} 이 추가했다.
      *
-     * <h2>🔴 왜 대상을 배달 행에서 뽑는가</h2>
+     * <h4>🔴 왜 대상을 배달 행에서 뽑는가</h4>
      *
      * <b>배달된 사람 = 푸시 받는 사람이라 정의상 어긋날 수 없다.</b>
      * 설정 판단이 두 곳(배달 fan-out + {@code PushTokenRepository} 의 {@code CASE})이 되면
@@ -107,7 +107,7 @@ public class AlertNotifier {
      * <p>가입 전 알림이 새 구성원에게 가지 않는 것도 여기서 저절로 따라온다 —
      * 그 시점에 없던 사람에게는 배달 행이 만들어지지 않았다.
      *
-     * <h2>🔴 배달이 커밋된 뒤에 불러야 한다</h2>
+     * <h4>🔴 배달이 커밋된 뒤에 불러야 한다</h4>
      *
      * 대상 조회가 이 클래스의 트랜잭션 밖이라, {@code AlertRecorder.record} 와 같은
      * 트랜잭션 안에서 부르면 <b>대상 0명</b>으로 조용히 끝난다. 호출자 둘 다
@@ -217,7 +217,7 @@ public class AlertNotifier {
      * <p>기기 문제를 설정과 무관하게 보내는 근거는 {@link PushType#userConfigurable()} 에 있다.
      * 예외 목록을 여기 적지 않는다 — enum 이 답을 들고 있어서 조건 한 줄로 끝난다.
      *
-     * <h2>{@code DELIVERED} 는 설정을 다시 보지 않는다</h2>
+     * <h4>{@code DELIVERED} 는 설정을 다시 보지 않는다</h4>
      *
      * 배달 시점에 이미 봤기 때문이다({@code AlertDeliveryRepository}). 여기서 한 번 더 걸면
      * 판단이 두 곳이 되어 이 메서드가 막으려는 어긋남을 스스로 만든다.
@@ -240,7 +240,7 @@ public class AlertNotifier {
      * <p>FCM 의 data 는 값이 전부 문자열이어야 한다 — 숫자를 그대로 넣으면 직렬화에서 걸린다.
      * {@code null} 값도 넣을 수 없어 없는 필드는 <b>키 자체를 생략</b>한다.
      *
-     * <h2>🔴 시각은 {@code triggeredAt}(서버) 하나다. {@code measuredAt}(기기)을 싣지 않는다</h2>
+     * <h4>🔴 시각은 {@code triggeredAt}(서버) 하나다. {@code measuredAt}(기기)을 싣지 않는다</h4>
      *
      * Pico 가 <b>한국 시각을 재놓고 UTC 라벨을 붙여</b> 보낸다 — 2026-08-01 HW 담당자가 MQTT 에서
      * 직접 확인했고 우리 실측({@code clockSkewSeconds 32399})과 일치한다. 즉 기기가 신고한

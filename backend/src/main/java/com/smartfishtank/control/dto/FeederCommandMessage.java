@@ -46,7 +46,7 @@ public record FeederCommandMessage(
     /**
      * 수동 급여 명령의 {@code commandId} 접두사.
      *
-     * <h2>🔴 로그용 장식이 아니다 — 수동/예약을 가르는 유일한 표식이다 (S15P11E205-271)</h2>
+     * <h4>🔴 로그용 장식이 아니다 — 수동/예약을 가르는 유일한 표식이다 (S15P11E205-271)</h4>
      *
      * <p>기기는 결과({@code commands/result})에 이 값을 그대로 되돌려 준다. 예약 급여는
      * 기기가 스스로 만든 {@code commandId} 를 쓰므로 이 접두사가 붙지 않고,

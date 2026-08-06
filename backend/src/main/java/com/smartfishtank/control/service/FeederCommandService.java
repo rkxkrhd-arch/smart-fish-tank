@@ -113,7 +113,7 @@ public class FeederCommandService {
      * {@code commands/result} 로 도착해 {@code FeederInboundService} 가 같은 행에 적는다.
      * 그 사이 앱은 이 메서드를 반복해 부르며 {@code executionResult} 가 채워지기를 기다린다.
      *
-     * <h2>🔴 {@code tankId} 를 대조한다</h2>
+     * <h4>🔴 {@code tankId} 를 대조한다</h4>
      *
      * <p>{@code commandId} 는 전역 시퀀스라 남의 어항 명령 번호를 찍어 볼 수 있다. 어항이
      * 다르면 <b>없는 것으로 취급</b>한다 — 403 을 주면 "그 번호는 존재한다" 를 알려 주는 셈이다.

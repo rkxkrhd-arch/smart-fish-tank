@@ -48,7 +48,7 @@ public record SalinityEstimate(BigDecimal ppt,
     /**
      * ppt 값에 표시 단위와 등급을 붙인다.
      *
-     * <h2>🔴 2026-08-05 판정 축 교체 (S15P11E205-258)</h2>
+     * <h4>🔴 2026-08-05 판정 축 교체 (S15P11E205-258)</h4>
      *
      * <p>{@code stage} 를 <b>수위 등급에서 가져온다.</b> 예전에는 {@code ThresholdBand.classify}
      * (도감 범위)로 판정했는데, 접점 순서를 바로잡고 나니 두 축이 어긋나는 것이 드러났다 —

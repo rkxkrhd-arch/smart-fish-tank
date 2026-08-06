@@ -64,7 +64,7 @@ public class AlertRecorder {
     /**
      * 알림을 저장하고 받을 사람들에게 배달한다.
      *
-     * <h2>분기가 여기 한 곳인 이유</h2>
+     * <h4>분기가 여기 한 곳인 이유</h4>
      *
      * 설정으로 끌 수 없는 종류({@code SENSOR_FAULT}·{@code DEVICE_OFFLINE})를 설정 조인에
      * 넣으면 {@code CASE} 가 {@code NULL} 로 떨어져 <b>아무에게도 배달되지 않는다.</b>
@@ -72,7 +72,7 @@ public class AlertRecorder {
      * {@code AlertNotifier.findTargetTokens} 가 발송 쪽에서 같은 조건을 같은 방식으로 쓴다 —
      * <b>{@code PushType} enum 이 답을 들고 있어서</b> 예외 목록을 어디에도 적지 않는다.
      *
-     * <h2>배달 0명을 로그로 남긴다</h2>
+     * <h4>배달 0명을 로그로 남긴다</h4>
      *
      * 구성원 전원이 설정을 꺼 두면 {@code alert} 행은 생기는데 아무에게도 배달되지 않는다.
      * 정상 동작이지만 "알림이 안 온다" 신고 때 원인을 찾을 수 있어야 한다.

@@ -19,7 +19,7 @@ import org.springframework.web.bind.annotation.RestController;
  * 알림 조회·알림함 관리 API.
  *
  * <ul>
- *   <li>GET    /api/v1/tanks/{tankId}/alerts?page&size&type — 목록(페이지)</li>
+ *   <li>GET    /api/v1/tanks/{tankId}/alerts?page&amp;size&amp;type — 목록(페이지)</li>
  *   <li>GET    /api/v1/tanks/{tankId}/alerts/unread-count?type — 배지용 개수</li>
  *   <li>GET    /api/v1/alerts/{alertId} — 상세</li>
  *   <li>POST   /api/v1/alerts/{alertId}/read — 읽음</li>

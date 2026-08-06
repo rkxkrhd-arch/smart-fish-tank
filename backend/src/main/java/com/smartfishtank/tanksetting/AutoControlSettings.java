@@ -67,7 +67,7 @@ public record AutoControlSettings(
     /**
      * 설정 행이 없는 어항의 기본값 — <b>전부 켜짐</b>.
      *
-     * <h2>🔴 2026-08-05 에 꺼짐에서 켜짐으로 뒤집었다 (S15P11E205-245)</h2>
+     * <h4>🔴 2026-08-05 에 꺼짐에서 켜짐으로 뒤집었다 (S15P11E205-245)</h4>
      *
      * <p>세 곳이 같은 규칙을 말해야 한다는 원칙은 그대로고, <b>그 규칙이 바뀌었다.</b>
      * 이제 셋 다 "설정한 적 없음 = 켜짐" 이다.
@@ -82,7 +82,7 @@ public record AutoControlSettings(
      * policy is enabled."} 전에는 넷 다 {@code False}("Safe first boot")였고,
      * 이 폴백과 {@code V20260803_229} 의 {@code DEFAULT FALSE} 가 그 값을 따라간 것이었다.
      *
-     * <h2>왜 "행이 없으니 보수적으로 꺼짐" 이 아닌가</h2>
+     * <h4>왜 "행이 없으니 보수적으로 꺼짐" 이 아닌가</h4>
      *
      * <p><b>행이 없을 때 실제로 벌어지는 일이 "전부 켜짐" 이기 때문이다.</b>
      * 설정 행이 없으면 {@link TankSettingService#updateSettings} 가 불린 적이 없다는 뜻이고,

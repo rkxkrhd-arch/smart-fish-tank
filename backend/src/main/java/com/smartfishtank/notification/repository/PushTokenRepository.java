@@ -37,12 +37,12 @@ public interface PushTokenRepository extends JpaRepository<PushToken, Long> {
     /**
      * 어항 구성원 중 <b>이 종류의 알림을 켜 둔 사람</b>의 토큰만. {@code -190} 의 본체다.
      *
-     * <h2>토글은 표시 필터가 아니라 발송 필터다</h2>
+     * <h4>토글은 표시 필터가 아니라 발송 필터다</h4>
      *
      * FE 가 받아서 숨기는 방식은 의미가 없다 — 그때는 이미 푸시 배너가 뜬 뒤다.
      * 그래서 거르는 자리가 <b>발송 직전인 여기</b>여야 한다.
      *
-     * <h2>🔴 {@code s.user_id IS NULL} 가드를 빼지 마라</h2>
+     * <h4>🔴 {@code s.user_id IS NULL} 가드를 빼지 마라</h4>
      *
      * {@code LEFT JOIN} 이라 설정 행이 없는 사용자는 {@code s.*} 가 전부 {@code NULL} 이 되고,
      * {@code NULL = TRUE} 는 참이 아니다. 가드를 빼면 <b>정확히 반대로</b> 동작한다 —
@@ -55,12 +55,12 @@ public interface PushTokenRepository extends JpaRepository<PushToken, Long> {
      * 조회 API 도 같은 원칙으로 행이 없으면 전부 {@code true} 를 내려준다 —
      * 화면에 보이는 값과 실제 발송 동작이 어긋나지 않게 한다.
      *
-     * <h2>컬럼을 문자열로 조립하지 않는다</h2>
+     * <h4>컬럼을 문자열로 조립하지 않는다</h4>
      *
      * {@link com.smartfishtank.notification.entity.PushType} 이름을 파라미터로 받아
      * {@code CASE} 로 고른다. 허용 목록이 SQL 자체에 박혀서 주입 여지가 없다.
      *
-     * <h2>🔴 절은 {@link NotificationSettingSql} 한 벌이다</h2>
+     * <h4>🔴 절은 {@link NotificationSettingSql} 한 벌이다</h4>
      *
      * {@code CASE} 를 여기 직접 적지 않는다. 알림함 배달({@code AlertDeliveryRepository.fanOut})이
      * 같은 판단을 하는데 두 벌이 되면 한쪽만 고치는 순간 <b>"푸시는 갔는데 목록에는 없는"</b>
@@ -89,7 +89,7 @@ public interface PushTokenRepository extends JpaRepository<PushToken, Long> {
     /**
      * <b>이 알림을 실제로 배달받은 사람</b>의 토큰. {@code -253} 이 추가했다.
      *
-     * <h2>🔴 왜 설정을 여기서 다시 보지 않는가</h2>
+     * <h4>🔴 왜 설정을 여기서 다시 보지 않는가</h4>
      *
      * 배달 시점에 이미 봤기 때문이다({@code AlertDeliveryRepository.fanOut}).
      * <b>배달된 사람 = 푸시 받는 사람</b>이라 정의상 어긋날 수 없다.
@@ -102,7 +102,7 @@ public interface PushTokenRepository extends JpaRepository<PushToken, Long> {
      * 그 시점에 구성원이었다는 뜻이다. <b>가입 전 알림이 새 구성원에게 가지 않는 것</b>도
      * 이 쿼리에서 저절로 따라온다.
      *
-     * <h2>이 경로를 쓸 수 없는 알림</h2>
+     * <h4>이 경로를 쓸 수 없는 알림</h4>
      *
      * <pre>
      * 지속 알림   alert 행이 없다(AlertPipeline.continuedAlert). 배달 행도 없다
