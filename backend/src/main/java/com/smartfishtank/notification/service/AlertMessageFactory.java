@@ -202,29 +202,17 @@ public final class AlertMessageFactory {
     }
 
     /**
-     * 이상 행동이 감지됐을 때. 요약은 LLM 이 만든다(S15P11E205-240).
+     * AI 이상 행동의 <b>전이</b> 문구({@code S15P11E205-259}).
      *
-     * @param species 어종 이름. 예: {@code "흰동가리"}
-     * @param summary 한 문장 요약. 비어 있으면 그 절을 뺀다
-     */
-    public static AlertMessage behavior(String species, String summary) {
-        StringBuilder body = new StringBuilder()
-                .append(species).append("의 움직임이 평소와 달라요.");
-        if (summary != null && !summary.isBlank()) {
-            body.append(' ').append(summary.trim());
-        }
-        body.append(" 눌러서 자세히 확인해 보세요.");
-        return new AlertMessage("이상 행동 감지", body.toString());
-    }
-
-    /**
-     * AI 이상 행동의 <b>전이</b> 문구({@code S15P11E205-259}). LLM 을 쓰지 않는다.
+     * <h4>LLM 을 쓰지 않는다 — 쓸 수도 없다</h4>
      *
-     * <h4>{@link #behavior}(LLM 판)과 나뉜 이유</h4>
+     * 이 경로는 <b>5초 주기 MQTT 콜백</b>이다. 거기서 LLM 을 부르면 지연이 콜백을 물고
+     * 늘어져 그 사이 telemetry 수신이 밀린다.
      *
-     * 그쪽은 어종 이름과 LLM 한 문장이 있어야 문장이 완성되는데, 이 경로는 <b>5초 주기 MQTT
-     * 콜백</b>이다. 거기서 LLM 을 부르면 지연이 콜백을 물고 늘어져 그 사이 telemetry 수신이
-     * 밀린다. 해설은 상세 화면({@code ai-report})이 열릴 때 만드는 것이 맞다.
+     * <p>예전에 여기에 {@code behavior(species, summary)} 가 있었다({@code S15P11E205-240}).
+     * 어종 이름과 LLM 한 문장을 받아 <i>"눌러서 자세히 확인해 보세요"</i> 로 끝나는 문구를
+     * 만들었는데, <b>상세 화면을 만들지 않기로 하면서</b>({@code S15P11E205-284}) 그 문장이
+     * 가리킬 곳이 없어졌다. 호출자도 테스트뿐이었다. 되살리려면 상세 화면부터 있어야 한다.
      *
      * <h4>🔴 제목을 인자로 받는다 — 여기서 만들지 않는다</h4>
      *
