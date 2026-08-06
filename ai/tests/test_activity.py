@@ -38,7 +38,8 @@ class ActivityAnalyzerTest(unittest.TestCase):
             min_detection_ratio=0.5,
             min_samples=2,
             max_track_gap_seconds=2,
-            max_normalized_jump=0.35,
+            min_normalized_speed=0.003,
+            max_normalized_speed=0.50,
         )
         started_at = datetime(2026, 7, 29, tzinfo=timezone.utc)
         analyzer.observe(observation(started_at, 100))
@@ -49,7 +50,12 @@ class ActivityAnalyzerTest(unittest.TestCase):
         result = analyzer.snapshot(started_at + timedelta(seconds=1))
 
         self.assertTrue(result.reliable)
-        self.assertGreater(result.activity_level, 0)
+        self.assertEqual(result.activity_level, 71)
+        self.assertAlmostEqual(result.valid_tracking_seconds, 1.0)
+        self.assertAlmostEqual(
+            result.average_normalized_speed,
+            100 / (1000**2 + 1000**2) ** 0.5,
+        )
         self.assertEqual(result.detection_ratio, 1.0)
 
     def test_reports_unreliable_when_detection_ratio_is_low(self) -> None:
@@ -59,7 +65,8 @@ class ActivityAnalyzerTest(unittest.TestCase):
             min_detection_ratio=0.75,
             min_samples=2,
             max_track_gap_seconds=2,
-            max_normalized_jump=0.35,
+            min_normalized_speed=0.003,
+            max_normalized_speed=0.50,
         )
         started_at = datetime(2026, 7, 29, tzinfo=timezone.utc)
         analyzer.observe(observation(started_at, 100))
@@ -71,6 +78,87 @@ class ActivityAnalyzerTest(unittest.TestCase):
 
         self.assertFalse(result.reliable)
         self.assertEqual(result.detection_ratio, 0.5)
+
+    def test_uses_valid_tracking_time_instead_of_full_window(self) -> None:
+        analyzer = ActivityAnalyzer(
+            window_seconds=60,
+            speed_for_100=0.10,
+            min_detection_ratio=0.5,
+            min_samples=2,
+            max_track_gap_seconds=2,
+            min_normalized_speed=0.003,
+            max_normalized_speed=0.50,
+        )
+        started_at = datetime(2026, 7, 29, tzinfo=timezone.utc)
+        analyzer.observe(observation(started_at, 100))
+        analyzer.observe(observation(started_at + timedelta(seconds=1), 200))
+        analyzer.observe(observation(started_at + timedelta(seconds=2), None))
+
+        result = analyzer.snapshot(started_at + timedelta(seconds=60))
+
+        self.assertTrue(result.reliable)
+        self.assertEqual(result.activity_level, 71)
+        self.assertAlmostEqual(result.valid_tracking_seconds, 1.0)
+
+    def test_filters_small_bounding_box_jitter(self) -> None:
+        analyzer = ActivityAnalyzer(
+            window_seconds=60,
+            speed_for_100=0.10,
+            min_detection_ratio=0.5,
+            min_samples=2,
+            max_track_gap_seconds=2,
+            min_normalized_speed=0.003,
+            max_normalized_speed=0.50,
+        )
+        started_at = datetime(2026, 7, 29, tzinfo=timezone.utc)
+        analyzer.observe(observation(started_at, 100))
+        analyzer.observe(observation(started_at + timedelta(seconds=1), 101))
+
+        result = analyzer.snapshot(started_at + timedelta(seconds=1))
+
+        self.assertTrue(result.reliable)
+        self.assertEqual(result.activity_level, 0)
+        self.assertEqual(result.normalized_distance, 0.0)
+        self.assertAlmostEqual(result.valid_tracking_seconds, 1.0)
+
+    def test_filters_implausible_tracker_jump_by_speed(self) -> None:
+        analyzer = ActivityAnalyzer(
+            window_seconds=60,
+            speed_for_100=0.10,
+            min_detection_ratio=0.5,
+            min_samples=2,
+            max_track_gap_seconds=2,
+            min_normalized_speed=0.003,
+            max_normalized_speed=0.50,
+        )
+        started_at = datetime(2026, 7, 29, tzinfo=timezone.utc)
+        analyzer.observe(observation(started_at, 100))
+        analyzer.observe(observation(started_at + timedelta(seconds=1), 900))
+
+        result = analyzer.snapshot(started_at + timedelta(seconds=1))
+
+        self.assertTrue(result.reliable)
+        self.assertEqual(result.activity_level, 0)
+        self.assertEqual(result.normalized_distance, 0.0)
+
+    def test_long_tracking_gap_is_not_reliable_without_valid_segment(self) -> None:
+        analyzer = ActivityAnalyzer(
+            window_seconds=60,
+            speed_for_100=0.10,
+            min_detection_ratio=0.5,
+            min_samples=2,
+            max_track_gap_seconds=2,
+            min_normalized_speed=0.003,
+            max_normalized_speed=0.50,
+        )
+        started_at = datetime(2026, 7, 29, tzinfo=timezone.utc)
+        analyzer.observe(observation(started_at, 100))
+        analyzer.observe(observation(started_at + timedelta(seconds=3), 200))
+
+        result = analyzer.snapshot(started_at + timedelta(seconds=3))
+
+        self.assertFalse(result.reliable)
+        self.assertEqual(result.valid_tracking_seconds, 0.0)
 
 
 if __name__ == "__main__":

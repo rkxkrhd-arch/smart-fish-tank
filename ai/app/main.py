@@ -76,7 +76,22 @@ def run(settings: Settings) -> None:
             min_detection_ratio=settings.min_detection_ratio,
             min_samples=settings.min_activity_samples,
             max_track_gap_seconds=settings.max_track_gap_seconds,
-            max_normalized_jump=settings.max_normalized_jump,
+            min_normalized_speed=settings.min_normalized_speed,
+            max_normalized_speed=settings.max_normalized_speed,
+        )
+        LOGGER.info(
+            "Activity configured: window=%.1fs speedFor100=%.8f "
+            "p95Speed=%s p95Target=%g jitterSpeed=%.5f maxSpeed=%.2f",
+            settings.activity_window_seconds,
+            settings.activity_speed_for_100,
+            (
+                f"{settings.activity_p95_speed:.8f}"
+                if settings.activity_p95_speed is not None
+                else "not-configured"
+            ),
+            settings.activity_p95_target_level,
+            settings.min_normalized_speed,
+            settings.max_normalized_speed,
         )
         anomaly = AnomalyDetector(
             low_activity_threshold=settings.low_activity_threshold,
@@ -196,10 +211,13 @@ def run(settings: Settings) -> None:
                     mid = mqtt.publish(topic, message.to_json(), retain=False)
                     LOGGER.info(
                         "Vision queued: mid=%s activity=%s abnormal=%s "
-                        "detectionRatio=%.2f correlationId=%s",
+                        "speed=%.5f validSeconds=%.1f detectionRatio=%.2f "
+                        "correlationId=%s",
                         mid,
                         snapshot.activity_level,
                         abnormal,
+                        snapshot.average_normalized_speed,
+                        snapshot.valid_tracking_seconds,
                         snapshot.detection_ratio,
                         message.correlation_id,
                     )
