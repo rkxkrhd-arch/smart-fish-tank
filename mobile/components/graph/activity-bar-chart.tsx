@@ -1,7 +1,7 @@
 import { useWindowDimensions, View } from "react-native";
 import { BarChart } from "react-native-gifted-charts";
 
-import { PointTooltip, TOOLTIP_WIDTH } from "@/components/graph/point-tooltip";
+import { XAxisLabelButton } from "@/components/graph/x-axis-label-button";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
 import { ChartPoint } from "@/constants/graph-mock";
@@ -29,21 +29,26 @@ import {
 export function ActivityBarChart({
   points,
   height,
+  selectedIndex,
+  onSelect,
 }: {
   points: ChartPoint[];
   height: number;
+  /** 지금 고른 칸의 인덱스. 근거는 {@link TrendLineChart} 의 같은 prop 과 같다. */
+  selectedIndex: number | null;
+  onSelect: (index: number, point: ChartPoint) => void;
 }) {
   const { width } = useWindowDimensions();
   const viewportWidth = width - SCREEN_PADDING - CARD_PADDING - Y_AXIS_WIDTH;
   const barSpacing = POINT_SPACING - BAR_WIDTH;
   const { plotHeight } = chartHeights(height);
 
-  const data = points.map((p) => ({
+  const data = points.map((p, i) => ({
     value: p.value,
     label: p.label,
-    // 툴팁이 최고·최저를 꺼내 쓸 원본. 근거는 TrendLineChart 의 같은 줄과 같다.
-    point: p,
+    // 고른 막대만 진하게. 색을 바꾸지 않고 투명도만 내려 다른 지표와 색이 어긋나지 않게 한다.
     frontColor: colors.chartLine,
+    opacity: selectedIndex === null || i === selectedIndex ? 1 : 0.45,
     topLabelComponent: p.isAnchor
       ? () => (
           <View style={{ width: BAR_WIDTH + 20, alignItems: "center" }}>
@@ -60,9 +65,15 @@ export function ActivityBarChart({
         )
       : undefined,
     topLabelComponentHeight: p.isAnchor ? 18 : 0,
-    labelTextStyle: p.isAnchor
-      ? { color: colors.text, fontSize: 10, fontFamily: "Pretendard-SemiBold" }
-      : undefined,
+    // 🔴 x축 라벨을 눌러서 고른다. 근거는 `XAxisLabelButton` 주석.
+    labelComponent: () => (
+      <XAxisLabelButton
+        label={p.label}
+        isAnchor={p.isAnchor}
+        selected={i === selectedIndex}
+        onPress={() => onSelect(i, p)}
+      />
+    ),
   }));
 
   return (
@@ -89,25 +100,7 @@ export function ActivityBarChart({
       scrollToEnd
       showScrollIndicator
       nestedScrollEnabled
-      /** 짚으면 그 칸의 최고·평균·최저. 규칙은 {@link TrendLineChart} 와 같다. */
-      pointerConfig={{
-        pointerStripHeight: plotHeight,
-        pointerStripColor: colors.border,
-        pointerStripWidth: 1,
-        pointerColor: colors.chartLine,
-        radius: 4,
-        pointerLabelWidth: TOOLTIP_WIDTH,
-        pointerLabelHeight: 62,
-        shiftPointerLabelY: -8,
-        autoAdjustPointerLabelPosition: true,
-        persistPointer: false,
-        pointerLabelComponent: (items: { point?: ChartPoint }[]) => {
-          const point = items?.[0]?.point;
-          if (!point) return null;
-          // 활동량은 정수다. 소수를 붙이면 0.01 단위로 측정되는 값처럼 보인다.
-          return <PointTooltip point={point} unit="%" digits={0} />;
-        },
-      }}
+      /* 🔴 `pointerConfig` 를 쓰지 않는다. 근거는 {@link TrendLineChart} 의 같은 자리. */
     />
   );
 }

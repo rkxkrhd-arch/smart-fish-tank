@@ -7,6 +7,7 @@ import {
 } from "react-native";
 import Svg, { Circle, G, Line, Polyline } from "react-native-svg";
 
+import { XAxisLabelButton } from "@/components/graph/x-axis-label-button";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
 import {
@@ -55,9 +56,14 @@ function xOf(i: number) {
 export function AmmoniaChart({
   points,
   height,
+  selectedIndex,
+  onSelect,
 }: {
   points: Nh3Point[];
   height: number;
+  /** 지금 고른 칸의 인덱스. 근거는 {@link TrendLineChart} 의 같은 prop 과 같다. */
+  selectedIndex: number | null;
+  onSelect: (index: number, point: Nh3Point) => void;
 }) {
   const scrollRef = useRef<ScrollView>(null);
   const contentWidth =
@@ -256,18 +262,19 @@ export function AmmoniaChart({
               );
             })}
 
+            {/* 🔴 라벨을 눌러 그 칸의 등급을 본다 — 수온·pH·활동량과 같은 방식이다
+                (`XAxisLabelButton`). 예전에는 이 탭만 누를 곳이 없어서, 값 줄 자리가
+                빈 채로 남아 그래프가 아래로 밀린 것처럼 보였다. */}
             <View style={[styles.xAxisRow, { top: plotHeight + 5 }]}>
               {points.map((p, i) => (
-                <Text
+                <XAxisLabelButton
                   key={i}
-                  style={[
-                    styles.xLabel,
-                    { left: xOf(i) - 18 },
-                    p.isAnchor ? styles.xLabelAnchor : null,
-                  ]}
-                >
-                  {p.label}
-                </Text>
+                  label={p.label}
+                  isAnchor={p.isAnchor}
+                  selected={i === selectedIndex}
+                  onPress={() => onSelect(i, p)}
+                  style={[styles.xLabel, { left: xOf(i) - 18 }]}
+                />
               ))}
             </View>
           </View>
@@ -311,15 +318,11 @@ const styles = StyleSheet.create({
     height: 16,
   },
 
+  // 자리만 잡는다 — 글자 모양(크기·굵기·고른 칸 색)은 `XAxisLabelButton` 이 정한다.
+  // 두 곳에서 정하면 수온·pH 탭과 글자가 미묘하게 어긋난다.
   xLabel: {
     position: "absolute",
     width: 36,
-    textAlign: "center",
-    fontSize: 10,
-    color: colors.text,
-  },
-
-  xLabelAnchor: {
-    fontFamily: "Pretendard-SemiBold",
+    height: 16,
   },
 });
