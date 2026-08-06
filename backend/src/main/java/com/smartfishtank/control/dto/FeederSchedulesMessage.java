@@ -7,7 +7,7 @@ import java.util.List;
  * <b>retain=true · QoS 1</b> ({@code FEEDER_MQTT_CONTRACT.md} 1장).
  *
  * <pre>
- * {"configVersion":1785888123456,"schedules":[{"time":"18:00","targetGrams":0.5}]}
+ * {"configVersion":1785888123456,"schedules":[{"time":"09:30","targetPellets":5}]}
  * </pre>
  *
  * <p>증분(diff)을 보내면 기기가 꺼져 있던 동안의 변경을 놓쳐 <b>영영 어긋난다.</b>

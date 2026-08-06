@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
  * <p>이전에는 {@code {"amountG":0.5}} 를 받아 폴백 사슬(본문 → 저장된 설정 → 서버 기본값 0.5g)로
  * 급여량을 정하고 초로 환산해 발행했다. 계약서({@code FEEDER_MQTT_CONTRACT.md} 3장)가
  * 그 구조를 없앴다 — <b>명령 페이로드에 급여량이 없고</b> 기기가
- * {@code config/feeder/schedules} 로 저장해 둔 {@code targetGrams} 로 급여한다.
+ * {@code config/feeder/schedules} 로 저장해 둔 {@code targetPellets} 로 급여한다.
  *
  * <p>그래서 급여량의 원천은 <b>{@code tank_setting.feed_amount_g} 하나</b>다.
  * 본문을 계속 받으면 <b>화면이 보낸 값이 반영되지 않는데 반영된 것처럼 보인다</b> —

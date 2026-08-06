@@ -14,9 +14,10 @@ package com.smartfishtank.control.dto;
  *
  * <h2>🔴 급여량을 싣지 않는다 (S15P11E205-257)</h2>
  *
- * <p>계약서 129행 — 기기가 {@code config/feeder/schedules} 로 저장해 둔 {@code targetGrams} 를 쓴다.
+ * <p>계약서 129행 — 기기가 {@code config/feeder/schedules} 로 저장해 둔 {@code targetPellets} 를 쓴다.
  * 131-139행이 <b>보내지 않을 필드</b>를 명시했다:
- * {@code targetGrams} · {@code amountGrams} · {@code durationMs} · {@code durationSec} · {@code type}.
+ * {@code targetPellets}(옛 {@code targetGrams}) · {@code amountGrams} · {@code durationMs} ·
+ * {@code durationSec} · {@code type}.
  *
  * <p>결과적으로 <b>수동 급여는 저장된 급여 설정에 의존한다.</b> 한 번도 저장하지 않았으면
  * 기기에 급여량이 없어 {@code SCHEDULE_NOT_CONFIGURED} 로 실패한다 —

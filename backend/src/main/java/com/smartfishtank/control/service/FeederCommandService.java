@@ -46,7 +46,7 @@ import java.time.ZoneOffset;
  *
  * <p>계약서({@code FEEDER_MQTT_CONTRACT.md} 3장)가 명령 페이로드를
  * {@code {"commandId","action"}} 두 필드로 고정했다. 기기는
- * {@code config/feeder/schedules} 로 저장해 둔 {@code targetGrams} 로 급여한다.
+ * {@code config/feeder/schedules} 로 저장해 둔 {@code targetPellets} 로 급여한다.
  *
  * <p>그래서 <b>백엔드는 환산을 하지 않고</b>({@code FeedAmountConverter} 삭제,
  * {@code actuator.feed_g_per_sec} 미사용) 대신 <b>저장값이 있는지만 확인</b>한다.
@@ -86,7 +86,7 @@ public class FeederCommandService {
 
         // 🔴 저장된 급여량이 없으면 발행하지 않는다.
         // 명령에 급여량을 싣지 않으므로(계약서 3장) 기기는 config/feeder/schedules 로 받아 둔
-        // targetGrams 로 급여한다. 한 번도 저장하지 않았다면 기기에도 값이 없어
+        // targetPellets 로 급여한다. 한 번도 저장하지 않았다면 기기에도 값이 없어
         // SCHEDULE_NOT_CONFIGURED 로 실패할 것이 확실하다.
         if (!settings.isPublishable()) {
             String reason = "급여량이 저장되지 않아 급여할 수 없습니다. 급여 설정을 먼저 저장해주세요.";
