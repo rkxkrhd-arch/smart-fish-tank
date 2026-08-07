@@ -2,6 +2,7 @@
   "expo": {
     "name": "Smart Fish Tank",
     "slug": "mobile",
+    "owner": "daegyu-songs-team",
     "version": "1.0.0",
     "scheme": "mobile",
     "orientation": "default",
@@ -21,8 +22,7 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/icon.png",
         "backgroundColor": "#ffffff"
-      },
-      "usesCleartextTraffic": true
+      }
     },
     "plugins": [
       "expo-router",
@@ -42,7 +42,21 @@
         {
           "defaultChannel": "default"
         }
+      ],
+      [
+        "expo-build-properties",
+        {
+          "android": {
+            "usesCleartextTraffic": true
+          }
+        }
       ]
-    ]
+    ],
+    "extra": {
+      "router": {},
+      "eas": {
+        "projectId": "e6555c61-3a1f-41e5-89cb-eaed479930ca"
+      }
+    }
   }
 }
