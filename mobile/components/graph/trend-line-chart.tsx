@@ -1,70 +1,55 @@
 import { useWindowDimensions } from "react-native";
 import { LineChart } from "react-native-gifted-charts";
 
-import { XAxisLabelButton } from "@/components/graph/x-axis-label-button";
-import { colors } from "@/constants/theme";
-import { ChartPoint } from "@/constants/graph-mock";
 import {
-  CARD_PADDING,
+  LabelAnchor,
+  XAxisLabelButton,
+} from "@/components/graph/x-axis-label-button";
+import { colors } from "@/constants/theme";
+import { ChartPoint } from "@/constants/graph-metrics";
+import {
+  CHART_OVERFLOW_TOP,
   chartHeights,
+  CHART_SECTIONS,
+  chartViewportWidth,
   POINT_SPACING,
-  SCREEN_PADDING,
+  trendYScale,
   Y_AXIS_WIDTH,
+  yAxisTexts,
 } from "@/constants/graph-layout";
-
-const SECTIONS = 4;
-
-/** 눈금 간격으로 쓸 만한 값들. 3.7 같은 간격은 축을 읽기 어렵게 만든다. */
-const NICE_STEPS = [1, 2, 2.5, 5, 10];
-
-/** raw 이상인 눈금 후보들을 작은 것부터. 3.7 같은 간격은 축을 읽기 어렵게 만든다. */
-function stepCandidates(raw: number): number[] {
-  const exp = Math.floor(Math.log10(raw));
-  return [exp, exp + 1, exp + 2].flatMap((e) =>
-    NICE_STEPS.map((s) => s * Math.pow(10, e)),
-  );
-}
+import { useOlderPage } from "@/components/graph/use-older-page";
 
 /**
- * 데이터 범위에 맞춰 y축을 잡는다.
+ * 수온·pH 추이 선 그래프.
  *
- * 기본값은 0부터 그리는데, 수온 24~26 · pH 8.2 처럼 0에서 먼 값은
- * 선이 위쪽에 눌려붙어 변화가 안 보인다. 실제 최소·최대 주변만 보여준다.
- *
- * 눈금 간격은 "최소·최대가 SECTIONS 칸 안에 들어가는 가장 작은 값"으로 고른다.
- * 간격부터 정하고 칸을 채우면 남는 위쪽 여백이 커진다(수온 24~27 인데 축이 32까지).
+ * y축은 데이터를 따라 움직인다(`trendYScale`) — 0부터 그리면 수온 24~26 이 위쪽에
+ * 눌러붙어 변화가 안 보인다. x축 라벨 형식은 화면이 정해서 내려준다(`toChartPoints`).
  */
-function yScale(values: number[], digits: number) {
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
-
-  // 점이 하나뿐이거나 값이 전부 같으면 나눌 폭이 없다. 자리수에 맞춰 임의 폭을 준다.
-  const span = hi - lo || Math.pow(10, -digits) * 10;
-
-  const candidates = stepCandidates(span / SECTIONS);
-  const step =
-    candidates.find(
-      (s) => Math.ceil(hi / s) - Math.floor(lo / s) <= SECTIONS,
-    ) ?? candidates[candidates.length - 1];
-
-  const base = Math.floor(lo / step) * step;
-
-  return { base, step, range: step * SECTIONS };
-}
-
 export function TrendLineChart({
   points,
   unit,
   height,
-  digits = 1,
+  digits,
   selectedIndex,
   onSelect,
+  canLoadOlder,
+  onLoadOlder,
 }: {
   points: ChartPoint[];
   unit: string;
   height: number;
-  /** 값·축 라벨 소수 자리수. 서버 원값은 24.4923 처럼 길다. */
-  digits?: number;
+  /** 더 과거가 남아 있는가. 근거는 {@link useOlderPage} */
+  canLoadOlder: boolean;
+  /** 왼쪽 끝에 닿았다. 더 과거 한 페이지를 받아 앞에 붙인다 */
+  onLoadOlder: () => void;
+  /**
+   * 점 위 값 라벨의 소수 자리수(`METRICS.digits`). 수온·pH 는 2다.
+   *
+   * ⚠️ **y축 눈금은 이걸 쓰지 않는다.** 눈금 자리수는 눈금 간격에서 나온다
+   *    (`YScale.digits`) — 간격이 1인데 "24.00" 을 찍으면 축 칸을 넘겨 잘린다.
+   *    같은 화면에 값은 2자리, 축은 정수로 뜨는 게 맞다.
+   */
+  digits: number;
   /**
    * 지금 고른 칸의 **인덱스**. 없으면 `null`.
    *
@@ -72,20 +57,27 @@ export function TrendLineChart({
    *    엉뚱한 칸이 같이 선택된 것처럼 보인다.
    */
   selectedIndex: number | null;
-  onSelect: (index: number, point: ChartPoint) => void;
+  /** 고른 칸과 그 라벨의 화면 위치. 위치는 값 말풍선을 그 위에 띄우는 데 쓴다 */
+  onSelect: (index: number, anchor: LabelAnchor | null) => void;
 }) {
   const { width } = useWindowDimensions();
-  const viewportWidth = width - SCREEN_PADDING - CARD_PADDING - Y_AXIS_WIDTH;
+  const viewportWidth = chartViewportWidth(width);
   const { plotHeight } = chartHeights(height);
 
-  const { base, step, range } = yScale(
+  const older = useOlderPage({
+    count: points.length,
+    canLoadOlder,
+    onLoadOlder,
+  });
+
+  // y축을 표기 해상도보다 더 확대하지 않는다. 2자리로 쓰는 값이면 0.01 이 하한이다
+  // — 근거는 `trendYScale` 의 `minStep` 주석.
+  const scale = trendYScale(
     points.map((p) => p.value),
-    digits,
+    Math.pow(10, -digits),
   );
 
-  const axisLabels = Array.from({ length: SECTIONS + 1 }, (_, i) =>
-    (base + step * i).toFixed(digits),
-  );
+  const text = (value: number) => `${value.toFixed(digits)}${unit}`;
 
   const data = points.map((p, i) => ({
     value: p.value,
@@ -94,7 +86,7 @@ export function TrendLineChart({
     // 고른 칸은 점을 크게 띄운다 — 아래 라벨만 색이 바뀌면 그래프의 어느 지점인지 눈이 못 찾는다.
     dataPointColor: colors.chartLine,
     dataPointRadius: i === selectedIndex ? 5 : 3,
-    dataPointText: p.isAnchor ? `${p.value.toFixed(digits)}${unit}` : undefined,
+    dataPointText: p.isAnchor ? text(p.value) : undefined,
     textColor: colors.text,
     textFontSize: 10,
     textShiftY: -8,
@@ -105,7 +97,7 @@ export function TrendLineChart({
         label={p.label}
         isAnchor={p.isAnchor}
         selected={i === selectedIndex}
-        onPress={() => onSelect(i, p)}
+        onPress={(anchor) => onSelect(i, anchor)}
       />
     ),
   }));
@@ -116,7 +108,7 @@ export function TrendLineChart({
       width={viewportWidth}
       yAxisLabelWidth={Y_AXIS_WIDTH}
       height={plotHeight}
-      overflowTop={20}
+      overflowTop={CHART_OVERFLOW_TOP}
       spacing={POINT_SPACING}
       initialSpacing={12}
       endSpacing={20}
@@ -134,17 +126,34 @@ export function TrendLineChart({
       verticalLinesUptoDataPoint
       rulesType="solid"
       rulesColor={colors.border}
-      noOfSections={SECTIONS}
-      yAxisOffset={base}
-      maxValue={range}
-      stepValue={step}
-      yAxisLabelTexts={axisLabels}
-      yAxisTextStyle={{ color: colors.text, fontSize: 10 }}
-      xAxisLabelTextStyle={{ color: colors.text, fontSize: 10 }}
+      noOfSections={CHART_SECTIONS}
+      yAxisOffset={scale.base}
+      maxValue={scale.range}
+      stepValue={scale.step}
+      yAxisLabelTexts={yAxisTexts(scale)}
+      yAxisTextStyle={{
+        color: colors.text,
+        fontSize: 10,
+        fontFamily: "Pretendard-Bold",
+      }}
+      /*
+       * 실제 x축 글자는 `labelComponent`(XAxisLabelButton)가 그린다. 이 값은 그 자리가
+       * 비었을 때만 쓰이는 대비책이라, 굵기를 같이 올려 두 경로가 갈라지지 않게 한다.
+       */
+      xAxisLabelTextStyle={{
+        color: colors.text,
+        fontSize: 10,
+        fontFamily: "Pretendard-Bold",
+      }}
       yAxisColor={colors.text}
       xAxisColor={colors.text}
       yAxisLabelSuffix={unit}
-      scrollToEnd
+      // 🔴 `scrollToEnd` 는 과거를 받기 전까지만 참이다. 켜 두면 앞에 붙일 때마다
+      //    콘텐츠 폭이 변해 현재로 튕겨 나간다(`useOlderPage` 주석).
+      scrollRef={older.scrollRef}
+      onScroll={older.handleScroll}
+      scrollEventThrottle={16}
+      scrollToEnd={older.scrollToEnd}
       showScrollIndicator
       nestedScrollEnabled
       /*
@@ -152,8 +161,8 @@ export function TrendLineChart({
        *
        * 값을 보여주던 방법이지만(S15P11E205-273) 누른 채 끌기를 가져가서 **가로 스크롤을
        * 막았다** — 차트가 가로 ScrollView 안이라 둘이 같은 제스처를 놓고 다툰다.
-       * 지금은 x축 라벨의 짧은 탭으로 고르고 값은 차트 위 고정 줄에 뜬다
-       * (`PointDetailBar`). 되살리지 마라 — 스크롤이 다시 막힌다.
+       * 지금은 x축 라벨의 짧은 탭으로 고르고 값은 그래프 아래 값 바에 뜬다
+       * (`StatSummaryBar`). 되살리지 마라 — 스크롤이 다시 막힌다.
        */
     />
   );

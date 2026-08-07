@@ -1,5 +1,5 @@
 import { TabBar } from "@/components/tab-bar";
-import { RangeId } from "@/constants/graph-mock";
+import { RangeId } from "@/constants/graph-metrics";
 
 const OPTIONS: { id: RangeId; label: string }[] = [
   { id: "hour", label: "시간" },

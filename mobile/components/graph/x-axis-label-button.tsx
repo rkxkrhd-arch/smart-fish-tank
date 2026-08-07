@@ -1,7 +1,22 @@
-import { Pressable, StyleSheet, StyleProp, ViewStyle } from "react-native";
+import { useRef } from "react";
+import { Pressable, StyleSheet, StyleProp, View, ViewStyle } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
+
+/**
+ * 눌린 라벨이 **화면 어디에** 있었는지. 값 말풍선을 그 위에 띄우는 데 쓴다.
+ *
+ * 🔴 창(window) 기준이다. 차트가 자기 안에 가로 ScrollView 를 들고 있어서
+ *    (gifted-charts 는 그 스크롤 위치를 밖으로 안 내준다) 인덱스만으로는 x 를 계산할 수 없다.
+ *    누르는 순간 자기 자신을 재는 것이 스크롤 상태와 무관한 유일한 방법이다.
+ */
+export type LabelAnchor = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
 /**
  * 누를 수 있는 x축 라벨 (S15P11E205-276).
@@ -28,17 +43,35 @@ export function XAxisLabelButton({
   label: string;
   isAnchor?: boolean;
   selected: boolean;
-  onPress: () => void;
+  /**
+   * 눌렸을 때. 라벨이 그때 화면 어디에 있었는지를 같이 준다 — 못 재면 `null` 이고,
+   * 그때는 말풍선 없이 선택만 된다(그래프 위 강조는 그대로 보인다).
+   */
+  onPress: (anchor: LabelAnchor | null) => void;
   /**
    * 직접 배치하는 차트(암모니아)가 자리를 잡아 주기 위한 통로.
    * gifted-charts 쪽은 컨테이너가 이미 자리를 잡아 줘서 넘기지 않는다.
    */
   style?: StyleProp<ViewStyle>;
 }) {
+  const ref = useRef<View>(null);
+
+  function handlePress() {
+    const node = ref.current;
+    if (!node) return onPress(null);
+
+    // measureInWindow 는 콜백으로 돌아온다. 이 시점의 좌표라 스크롤 중이면 어긋날 수
+    // 있지만, 탭은 스크롤이 멈춘 뒤에 들어온다.
+    node.measureInWindow((x, y, width, height) =>
+      onPress({ x, y, width, height }),
+    );
+  }
+
   return (
     <Pressable
+      ref={ref}
       style={[styles.button, style]}
-      onPress={onPress}
+      onPress={handlePress}
       // 라벨 칸은 높이가 18dp 뿐이라 그대로면 손가락으로 맞추기 어렵다.
       // 위아래로만 넓힌다 — 좌우로 넓히면 옆 칸의 영역과 겹친다.
       hitSlop={{ top: 8, bottom: 12 }}
@@ -64,20 +97,23 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
+  // 축 글자는 전부 굵게 간다 — 10dp 라 얇으면 그래프 선에 묻힌다.
   label: {
     fontSize: 10,
+    fontFamily: "Pretendard-Bold",
     color: colors.text,
     textAlign: "center",
   },
 
-  // 눈금이 되는 칸(정시·자정)은 원래 굵게 그렸다. 누르기 전 모습이 바뀌면 안 된다.
+  // 눈금이 되는 칸(정시·자정)은 한 단계 더 굵다. 기본이 Bold 로 올라온 만큼
+  // 여기도 같이 올려야 눈금과 사잇값의 층이 남는다 — 둘 다 Bold 면 축이 평평해진다.
   anchor: {
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-ExtraBold",
   },
 
-  // 고른 칸은 색으로 표시한다. 굵기로만 하면 anchor 와 구분이 안 된다.
+  // 🔴 고른 칸은 **색만** 바꾼다. 굵기를 여기서 다시 정하면 뒤에 오는 이 규칙이
+  //    anchor 의 ExtraBold 를 덮어써서, 눈금 칸을 고르는 순간 글자가 오히려 얇아진다.
   selected: {
-    fontFamily: "Pretendard-Bold",
     color: colors.chartLine,
   },
 });

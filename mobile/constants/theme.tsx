@@ -10,10 +10,13 @@ export const colors = {
   black: "#000000", // 카메라 미리보기 등 순수 검정 배경
   white: "#ffffff", // 어두운 배경 위 흰 글자
 
-  // 장치가 켜져 있을 때 쓰는 초록 계열
-  onTint: "#e0f7e8", // 아이콘 뒤 배경
-  onIcon: "#22c55e", // 아이콘 색
-  onBorder: "#006e25", // 카드 테두리, 보조 텍스트 색
+  // 장치가 켜져 있을 때 쓰는 초록 계열.
+  // 🔴 세 값 모두 ALERT_STAGE_STYLE.NORMAL("정상")과 같은 색이다 — 같은 화면에서
+  //    센서 카드의 "정상" 과 자동제어 ON 이 다른 초록이면 두 초록이 다른 뜻처럼 읽힌다.
+  //    (alert-stage.ts 의 NORMAL: tint #e0f7e8 · accent #22c55e)
+  onTint: "#e0f7e8", // 아이콘 뒤 배경 = NORMAL.tint
+  onIcon: "#22c55e", // 아이콘 색 = NORMAL.accent
+  onBorder: "#22c55e", // 카드 테두리, 보조 텍스트 색 = NORMAL.accent
 
   // 장치가 꺼져 있을 때 쓰는 회색 계열
   offTint: "#f2f2f4",
