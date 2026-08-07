@@ -13,29 +13,40 @@
 # 그러면 내부 배포 설치 페이지에 QR·Install 버튼이 나오지 않아 폰으로 받을 수 없다.
 #
 # 부수 효과로 업로드가 4분 걸렸다. 추적 파일은 638 개에 수십 MB 뿐인데 1.3GB 가 올라갔다.
+#
+# 🔴 디렉터리 규칙에 **끝 슬래시를 붙이지 않는다.** EAS 는 fs.cp 의 filter 로 항목을 하나씩
+#    거르는데(vcs/local.js makeShallowCopyAsync), 거기 넘어오는 경로에는 끝 슬래시가 없다.
+#    그래서 `mobile/android/` 는 하위 파일만 걸러내고 디렉터리 자체는 통과시킨다 —
+#    빈 `mobile/android/` 가 업로드에 남는다. 확인한 결과다:
+#
+#      ignore().add('mobile/android/').ignores('mobile\android')  -> false
+#      ignore().add('mobile/android' ).ignores('mobile\android')  -> true
+#
+#    빈 네이티브 폴더는 잘해야 무의미하고, 나쁘면 EAS 가 prebuild 된 bare 프로젝트로 오인해
+#    `expo prebuild` 를 건너뛴다. 굳이 시험할 이유가 없으니 슬래시를 뺀다.
 
 # ── 다른 파트. 모바일 앱 빌드와 무관하다 ──
-ai/
-backend/
-infra/
-smartFishTank_HW/
-docs/
+ai
+backend
+infra
+smartFishTank_HW
+docs
 
 # ── 의존성·빌드 산출물 ──
-**/node_modules/
-**/build/
-**/.gradle/
-**/__pycache__/
-**/.venv/
+**/node_modules
+**/build
+**/.gradle
+**/__pycache__
+**/.venv
 
 # ── 네이티브 폴더. 클라우드에서 expo prebuild 로 다시 만든다 ──
-mobile/android/
-mobile/ios/
+mobile/android
+mobile/ios
 
 # ── Expo 로컬 캐시 ──
-mobile/.expo/
-mobile/dist/
-mobile/web-build/
+mobile/.expo
+mobile/dist
+mobile/web-build
 
 # ── 비밀값. 환경변수는 EAS 에 올린 것을 쓴다(eas env:push) ──
 **/.env
@@ -48,4 +59,4 @@ mobile/web-build/
 *.mobileprovision
 
 # ── README 스크린샷. 빌드에 쓰이지 않는다 ──
-mobile/docs/
+mobile/docs
