@@ -64,17 +64,37 @@ public interface SensorReadingRepository extends JpaRepository<SensorReading, Lo
     // ═════════════════════════════════════════════════════════════════════════
 
     /**
-     * 센서별 최신 1건씩. <b>"최신 measured_at 의 행 전부" 가 아니다.</b>
+     * 센서별 최신 1건씩. <b>"최신 시각의 행 전부" 가 아니다.</b>
      *
-     * <p>지금 PH·AMMONIA 센서가 고장나 행 자체가 없다. 전역 MAX(measured_at) 로 잡으면
-     * 그 시각에 값이 있는 센서만 나오고 고장난 센서는 통째로 빠진다.
-     * 센서별로 각각 MAX 를 잡아야 "pH 는 3시간 전 값" 을 표현할 수 있다.
+     * <p>지금 PH·AMMONIA 센서가 고장나 행 자체가 없다. 전역 MAX 로 잡으면 그 시각에 값이
+     * 있는 센서만 나오고 고장난 센서는 통째로 빠진다. 센서별로 각각 MAX 를 잡아야
+     * "pH 는 3시간 전 값" 을 표현할 수 있다.
+     *
+     * <h2>🔴 "최신" 은 {@code received_at} 으로 고른다 — {@code measured_at} 이 아니다</h2>
+     *
+     * {@code measured_at} 은 <b>기기가 적어 보낸 시각</b>이라 기기 시계가 틀리면 같이 틀린다.
+     * 실제로 이 어항은 +9시간 미래로 찍힌 행이 41만 건 쌓여 있고, {@code MAX(measured_at)} 은
+     * <b>그중 하나를 영원히 최신으로 뽑는다.</b> 그 뒤에 들어온 정상 행 수천 건이 전부 진다.
+     *
+     * <p>증상이 고약하다 — 뽑힌 행의 신선도는 {@code received_at} 으로 재므로
+     * ({@code SensorQueryService.toItem}) <b>"제일 최신인데 8시간 전 값"</b> 이라는 모순된
+     * 결과가 나오고, {@code stale=true} 가 되어 화면이 값을 통째로 버린다. 염도는 MQTT 에
+     * 없어 이 API 가 유일한 경로라 <b>홈 화면에서 염도만 계속 "—" 로 보였다.</b>
+     * 한 건을 지워도 다음 행이 올라올 뿐이라 데이터를 지워서는 해결되지 않는다.
+     *
+     * <p>{@code received_at} 은 <b>우리 서버가 찍는 값</b>이라 기기 시계와 무관하게 단조
+     * 증가한다. 고르는 기준과 재는 기준이 같아야 이 모순이 생기지 않는다.
+     *
+     * <p>정밀도도 이쪽이 낫다 — {@code measured_at} 은 기기가 초 단위로 보내 같은 초의 행이
+     * 여러 건 나올 수 있지만 {@code received_at} 은 {@code DATETIME(3)} 에 밀리초까지 찍힌다.
      *
      * <p>{@code measured_at >= :prunedFrom} 은 <b>파티션 프루닝 전용</b>이다. 빼지 마라 —
      * sensor_reading 은 measured_at 으로 RANGE 파티션돼 있고, 이 조건이 없으면
      * 전 파티션을 스캔한다. 서브쿼리와 바깥 쿼리 <b>양쪽 모두</b>에 있어야 둘 다 프루닝된다.
+     * 고르는 기준을 옮긴 뒤에도 <b>이 조건은 measured_at 이어야 한다</b> — received_at 으로
+     * 바꾸면 파티션 프루닝이 통째로 죽는다.
      *
-     * <p>상한을 두지 않는 이유 — Pico 시계가 +9시간 미래라 {@code measured_at <= now} 를 걸면
+     * <p>상한을 두지 않는 이유 — 기기 시계가 +9시간 미래라 {@code measured_at <= now} 를 걸면
      * <b>모든 데이터가 걸러진다.</b> 실측으로 확인된 함정이다.
      */
     @Query(value = """
@@ -85,13 +105,13 @@ public interface SensorReadingRepository extends JpaRepository<SensorReading, Lo
                    sr.measured_at AS measuredAt,
                    sr.received_at AS receivedAt
               FROM sensor_reading sr
-              JOIN (SELECT sensor_type, MAX(measured_at) AS m
+              JOIN (SELECT sensor_type, MAX(received_at) AS m
                       FROM sensor_reading
                      WHERE tank_id = :tankId
                        AND measured_at >= :prunedFrom
                      GROUP BY sensor_type) latest
                 ON sr.sensor_type = latest.sensor_type
-               AND sr.measured_at = latest.m
+               AND sr.received_at = latest.m
              WHERE sr.tank_id = :tankId
                AND sr.measured_at >= :prunedFrom
             """, nativeQuery = true)
