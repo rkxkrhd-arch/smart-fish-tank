@@ -33,6 +33,18 @@ import { getSensorTankId, getUserId } from "@/lib/storage";
 type HistoryKey = `${GraphMetric}:${GraphInterval}`;
 
 /**
+ * 한 번에 받아 오는 버킷 개수.
+ *
+ * 🔴 **안 보내면 서버가 10개만 준다**(`GraphQueryService.DEFAULT_SIZE`). 시간 탭이
+ *    10시간짜리가 되어, 아래 값 바가 말하는 "최근 24시간" 과 위 그래프가 서로 다른
+ *    기간을 보여준다. 그동안 이게 안 보였던 건 아무도 `size` 를 안 보냈기 때문이다.
+ *
+ * 시간은 24(하루), 일은 30(한 달)이다 — 화면이 처음부터 제 이름값을 하는 크기이면서,
+ * 왼쪽으로 더 밀면 같은 크기로 한 페이지씩 과거가 붙는다. 서버 상한은 100이다.
+ */
+const PAGE_SIZE: Record<GraphInterval, number> = { HOUR: 24, DAY: 30 };
+
+/**
  * AI 요약을 만들 때 서버에 보내는 구간. **고정값이다.**
  *
  * 🔴 서버는 interval 에 따라 다른 문장을 만든다(화면에 그려진 버킷을 보고 쓰기 때문).
@@ -67,6 +79,13 @@ type State = {
    *    "불러올 수 없습니다" 가 잠깐 떴다가 "만들고 있어요" 로 바뀌는 깜빡임이 생긴다.
    */
   aiFailed: Partial<Record<GraphMetric, true>>;
+  /**
+   * 과거 페이지를 지금 받고 있는 조합.
+   *
+   * 🔴 없으면 **같은 페이지를 수십 번 요청한다.** 왼쪽 끝 판정이 스크롤 이벤트마다(16ms)
+   *    돌아서, 응답이 도착하기 전까지 계속 참이기 때문이다.
+   */
+  olderPending: Partial<Record<HistoryKey, true>>;
   /** 마지막으로 서버에서 받아온 시각. 화면에 "마지막 갱신"으로 보여준다. */
   updatedAt: number | null;
   loading: boolean;
@@ -79,6 +98,7 @@ let state: State = {
   aiSummary: {},
   aiPending: {},
   aiFailed: {},
+  olderPending: {},
   updatedAt: null,
   loading: false,
   failed: false,
@@ -129,7 +149,13 @@ async function refreshGraph(): Promise<void> {
       metrics.flatMap((metric) =>
         intervals.map(async (interval) => ({
           key: `${metric}:${interval}` as HistoryKey,
-          data: await getGraphHistory(userId, tankId, metric, interval),
+          data: await getGraphHistory(
+            userId,
+            tankId,
+            metric,
+            interval,
+            PAGE_SIZE[interval],
+          ),
         })),
       ),
     ),
@@ -159,10 +185,73 @@ async function refreshGraph(): Promise<void> {
   setState({
     history: nextHistory,
     summary: nextSummary,
+    // 새로고침은 첫 페이지로 되돌리는 것이다. 받던 과거 페이지 표시가 남아 있으면
+    // 그 응답이 도착했을 때 이미 없는 캐시에 이어붙는다.
+    olderPending: {},
     updatedAt: gotAny ? Date.now() : state.updatedAt,
     loading: false,
     failed: !gotAny,
   });
+}
+
+/**
+ * 이 조합의 **더 과거** 한 페이지를 받아 앞에 이어붙인다. 그래프를 왼쪽 끝까지 밀면 불린다.
+ *
+ * 🔴 `nextCursor` 가 `null` 이면 아무것도 안 한다 — 그게 서버가 말하는 "여기가 끝" 이다
+ *    (`hasMore` 와 한 곳에서 같이 정해진다). 이걸 안 보고 커서를 계속 뒤로 밀면
+ *    **데이터가 영영 없는 지표에서 빈 페이지가 끝없이 나온다.**
+ *
+ * 🔴 `to` 는 **첫 페이지 것을 그대로 둔다.** 이 값이 x축 라벨의 기준시각이라
+ *    (`withAnchors` 의 `windowEnd`), 과거 페이지의 `to` 로 덮으면 "현재" 가 과거로
+ *    옮겨가고 축 라벨이 통째로 밀린다.
+ */
+async function loadOlder(
+  metric: GraphMetric,
+  interval: GraphInterval,
+): Promise<void> {
+  const key = `${metric}:${interval}` as HistoryKey;
+  const current = state.history[key];
+
+  if (!current?.nextCursor || state.olderPending[key]) return;
+
+  setState({ olderPending: { ...state.olderPending, [key]: true } });
+
+  const [userId, tankId] = await Promise.all([getUserId(), getSensorTankId()]);
+
+  const page =
+    userId === null || tankId === null
+      ? null
+      : await getGraphHistory(
+          userId,
+          tankId,
+          metric,
+          interval,
+          PAGE_SIZE[interval],
+          current.nextCursor,
+        );
+
+  // 기다리는 동안 새로고침이 캐시를 갈아 끼웠을 수 있다. 그때 이어붙이면 이미 화면에
+  // 없는 창에 과거를 붙이게 된다 — 커서가 그대로일 때만 반영한다.
+  const latest = state.history[key];
+  if (page && latest && latest.nextCursor === current.nextCursor) {
+    setState({
+      history: {
+        ...state.history,
+        [key]: {
+          ...latest,
+          from: page.from,
+          nextCursor: page.nextCursor,
+          hasMore: page.hasMore,
+          points: [...page.points, ...latest.points],
+          pointCount: page.points.length + latest.points.length,
+        },
+      },
+    });
+  }
+
+  const nextPending = { ...state.olderPending };
+  delete nextPending[key];
+  setState({ olderPending: nextPending });
 }
 
 /**
@@ -252,6 +341,13 @@ export function useGraphStore() {
     [snapshot.summary],
   );
 
+  /** 이 조합에 더 과거가 남아 있는가. 없으면 왼쪽 끝에 닿아도 요청하지 않는다. */
+  const hasOlderOf = useCallback(
+    (metric: GraphMetric, interval: GraphInterval) =>
+      snapshot.history[`${metric}:${interval}`]?.nextCursor != null,
+    [snapshot.history],
+  );
+
   /**
    * 이 조합의 AI 요약 문장.
    *
@@ -279,6 +375,8 @@ export function useGraphStore() {
     /** 한 번이라도 받아본 적이 있나. 첫 진입 자동 갱신 판단에 쓴다. */
     loaded: snapshot.updatedAt !== null,
     refresh: refreshGraph,
+    hasOlderOf,
+    loadOlder,
     ensureAiSummary,
     refreshAiSummary,
   };

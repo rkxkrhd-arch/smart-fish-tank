@@ -78,14 +78,35 @@ export type GraphAiSummary = {
   source: "MODEL" | "NO_DATA" | "FALLBACK";
 };
 
+/**
+ * 버킷 이력 한 페이지.
+ *
+ * 🔴 **`size` 를 반드시 보낸다.** 서버 기본값이 10이라(`GraphQueryService.DEFAULT_SIZE`)
+ *    안 보내면 시간 탭이 10시간, 일 탭이 10일치만 온다 — 아래 통계 바는 "최근 24시간"
+ *    이라고 말하는데 위 그래프는 10시간짜리인 상태가 된다. 상한 100은 서버가 자른다.
+ *
+ * @param cursor 이 페이지 창의 **배타 상한**. 없으면 지금부터 뒤로 `size` 칸이다.
+ *   더 과거를 받으려면 직전 응답의 `nextCursor` 를 그대로 넣는다.
+ *
+ *   🔴 커서를 응답 데이터에서 직접 만들지 마라. 서버는 `from = cursor − size × interval` 로
+ *      **시간 격자에서** 창을 잡는다. 그래서 한 페이지가 통째로 비어도 다음 커서가 나오고
+ *      페이징이 안 막힌다(`GraphHistoryResponse` 주석). 가장 오래된 점에서 커서를 뽑으면
+ *      빈 구간에서 영구히 멈춘다.
+ */
 export async function getGraphHistory(
   userId: number,
   tankId: number,
   metric: GraphMetric,
   interval: GraphInterval,
+  size: number,
+  cursor?: string,
 ): Promise<GraphHistory | null> {
+  const query =
+    `metric=${metric}&interval=${interval}&size=${size}` +
+    (cursor ? `&cursor=${encodeURIComponent(cursor)}` : "");
+
   const result = await apiGet<GraphHistory>(
-    `/api/v1/tanks/${tankId}/graph/history?metric=${metric}&interval=${interval}`,
+    `/api/v1/tanks/${tankId}/graph/history?${query}`,
     { headers: { "X-User-Id": String(userId) }, timeoutMs: 6000 },
   );
 

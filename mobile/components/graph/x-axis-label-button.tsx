@@ -1,7 +1,22 @@
-import { Pressable, StyleSheet, StyleProp, ViewStyle } from "react-native";
+import { useRef } from "react";
+import { Pressable, StyleSheet, StyleProp, View, ViewStyle } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
+
+/**
+ * 눌린 라벨이 **화면 어디에** 있었는지. 값 말풍선을 그 위에 띄우는 데 쓴다.
+ *
+ * 🔴 창(window) 기준이다. 차트가 자기 안에 가로 ScrollView 를 들고 있어서
+ *    (gifted-charts 는 그 스크롤 위치를 밖으로 안 내준다) 인덱스만으로는 x 를 계산할 수 없다.
+ *    누르는 순간 자기 자신을 재는 것이 스크롤 상태와 무관한 유일한 방법이다.
+ */
+export type LabelAnchor = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 
 /**
  * 누를 수 있는 x축 라벨 (S15P11E205-276).
@@ -28,17 +43,35 @@ export function XAxisLabelButton({
   label: string;
   isAnchor?: boolean;
   selected: boolean;
-  onPress: () => void;
+  /**
+   * 눌렸을 때. 라벨이 그때 화면 어디에 있었는지를 같이 준다 — 못 재면 `null` 이고,
+   * 그때는 말풍선 없이 선택만 된다(그래프 위 강조는 그대로 보인다).
+   */
+  onPress: (anchor: LabelAnchor | null) => void;
   /**
    * 직접 배치하는 차트(암모니아)가 자리를 잡아 주기 위한 통로.
    * gifted-charts 쪽은 컨테이너가 이미 자리를 잡아 줘서 넘기지 않는다.
    */
   style?: StyleProp<ViewStyle>;
 }) {
+  const ref = useRef<View>(null);
+
+  function handlePress() {
+    const node = ref.current;
+    if (!node) return onPress(null);
+
+    // measureInWindow 는 콜백으로 돌아온다. 이 시점의 좌표라 스크롤 중이면 어긋날 수
+    // 있지만, 탭은 스크롤이 멈춘 뒤에 들어온다.
+    node.measureInWindow((x, y, width, height) =>
+      onPress({ x, y, width, height }),
+    );
+  }
+
   return (
     <Pressable
+      ref={ref}
       style={[styles.button, style]}
-      onPress={onPress}
+      onPress={handlePress}
       // 라벨 칸은 높이가 18dp 뿐이라 그대로면 손가락으로 맞추기 어렵다.
       // 위아래로만 넓힌다 — 좌우로 넓히면 옆 칸의 영역과 겹친다.
       hitSlop={{ top: 8, bottom: 12 }}
