@@ -19,6 +19,7 @@ import {
 import {
   CARD_PADDING,
   chartHeights,
+  CHART_OVERFLOW_TOP,
   GIFTED_X_AXIS_EXTRA,
   POINT_SPACING,
   SCREEN_PADDING,
@@ -32,9 +33,10 @@ const END_SPACING = 20;
  * 그래프 위쪽 여백.
  *
  * 수온·pH 차트(gifted-charts)는 값 라벨이 잘리지 않도록 overflowTop 만큼 아래에서
- * 시작한다. 그 값과 같이 맞춰야 탭을 옮겼을 때 축 위치가 그대로다.
+ * 시작한다. 그 값과 **같아야** 탭을 옮겼을 때 축 위치가 그대로다 — 예전에 20 으로
+ * 따로 적어 뒀다가 암모니아 축만 6dp 낮게 시작했다. 정본은 graph-layout 이다.
  */
-const OVERFLOW_TOP = 20;
+const OVERFLOW_TOP = CHART_OVERFLOW_TOP;
 
 /**
  * 정상 구간 사이에 한 칸만 튄 이상값인가. 이런 점은 계단선 대신 말풍선으로 짚어준다.
@@ -290,9 +292,10 @@ const styles = StyleSheet.create({
     marginTop: OVERFLOW_TOP,
   },
 
+  // 이 탭의 y축이다 — 수온·pH·활동량의 눈금 숫자와 같은 굵기여야 탭을 옮겨도 축이 같아 보인다.
   zoneLabel: {
     fontSize: 10,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     paddingRight: 6,
   },
 

@@ -7,11 +7,8 @@ import { ActivityBarChart } from "@/components/graph/activity-bar-chart";
 import { AiSummaryCard, AI_SUMMARY_MAX_HEIGHT } from "@/components/graph/ai-summary-card";
 import { AmmoniaChart } from "@/components/graph/ammonia-chart";
 import { GraphTabs } from "@/components/graph/graph-tabs";
-import {
-  PointDetail,
-  PointDetailBar,
-  POINT_DETAIL_HEIGHT,
-} from "@/components/graph/point-detail-bar";
+import { PointDetail, PointDetailBar } from "@/components/graph/point-detail-bar";
+import { CHART_OVERFLOW_TOP } from "@/constants/graph-layout";
 import { RangeToggle } from "@/components/graph/range-toggle";
 import { RefreshRow } from "@/components/graph/refresh-row";
 import { StatSummaryBar, StatItem } from "@/components/graph/stat-summary-bar";
@@ -36,7 +33,8 @@ import {
 import { GraphInterval, GraphMetric } from "@/lib/api/graph";
 import { useGraphStore } from "@/store/graph-store";
 
-const CHART_CARD_VERTICAL_PADDING = 18;
+/** `chartCard` 의 위아래 패딩 합. 스타일을 고치면 여기도 같이 고쳐야 한다. */
+const CHART_CARD_VERTICAL_PADDING = 8;
 
 /**
  * 화면 탭 id → 서버 계약값.
@@ -171,7 +169,8 @@ export default function GraphScreen() {
       const worst = ammoniaLevelLabel(summary?.worstLevel ?? null);
       return [
         {
-          label: "24시간 최고 단계",
+          // 기간은 통계 바가 "최근 24시간" 으로 한 번 말한다. 여기서 또 적으면 겹친다.
+          label: "최고 단계",
           value: worst,
           valueColor: worst === "—" ? undefined : nh3ColorFor(worst),
         },
@@ -206,10 +205,11 @@ export default function GraphScreen() {
     ];
   }, [metric, summary]);
 
-  // 값 줄이 카드 안에서 자리를 먼저 가져간다. 빼주지 않으면 차트가 카드를 넘겨
-  // x축 라벨이 잘리는데, 그 라벨이 곧 누르는 자리다.
+  // 🔴 값 줄({@link PointDetailBar})의 높이를 빼지 않는다 — 그 줄은 차트 **위에 겹쳐**
+  //    뜨기 때문에 레이아웃 높이를 쓰지 않는다. 예전에는 자리를 미리 잡아 뒀는데,
+  //    안내 문구를 없애고 나니 아무것도 없는 26dp 가 제목과 그래프 사이를 벌려 놨다.
   const chartHeight = Math.max(
-    chartCardHeight - CHART_CARD_VERTICAL_PADDING - POINT_DETAIL_HEIGHT,
+    chartCardHeight - CHART_CARD_VERTICAL_PADDING - CHART_OVERFLOW_TOP,
     0,
   );
 
@@ -256,13 +256,16 @@ export default function GraphScreen() {
       </View>
 
       <View style={styles.chartCard} onLayout={handleChartCardLayout}>
-        {/* 차트 **위**에 둔다. 아래에 두면 x축 라벨을 누르는 손가락에 가린다. */}
-        <PointDetailBar
-          detail={detail}
-          unit={STAT_UNIT[metric] ?? ""}
-          digits={STAT_DIGITS[metric] ?? 1}
-          hasData={hasData}
-        />
+        {/* 차트 **위쪽에 겹쳐** 띄운다. 아래에 두면 x축 라벨을 누르는 손가락에 가리고,
+            흐름에 넣으면 아무것도 안 골랐을 때 빈 줄이 제목과 그래프를 벌려 놓는다.
+            겹치는 자리는 y축 최댓값 위 여백이라 선·막대와 부딪히지 않는다. */}
+        <View style={styles.detailOverlay} pointerEvents="none">
+          <PointDetailBar
+            detail={detail}
+            unit={STAT_UNIT[metric] ?? ""}
+            digits={STAT_DIGITS[metric] ?? 1}
+          />
+        </View>
 
         <View style={{ flex: 1, overflow: "hidden" }}>
           {chartHeight > 0 &&
@@ -334,14 +337,27 @@ const styles = StyleSheet.create({
     color: colors.text,
   },
 
+  // 테두리를 두지 않는다. 안에 이미 축과 눈금선이라는 선이 많아서, 바깥 테두리까지 있으면
+  // 선이 겹겹이 쌓여 그래프가 답답해진다. 카드는 여백으로만 구분한다.
   chartCard: {
     flex: 1,
     backgroundColor: colors.bg,
     borderRadius: 16,
-    borderWidth: 1,
-    borderColor: colors.border,
-    padding: 14,
+    paddingTop: 4,
+    // ⚠️ 좌우 값을 바꾸면 graph-layout 의 CARD_PADDING 도 같이 고쳐야 한다 —
+    //    차트가 그 상수로 자기 폭을 계산한다(합이 안 맞으면 오른쪽이 뜬다).
+    paddingHorizontal: 6,
     paddingBottom: 4,
+  },
+
+  // 값 줄이 차트 위에 얹히는 자리. 배경을 깔아 뒤의 눈금선이 글자에 겹쳐 보이지 않게 한다.
+  detailOverlay: {
+    position: "absolute",
+    top: 4,
+    left: 6,
+    right: 6,
+    zIndex: 2,
+    backgroundColor: colors.bg,
   },
 
   emptyBox: {

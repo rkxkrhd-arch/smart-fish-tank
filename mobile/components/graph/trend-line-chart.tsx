@@ -7,12 +7,15 @@ import { ChartPoint } from "@/constants/graph-mock";
 import {
   CARD_PADDING,
   chartHeights,
+  CHART_OVERFLOW_TOP,
+  CHART_SECTIONS,
   POINT_SPACING,
   SCREEN_PADDING,
   Y_AXIS_WIDTH,
 } from "@/constants/graph-layout";
 
-const SECTIONS = 4;
+/** 칸 수의 정본은 graph-layout 이다 — plot 높이를 이 값의 배수로 맞추기 때문이다. */
+const SECTIONS = CHART_SECTIONS;
 
 /** 눈금 간격으로 쓸 만한 값들. 3.7 같은 간격은 축을 읽기 어렵게 만든다. */
 const NICE_STEPS = [1, 2, 2.5, 5, 10];
@@ -116,7 +119,7 @@ export function TrendLineChart({
       width={viewportWidth}
       yAxisLabelWidth={Y_AXIS_WIDTH}
       height={plotHeight}
-      overflowTop={20}
+      overflowTop={CHART_OVERFLOW_TOP}
       spacing={POINT_SPACING}
       initialSpacing={12}
       endSpacing={20}
@@ -139,8 +142,20 @@ export function TrendLineChart({
       maxValue={range}
       stepValue={step}
       yAxisLabelTexts={axisLabels}
-      yAxisTextStyle={{ color: colors.text, fontSize: 10 }}
-      xAxisLabelTextStyle={{ color: colors.text, fontSize: 10 }}
+      yAxisTextStyle={{
+        color: colors.text,
+        fontSize: 10,
+        fontFamily: "Pretendard-Bold",
+      }}
+      /*
+       * 실제 x축 글자는 `labelComponent`(XAxisLabelButton)가 그린다. 이 값은 그 자리가
+       * 비었을 때만 쓰이는 대비책이라, 굵기를 같이 올려 두 경로가 갈라지지 않게 한다.
+       */
+      xAxisLabelTextStyle={{
+        color: colors.text,
+        fontSize: 10,
+        fontFamily: "Pretendard-Bold",
+      }}
       yAxisColor={colors.text}
       xAxisColor={colors.text}
       yAxisLabelSuffix={unit}

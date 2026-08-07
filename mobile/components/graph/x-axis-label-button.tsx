@@ -64,20 +64,23 @@ const styles = StyleSheet.create({
     justifyContent: "center",
   },
 
+  // 축 글자는 전부 굵게 간다 — 10dp 라 얇으면 그래프 선에 묻힌다.
   label: {
     fontSize: 10,
+    fontFamily: "Pretendard-Bold",
     color: colors.text,
     textAlign: "center",
   },
 
-  // 눈금이 되는 칸(정시·자정)은 원래 굵게 그렸다. 누르기 전 모습이 바뀌면 안 된다.
+  // 눈금이 되는 칸(정시·자정)은 한 단계 더 굵다. 기본이 Bold 로 올라온 만큼
+  // 여기도 같이 올려야 눈금과 사잇값의 층이 남는다 — 둘 다 Bold 면 축이 평평해진다.
   anchor: {
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-ExtraBold",
   },
 
-  // 고른 칸은 색으로 표시한다. 굵기로만 하면 anchor 와 구분이 안 된다.
+  // 🔴 고른 칸은 **색만** 바꾼다. 굵기를 여기서 다시 정하면 뒤에 오는 이 규칙이
+  //    anchor 의 ExtraBold 를 덮어써서, 눈금 칸을 고르는 순간 글자가 오히려 얇아진다.
   selected: {
-    fontFamily: "Pretendard-Bold",
     color: colors.chartLine,
   },
 });

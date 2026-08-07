@@ -48,32 +48,21 @@ export function PointDetailBar({
   detail,
   unit,
   digits,
-  /** 그릴 점이 하나라도 있는가. 없으면 누를 x축 라벨도 없다. */
-  hasData = true,
 }: {
   detail: PointDetail | null;
   /** 값에 붙일 단위. 없으면 빈 문자열이다 */
   unit: string;
   /** 소수 자리수. 활동량은 0, 수온·pH 는 2 */
   digits: number;
-  hasData?: boolean;
 }) {
   const fmt = (v: number) => `${v.toFixed(digits)}${unit}`;
 
-  // 🔴 데이터가 없는 탭에서도 **자리는 남긴다.** 탭을 옮길 때마다 차트 높이가 바뀌면
-  //    그래프 틀이 출렁인다 — 네 탭의 축이 같은 자리에 있어야 값을 눈으로 비교한다.
+  // 🔴 고른 것이 없어도 **자리는 남긴다.** 여기가 접히면 차트가 그만큼 커졌다 작아졌다 하고,
+  //    탭마다 축의 높이가 달라져 값을 눈으로 비교할 수 없다.
   //
-  //    대신 안내 문구는 지운다. 누를 x축 라벨 자체가 없어서, "아래 시각을 누르면" 이
-  //    빈 차트 위에 떠 있으면 눌러도 안 되는 곳을 누르게 만든다.
-  if (!hasData) return <View style={styles.bar} />;
-
-  if (detail === null) {
-    return (
-      <View style={styles.bar}>
-        <Text style={styles.hint}>아래 시각을 누르면 그 시간대의 값이 보여요</Text>
-      </View>
-    );
-  }
+  //    빈 채로 둔다 — 예전에는 "아래 시각을 누르면…" 안내가 있었는데, 값이 뜰 자리와
+  //    눌러야 할 x축 라벨이 서로 반대편이라 문구가 "아래" 를 가리켜야 했다.
+  if (detail === null) return <View style={styles.bar} />;
 
   if (detail.kind === "level") {
     return (
@@ -142,11 +131,5 @@ const styles = StyleSheet.create({
     fontSize: 11,
     fontFamily: "Pretendard-SemiBold",
     color: colors.text,
-  },
-
-  hint: {
-    fontSize: 10,
-    fontFamily: "Pretendard-Medium",
-    color: colors.textMuted,
   },
 });

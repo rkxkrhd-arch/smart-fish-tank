@@ -9,6 +9,8 @@ import {
   BAR_WIDTH,
   CARD_PADDING,
   chartHeights,
+  CHART_OVERFLOW_TOP,
+  CHART_SECTIONS,
   POINT_SPACING,
   SCREEN_PADDING,
   Y_AXIS_WIDTH,
@@ -93,19 +95,28 @@ export function ActivityBarChart({
       width={viewportWidth}
       yAxisLabelWidth={Y_AXIS_WIDTH}
       height={plotHeight}
-      overflowTop={26}
+      overflowTop={CHART_OVERFLOW_TOP}
       barWidth={BAR_WIDTH}
       spacing={barSpacing}
       initialSpacing={12}
       endSpacing={20}
       barBorderRadius={3}
       maxValue={100}
-      noOfSections={4}
+      noOfSections={CHART_SECTIONS}
       yAxisLabelSuffix="%"
       rulesType="solid"
       rulesColor={colors.border}
-      yAxisTextStyle={{ color: colors.text, fontSize: 10 }}
-      xAxisLabelTextStyle={{ color: colors.text, fontSize: 10 }}
+      yAxisTextStyle={{
+        color: colors.text,
+        fontSize: 10,
+        fontFamily: "Pretendard-Bold",
+      }}
+      /* x축 글자의 정본은 `labelComponent` 다. 근거는 {@link TrendLineChart} 의 같은 자리. */
+      xAxisLabelTextStyle={{
+        color: colors.text,
+        fontSize: 10,
+        fontFamily: "Pretendard-Bold",
+      }}
       yAxisColor={colors.text}
       xAxisColor={colors.text}
       scrollToEnd
