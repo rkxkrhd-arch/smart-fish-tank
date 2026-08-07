@@ -4,27 +4,31 @@ import { BarChart } from "react-native-gifted-charts";
 import { XAxisLabelButton } from "@/components/graph/x-axis-label-button";
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
-import { ChartPoint } from "@/constants/graph-mock";
+import { ChartPoint } from "@/constants/graph-metrics";
 import {
   BAR_WIDTH,
-  CARD_PADDING,
+  barYScale,
+  CHART_OVERFLOW_TOP,
   chartHeights,
+  chartViewportWidth,
   POINT_SPACING,
-  SCREEN_PADDING,
   Y_AXIS_WIDTH,
+  Y_SECTIONS,
+  yAxisTexts,
 } from "@/constants/graph-layout";
 
 /**
  * 활동량 막대 그래프.
  *
- * ## 🔴 y축 상한이 100 으로 고정이다 — 척도가 확정되면 다시 봐야 한다
+ * ## y축은 0에서 시작하고, 상한만 데이터를 따라간다
  *
- * `activity_level` 의 의도된 범위는 0~100 이지만 **변환 기준이 아직 미정**이다
- * (`AiVisionPayload.activityLevel` javadoc — "실제 어항 영상을 수집한 후 조정").
- * DB 의 옛 행은 0~9 였다. 즉 상한 100 은 확정된 사실이 아니라 목표다.
+ * 🔴 예전에는 상한이 **100 으로 고정**이었다. `activity_level` 의 의도된 범위는 0~100 이지만
+ *    변환 기준이 아직 미정이고(`AiVisionPayload.activityLevel` — "실제 어항 영상을 수집한 후
+ *    조정") DB 의 옛 행은 0~9 였다. 즉 100 은 확정된 사실이 아니라 목표였고, 그동안
+ *    **값이 작으면 막대가 바닥에 붙어 안 보였고 100을 넘으면 잘려 나갔다.**
  *
- * 그래서 값이 100 을 넘으면 막대가 잘린다. 지금 데이터가 0행이라 실害가 없지만,
- * Jetson 이 값을 보내기 시작하면 **실제 분포를 먼저 확인해야 한다.**
+ *    지금은 `barYScale` 이 상한을 잡는다. 바닥은 계속 0 이다 — 막대는 길이로 크기를
+ *    말하므로 아래를 잘라내면 20과 40이 열 배 차이로 보인다.
  */
 export function ActivityBarChart({
   points,
@@ -39,9 +43,13 @@ export function ActivityBarChart({
   onSelect: (index: number, point: ChartPoint) => void;
 }) {
   const { width } = useWindowDimensions();
-  const viewportWidth = width - SCREEN_PADDING - CARD_PADDING - Y_AXIS_WIDTH;
+  const viewportWidth = chartViewportWidth(width);
   const barSpacing = POINT_SPACING - BAR_WIDTH;
   const { plotHeight } = chartHeights(height);
+
+  // 값이 0행이 아니라 **전부 0** 인 경우(카메라는 붙었는데 움직임이 없는 밤)에는
+  // 의도한 전체 범위 0~100 을 세운다. 축이 0~4 로 좁아지면 없는 정밀도가 보인다.
+  const scale = barYScale(points.map((p) => p.value));
 
   const data = points.map((p, i) => ({
     value: p.value,
@@ -58,9 +66,8 @@ export function ActivityBarChart({
     //    "20.3%" 를 띄우면 0.1 단위로 재는 값처럼 보인다(통계 바도 같은 이유로 0자리다).
     topLabelComponent: p.isAnchor
       ? () => (
-          // 상자를 한 칸 폭으로 잡는다. `BAR_WIDTH + 20` 은 "100%" 가 겨우 들어가는
-          // 크기라 자리수가 늘면 다시 줄바꿈된다. 라벨은 눈금 칸에만 붙어(`isAnchor`)
-          // 서로 떨어져 있으므로 넓혀도 옆 라벨과 겹치지 않는다.
+          // 상자를 한 칸 폭으로 잡는다. 라벨은 눈금 칸에만 붙어(`isAnchor`) 서로 떨어져
+          // 있으므로 칸 폭까지 넓혀도 옆 라벨과 겹치지 않는다.
           <View style={{ width: POINT_SPACING, alignItems: "center" }}>
             <Text
               numberOfLines={1}
@@ -93,14 +100,16 @@ export function ActivityBarChart({
       width={viewportWidth}
       yAxisLabelWidth={Y_AXIS_WIDTH}
       height={plotHeight}
-      overflowTop={26}
+      overflowTop={CHART_OVERFLOW_TOP}
       barWidth={BAR_WIDTH}
       spacing={barSpacing}
       initialSpacing={12}
       endSpacing={20}
       barBorderRadius={3}
-      maxValue={100}
-      noOfSections={4}
+      noOfSections={Y_SECTIONS}
+      maxValue={scale.range}
+      stepValue={scale.step}
+      yAxisLabelTexts={yAxisTexts(scale)}
       yAxisLabelSuffix="%"
       rulesType="solid"
       rulesColor={colors.border}

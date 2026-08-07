@@ -1,7 +1,7 @@
 import { StyleSheet } from "react-native";
 
 import { TabBar } from "@/components/tab-bar";
-import { MetricId } from "@/constants/graph-mock";
+import { MetricId } from "@/constants/graph-metrics";
 
 /**
  * 그래프 지표 탭(수온·pH·암모니아·활동량).
@@ -32,6 +32,6 @@ export function GraphTabs({
 
 const styles = StyleSheet.create({
   tabs: {
-    marginBottom: 16,
+    marginBottom: 12,
   },
 });

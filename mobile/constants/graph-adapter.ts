@@ -1,4 +1,4 @@
-import { ChartPoint, Nh3Level, Nh3Point } from "@/constants/graph-mock";
+import { ChartPoint, Nh3Level, Nh3Point } from "@/constants/graph-metrics";
 import {
   AmmoniaLevel,
   GraphHistory,

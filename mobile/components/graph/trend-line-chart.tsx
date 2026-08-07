@@ -3,68 +3,40 @@ import { LineChart } from "react-native-gifted-charts";
 
 import { XAxisLabelButton } from "@/components/graph/x-axis-label-button";
 import { colors } from "@/constants/theme";
-import { ChartPoint } from "@/constants/graph-mock";
+import { ChartPoint } from "@/constants/graph-metrics";
 import {
-  CARD_PADDING,
+  CHART_OVERFLOW_TOP,
   chartHeights,
+  chartViewportWidth,
   POINT_SPACING,
-  SCREEN_PADDING,
+  trendYScale,
   Y_AXIS_WIDTH,
+  Y_SECTIONS,
+  yAxisTexts,
 } from "@/constants/graph-layout";
 
-const SECTIONS = 4;
-
-/** 눈금 간격으로 쓸 만한 값들. 3.7 같은 간격은 축을 읽기 어렵게 만든다. */
-const NICE_STEPS = [1, 2, 2.5, 5, 10];
-
-/** raw 이상인 눈금 후보들을 작은 것부터. 3.7 같은 간격은 축을 읽기 어렵게 만든다. */
-function stepCandidates(raw: number): number[] {
-  const exp = Math.floor(Math.log10(raw));
-  return [exp, exp + 1, exp + 2].flatMap((e) =>
-    NICE_STEPS.map((s) => s * Math.pow(10, e)),
-  );
-}
-
 /**
- * 데이터 범위에 맞춰 y축을 잡는다.
+ * 수온·pH 추이 선 그래프.
  *
- * 기본값은 0부터 그리는데, 수온 24~26 · pH 8.2 처럼 0에서 먼 값은
- * 선이 위쪽에 눌려붙어 변화가 안 보인다. 실제 최소·최대 주변만 보여준다.
- *
- * 눈금 간격은 "최소·최대가 SECTIONS 칸 안에 들어가는 가장 작은 값"으로 고른다.
- * 간격부터 정하고 칸을 채우면 남는 위쪽 여백이 커진다(수온 24~27 인데 축이 32까지).
+ * y축은 데이터를 따라 움직인다(`trendYScale`) — 0부터 그리면 수온 24~26 이 위쪽에
+ * 눌러붙어 변화가 안 보인다. x축 라벨 형식은 화면이 정해서 내려준다(`toChartPoints`).
  */
-function yScale(values: number[], digits: number) {
-  const lo = Math.min(...values);
-  const hi = Math.max(...values);
-
-  // 점이 하나뿐이거나 값이 전부 같으면 나눌 폭이 없다. 자리수에 맞춰 임의 폭을 준다.
-  const span = hi - lo || Math.pow(10, -digits) * 10;
-
-  const candidates = stepCandidates(span / SECTIONS);
-  const step =
-    candidates.find(
-      (s) => Math.ceil(hi / s) - Math.floor(lo / s) <= SECTIONS,
-    ) ?? candidates[candidates.length - 1];
-
-  const base = Math.floor(lo / step) * step;
-
-  return { base, step, range: step * SECTIONS };
-}
-
 export function TrendLineChart({
   points,
   unit,
   height,
-  digits = 1,
+  minStep,
   selectedIndex,
   onSelect,
 }: {
   points: ChartPoint[];
   unit: string;
   height: number;
-  /** 값·축 라벨 소수 자리수. 서버 원값은 24.4923 처럼 길다. */
-  digits?: number;
+  /**
+   * y축을 이보다 더 확대하지 않는다. 이 지표의 표기 해상도를 넣는다
+   * (`displayResolution`) — 근거는 `trendYScale` 주석.
+   */
+  minStep: number;
   /**
    * 지금 고른 칸의 **인덱스**. 없으면 `null`.
    *
@@ -75,17 +47,18 @@ export function TrendLineChart({
   onSelect: (index: number, point: ChartPoint) => void;
 }) {
   const { width } = useWindowDimensions();
-  const viewportWidth = width - SCREEN_PADDING - CARD_PADDING - Y_AXIS_WIDTH;
+  const viewportWidth = chartViewportWidth(width);
   const { plotHeight } = chartHeights(height);
 
-  const { base, step, range } = yScale(
+  const scale = trendYScale(
     points.map((p) => p.value),
-    digits,
+    minStep,
   );
 
-  const axisLabels = Array.from({ length: SECTIONS + 1 }, (_, i) =>
-    (base + step * i).toFixed(digits),
-  );
+  // 🔴 점 위 값 라벨도 축과 같은 자리수로 쓴다. 통계 바의 2자리를 여기까지 끌고 오면
+  //    "25.63°C" 가 46dp 칸에서 줄바꿈돼 글자가 깨진 것처럼 보인다. 정확한 값은
+  //    x축을 눌렀을 때 아래 값 바(`StatSummaryBar`)에서 자리수 그대로 보여준다.
+  const text = (value: number) => `${value.toFixed(scale.digits)}${unit}`;
 
   const data = points.map((p, i) => ({
     value: p.value,
@@ -94,7 +67,7 @@ export function TrendLineChart({
     // 고른 칸은 점을 크게 띄운다 — 아래 라벨만 색이 바뀌면 그래프의 어느 지점인지 눈이 못 찾는다.
     dataPointColor: colors.chartLine,
     dataPointRadius: i === selectedIndex ? 5 : 3,
-    dataPointText: p.isAnchor ? `${p.value.toFixed(digits)}${unit}` : undefined,
+    dataPointText: p.isAnchor ? text(p.value) : undefined,
     textColor: colors.text,
     textFontSize: 10,
     textShiftY: -8,
@@ -116,7 +89,7 @@ export function TrendLineChart({
       width={viewportWidth}
       yAxisLabelWidth={Y_AXIS_WIDTH}
       height={plotHeight}
-      overflowTop={20}
+      overflowTop={CHART_OVERFLOW_TOP}
       spacing={POINT_SPACING}
       initialSpacing={12}
       endSpacing={20}
@@ -134,11 +107,11 @@ export function TrendLineChart({
       verticalLinesUptoDataPoint
       rulesType="solid"
       rulesColor={colors.border}
-      noOfSections={SECTIONS}
-      yAxisOffset={base}
-      maxValue={range}
-      stepValue={step}
-      yAxisLabelTexts={axisLabels}
+      noOfSections={Y_SECTIONS}
+      yAxisOffset={scale.base}
+      maxValue={scale.range}
+      stepValue={scale.step}
+      yAxisLabelTexts={yAxisTexts(scale)}
       yAxisTextStyle={{ color: colors.text, fontSize: 10 }}
       xAxisLabelTextStyle={{ color: colors.text, fontSize: 10 }}
       yAxisColor={colors.text}
@@ -152,8 +125,8 @@ export function TrendLineChart({
        *
        * 값을 보여주던 방법이지만(S15P11E205-273) 누른 채 끌기를 가져가서 **가로 스크롤을
        * 막았다** — 차트가 가로 ScrollView 안이라 둘이 같은 제스처를 놓고 다툰다.
-       * 지금은 x축 라벨의 짧은 탭으로 고르고 값은 차트 위 고정 줄에 뜬다
-       * (`PointDetailBar`). 되살리지 마라 — 스크롤이 다시 막힌다.
+       * 지금은 x축 라벨의 짧은 탭으로 고르고 값은 그래프 아래 값 바에 뜬다
+       * (`StatSummaryBar`). 되살리지 마라 — 스크롤이 다시 막힌다.
        */
     />
   );

@@ -15,26 +15,19 @@ import {
   Nh3Point,
   nh3ColorFor,
   nh3LevelIndex,
-} from "@/constants/graph-mock";
+} from "@/constants/graph-metrics";
 import {
-  CARD_PADDING,
+  CHART_OVERFLOW_TOP,
   chartHeights,
+  chartViewportWidth,
   GIFTED_X_AXIS_EXTRA,
   POINT_SPACING,
-  SCREEN_PADDING,
+  X_AXIS_LABEL_HEIGHT,
   Y_AXIS_WIDTH,
 } from "@/constants/graph-layout";
 
 const INITIAL_SPACING = 12;
 const END_SPACING = 20;
-
-/**
- * 그래프 위쪽 여백.
- *
- * 수온·pH 차트(gifted-charts)는 값 라벨이 잘리지 않도록 overflowTop 만큼 아래에서
- * 시작한다. 그 값과 같이 맞춰야 탭을 옮겼을 때 축 위치가 그대로다.
- */
-const OVERFLOW_TOP = 20;
 
 /**
  * 정상 구간 사이에 한 칸만 튄 이상값인가. 이런 점은 계단선 대신 말풍선으로 짚어준다.
@@ -69,7 +62,7 @@ export function AmmoniaChart({
   const contentWidth =
     INITIAL_SPACING + (points.length - 1) * POINT_SPACING + END_SPACING;
   const { width } = useWindowDimensions();
-  const viewportWidth = width - SCREEN_PADDING - CARD_PADDING - Y_AXIS_WIDTH;
+  const viewportWidth = chartViewportWidth(width);
 
   // 배경(단계 띠·가로 눈금선)은 점이 몇 개든 카드 폭을 다 채운다.
   // 수온·pH 차트는 점 개수와 무관하게 눈금선이 끝까지 가는데, 여기만 점 개수만큼
@@ -78,6 +71,16 @@ export function AmmoniaChart({
 
   // 수온·pH 차트와 축 위치를 맞추려면 gifted-charts 가 아래에 더 잡는 만큼 빼야 한다.
   const plotHeight = chartHeights(height).plotHeight - GIFTED_X_AXIS_EXTRA;
+
+  /**
+   * 위 여백 아래로 남는 높이. 스크롤 영역이 이만큼만 차지해야 한다.
+   *
+   * 🔴 여기에 `height` 를 그대로 쓰면 위 여백만큼 카드를 넘긴다. 넘친 20dp 는
+   *    `overflow: hidden` 이 잘라내는데, 그 자리가 하필 x축 라벨 바로 아래라
+   *    라벨과 카드 아래 테두리 사이가 3dp 밖에 안 남았다 — 실기기에서 오차가
+   *    조금만 나도 누르는 자리가 잘려 나간다.
+   */
+  const bodyHeight = height - CHART_OVERFLOW_TOP;
   const rowHeight = plotHeight / NH3_LEVELS.length;
 
   useEffect(() => {
@@ -86,6 +89,9 @@ export function AmmoniaChart({
 
   const yForLevel = (level: Nh3Point["level"]) =>
     plotHeight - (nh3LevelIndex(level) + 0.5) * rowHeight;
+
+  // 고른 칸. 새로고침으로 점이 줄면 인덱스가 범위를 벗어날 수 있어 그대로 꺼내 확인한다.
+  const selected = selectedIndex === null ? undefined : points[selectedIndex];
 
   const runs: { start: number; end: number; level: Nh3Point["level"] }[] = [];
   points.forEach((p, i) => {
@@ -131,10 +137,10 @@ export function AmmoniaChart({
           horizontal
           showsHorizontalScrollIndicator={false}
           nestedScrollEnabled
-          style={{ width: viewportWidth, height }}
+          style={{ width: viewportWidth, height: bodyHeight }}
           contentContainerStyle={{ width: plotWidth }}
         >
-          <View style={{ width: plotWidth, height }}>
+          <View style={{ width: plotWidth, height: bodyHeight }}>
             {NH3_LEVELS.map((z, i) => (
               <View
                 key={z.level}
@@ -239,6 +245,31 @@ export function AmmoniaChart({
                   />
                 );
               })}
+
+              {/* 🔴 고른 칸을 그래프 위에도 짚어준다. 수온·pH 는 점이 커지고 활동량은 나머지
+                  막대가 흐려지는데, 이 탭만 x축 글자 색이 바뀔 뿐이라 **계단선의 어디를
+                  눌렀는지 찾을 수 없었다** — 한 등급이 여러 칸에 걸쳐 한 줄로 이어져서
+                  더 그렇다. */}
+              {selected && selectedIndex !== null && (
+                <G>
+                  <Line
+                    x1={xOf(selectedIndex)}
+                    y1={yForLevel(selected.level)}
+                    x2={xOf(selectedIndex)}
+                    y2={plotHeight}
+                    stroke={nh3ColorFor(selected.level)}
+                    strokeWidth={1.5}
+                  />
+                  <Circle
+                    cx={xOf(selectedIndex)}
+                    cy={yForLevel(selected.level)}
+                    r={5.5}
+                    fill={colors.white}
+                    stroke={nh3ColorFor(selected.level)}
+                    strokeWidth={2.5}
+                  />
+                </G>
+              )}
             </Svg>
 
             {points.map((p, i) => {
@@ -287,7 +318,7 @@ export function AmmoniaChart({
 const styles = StyleSheet.create({
   chartRow: {
     flexDirection: "row",
-    marginTop: OVERFLOW_TOP,
+    marginTop: CHART_OVERFLOW_TOP,
   },
 
   zoneLabel: {
@@ -315,7 +346,7 @@ const styles = StyleSheet.create({
     position: "absolute",
     left: 0,
     right: 0,
-    height: 16,
+    height: X_AXIS_LABEL_HEIGHT,
   },
 
   // 자리만 잡는다 — 글자 모양(크기·굵기·고른 칸 색)은 `XAxisLabelButton` 이 정한다.
@@ -323,6 +354,6 @@ const styles = StyleSheet.create({
   xLabel: {
     position: "absolute",
     width: 36,
-    height: 16,
+    height: X_AXIS_LABEL_HEIGHT,
   },
 });
