@@ -40,9 +40,7 @@ class FeederScheduler:
             "time",
             "hour",
             "minute",
-            "durationMs",
-            "targetGrams",
-            "amountGrams",
+            "targetPellets",
         }
         if set(item) - allowed_keys:
             return None
@@ -62,51 +60,22 @@ class FeederScheduler:
         if not (0 <= hour <= 23 and 0 <= minute <= 59):
             return None
 
-        duration_ms = item.get("durationMs")
-        target_values = [
-            item.get(key)
-            for key in ("targetGrams", "amountGrams")
-            if item.get(key) is not None
-        ]
-        if len(target_values) > 1:
+        target_pellets = item.get("targetPellets")
+        if isinstance(target_pellets, bool) or target_pellets is None:
             return None
-        target_grams = target_values[0] if target_values else None
-        if (duration_ms is None) == (target_grams is None):
+        try:
+            parsed_pellets = int(target_pellets)
+            if float(target_pellets) != float(parsed_pellets):
+                return None
+        except (TypeError, ValueError, OverflowError):
             return None
-
-        if duration_ms is not None:
-            if isinstance(duration_ms, bool):
-                return None
-            parsed_duration = int(duration_ms)
-            if float(duration_ms) != float(parsed_duration):
-                return None
-            if not (
-                config.FEEDER_MIN_DURATION_MS
-                <= parsed_duration
-                <= config.FEEDER_MAX_DURATION_MS
-            ):
-                return None
-            duration_ms = parsed_duration
-        else:
-            if isinstance(target_grams, bool):
-                return None
-            target_grams = float(target_grams)
-            if (
-                target_grams != target_grams
-                or target_grams <= 0
-            ):
-                return None
-            try:
-                if abs(target_grams) == float("inf"):
-                    return None
-            except Exception:
-                pass
+        if parsed_pellets <= 0:
+            return None
 
         return {
             "hour": hour,
             "minute": minute,
-            "durationMs": duration_ms,
-            "targetGrams": target_grams,
+            "targetPellets": parsed_pellets,
         }
 
     def update(self, payload, duration_resolver=None):
@@ -145,7 +114,7 @@ class FeederScheduler:
             if value is None:
                 raise ValueError("invalid feeder schedule")
             if duration_resolver is not None:
-                # Validate targetGrams against the device-specific calibrated
+                # Validate targetPellets against the device-specific calibrated
                 # rate before persisting a schedule that can never execute.
                 duration_resolver(value)
             normalized.append(value)
@@ -175,7 +144,12 @@ class FeederScheduler:
         """Resolve a feed command through the single stored schedule."""
         if any(
             key in payload
-            for key in ("durationMs", "targetGrams", "amountGrams")
+            for key in (
+                "durationMs",
+                "targetGrams",
+                "amountGrams",
+                "targetPellets",
+            )
         ):
             return None, "FEEDER_AMOUNT_MUST_COME_FROM_SCHEDULE"
 
@@ -208,7 +182,7 @@ class FeederScheduler:
             if self.last_run.get(state_key) == minute_key:
                 continue
 
-            command_id = "schedule:%d:%s" % (
+            command_id = "sched-%d-%s" % (
                 self.version,
                 minute_key,
             )

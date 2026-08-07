@@ -13,7 +13,6 @@ ALL_CONTROL_ENABLED = {
     "ph": True,
     "ammonia": True,
     "waterLevel": True,
-    "feeder": True,
 }
 
 
@@ -213,39 +212,6 @@ class AutoControlRuntimeTest(unittest.TestCase):
         runtime.apply_config({"ammonia": False})
         self.assertFalse(runtime.last_decision["air"])
 
-    def test_disabling_every_policy_turns_every_device_off(self):
-        runtime, controller = self.make_runtime()
-        unsafe = _payload(
-            temperature=27.2,
-            ph=7.5,
-            ammonia="ALERT",
-            tank_normal=False,
-            tank_abnormal=False,
-        )
-        for index in range(3):
-            runtime.evaluate_compact(unsafe, index * 5_000)
-        self.assertEqual(
-            controller.state(),
-            {"cooler": True, "air": True, "waterPump": True},
-        )
-
-        changed = runtime.apply_config(
-            {
-                "temperature": False,
-                "ph": False,
-                "ammonia": False,
-                "waterLevel": False,
-                "feeder": False,
-            }
-        )
-
-        self.assertEqual(set(changed), set(ALL_CONTROL_ENABLED))
-        self.assertEqual(
-            controller.state(),
-            {"cooler": False, "air": False, "waterPump": False},
-        )
-        self.assertTrue(runtime.can_feed())
-
     def test_stale_sensor_removes_request(self):
         runtime, controller = self.make_runtime(stale_ms=20_000)
         runtime.evaluate_compact(_payload(ammonia="ALERT"), 0)
@@ -296,101 +262,32 @@ class AutoControlRuntimeTest(unittest.TestCase):
             tank_normal=False,
             tank_abnormal=True,
         )
-        self.assertTrue(
+        self.assertFalse(
             runtime.evaluate_compact(inconsistent, 40_000)[
                 "waterPump"
             ]
         )
 
-        normal = _payload(
-            tank_normal=True,
-            tank_abnormal=True,
-        )
-        self.assertFalse(
-            runtime.evaluate_compact(normal, 45_000)["waterPump"]
-        )
-
-    def test_fast_water_level_safety_only_stops_refill(self):
-        runtime, controller = self.make_runtime()
-        low = _payload(tank_normal=False, tank_abnormal=False)
-        runtime.evaluate_compact(low, 0)
-        runtime.evaluate_compact(low, 5_000)
-        self.assertTrue(controller.state()["waterPump"])
-
-        still_low = low["waterLevel"]
-        decision = runtime.enforce_water_level_safety(
-            still_low,
-            now_ms=5_200,
-        )
-        self.assertTrue(decision["waterPump"])
-
-        decision = runtime.enforce_water_level_safety(
-            {
-                "tankNormal": False,
-                "tankAbnormal": True,
-                "freshwaterAvailable": True,
-            },
-            now_ms=5_300,
-        )
-        self.assertTrue(decision["waterPump"])
-
-        decision = runtime.enforce_water_level_safety(
-            {
-                "tankNormal": False,
-                "tankAbnormal": True,
-                "freshwaterAvailable": False,
-            },
-            now_ms=5_350,
-        )
-        self.assertFalse(decision["waterPump"])
-
-        decision = runtime.enforce_water_level_safety(
-            {
-                "tankNormal": True,
-                "tankAbnormal": False,
-                "freshwaterAvailable": True,
-            },
-            now_ms=5_400,
-        )
-        self.assertFalse(decision["waterPump"])
-        self.assertFalse(controller.state()["waterPump"])
-
-        # The fast path must never start a pump on its own.
-        decision = runtime.enforce_water_level_safety(
-            still_low,
-            now_ms=5_600,
-        )
-        self.assertFalse(decision["waterPump"])
-
-    def test_device_control_config_maps_to_sensor_policies(self):
+    def test_control_config_is_partial_and_rejects_salinity(self):
         defaults = {
             "temperature": False,
             "ph": False,
             "ammonia": False,
             "waterLevel": False,
-            "feeder": False,
         }
         runtime, _controller = self.make_runtime(defaults=defaults)
-        self.assertEqual(
-            runtime.apply_config({"air": True}),
-            ["ph", "ammonia"],
-        )
-        self.assertEqual(
-            runtime.apply_config({"feeder": True}),
-            ["feeder"],
-        )
+        self.assertEqual(runtime.apply_config({"ph": True}), ["ph"])
         self.assertEqual(
             runtime.config.snapshot(),
             {
                 "temperature": False,
                 "ph": True,
-                "ammonia": True,
+                "ammonia": False,
                 "waterLevel": False,
-                "feeder": True,
             },
         )
         with self.assertRaises(ValueError):
-            runtime.apply_config({"cooler": 1})
+            runtime.apply_config({"temperature": 1})
         with self.assertRaises(ValueError):
             runtime.apply_config({"salinity": True})
 

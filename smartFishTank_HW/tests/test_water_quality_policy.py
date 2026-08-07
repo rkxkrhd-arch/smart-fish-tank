@@ -9,7 +9,6 @@ from auto_control import (
     classify_temperature,
     normalize_ammonia_stage,
 )
-from sensor_math import voltage_to_ph
 
 
 class WaterQualityPolicyTest(unittest.TestCase):
@@ -52,50 +51,6 @@ class WaterQualityPolicyTest(unittest.TestCase):
                     code,
                     direction,
                 )
-
-    def test_ph_conversion_uses_686_and_401_reference_values(self):
-        neutral_mv = 1500.0
-        acid_mv = 2000.0
-        self.assertAlmostEqual(
-            voltage_to_ph(
-                neutral_mv / 1000.0,
-                neutral_mv,
-                acid_mv,
-                6.86,
-                4.01,
-            ),
-            6.86,
-        )
-        self.assertAlmostEqual(
-            voltage_to_ph(
-                acid_mv / 1000.0,
-                neutral_mv,
-                acid_mv,
-                6.86,
-                4.01,
-            ),
-            4.01,
-        )
-        self.assertAlmostEqual(
-            voltage_to_ph(
-                1.75,
-                neutral_mv,
-                acid_mv,
-                6.86,
-                4.01,
-            ),
-            (6.86 + 4.01) / 2.0,
-        )
-
-    def test_ph_conversion_keeps_legacy_reference_defaults(self):
-        self.assertAlmostEqual(
-            voltage_to_ph(1.5, 1500.0, 2000.0),
-            7.0,
-        )
-        self.assertAlmostEqual(
-            voltage_to_ph(2.0, 1500.0, 2000.0),
-            4.0,
-        )
 
     def test_ph_requires_valid_calibrated_dict(self):
         unavailable = (

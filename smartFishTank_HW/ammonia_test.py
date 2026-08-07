@@ -28,6 +28,7 @@ ERROR_LABELS = {
     "TCS34725_SATURATED": "측정값 포화(너무 밝음)",
     "TCS34725_TOO_DARK": "측정값 부족(너무 어두움)",
     "AMMONIA_NOT_CALIBRATED": "암모니아 색상 보정이 필요함",
+    "AMMONIA_RECALIBRATION_REQUIRED": "인쇄 기준색을 센서로 전체 재보정 필요",
     "AMMONIA_PROFILE_MISSING": "암모니아 기준색 정보가 없음",
     "AMMONIA_OUT_OF_PROFILE": "측정 색상이 보정 범위를 벗어남",
     "AMMONIA_COLOR_AMBIGUOUS": "기준색 사이의 구분이 불확실함",

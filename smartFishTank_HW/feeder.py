@@ -71,10 +71,19 @@ class FeederController:
         self.last_error = None
         self.interlock_reason = None
 
-        # Boot must never move the servo. In DRY RUN, PCA is intentionally
-        # omitted so no I2C or PWM operation can occur.
+        # Put the physical feeder in its calibrated closed position at boot.
+        # Release PWM after the servo has had enough time to reach 140 degrees
+        # so it does not keep drawing holding current while idle. In DRY RUN,
+        # PCA is intentionally omitted so no I2C or PWM operation can occur.
         if self.pca is not None and not self.dry_run:
             try:
+                self.pca.servo_angle(
+                    config.FEEDER_CHANNEL,
+                    config.FEEDER_IDLE_ANGLE,
+                    config.FEEDER_MIN_US,
+                    config.FEEDER_MAX_US,
+                )
+                _sleep_ms(config.FEEDER_RETURN_SETTLE_MS)
                 self.pca.channel_off(config.FEEDER_CHANNEL)
             except Exception as error:
                 self.last_error = str(error)

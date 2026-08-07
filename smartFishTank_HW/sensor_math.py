@@ -1,6 +1,7 @@
 """Pure sensor conversion helpers."""
 
 AMMONIA_STAGES = ("SAFE", "ALERT", "ALARM", "TOXIC")
+AMMONIA_CALIBRATION_METHOD = "tcs34725-printed-reference-v2"
 
 AMMONIA_REFERENCE_LABELS = {
     "SAFE": "<0.02 mg/L free NH3",
@@ -18,6 +19,99 @@ def median(values):
     if len(ordered) % 2:
         return ordered[middle]
     return (ordered[middle - 1] + ordered[middle]) / 2.0
+
+
+def _finite_number(value, label):
+    try:
+        parsed = float(value)
+    except (TypeError, ValueError):
+        raise ValueError("%s must be numeric" % label)
+    if parsed != parsed:
+        raise ValueError("%s must be finite" % label)
+    try:
+        if abs(parsed) == float("inf"):
+            raise ValueError("%s must be finite" % label)
+    except OverflowError:
+        raise ValueError("%s must be finite" % label)
+    return parsed
+
+
+def aggregate_color_samples(samples):
+    """Aggregate paired TCS34725 samples identically for calibration and use."""
+
+    samples = list(samples or ())
+    if not samples:
+        raise ValueError("at least one TCS34725 sample is required")
+
+    clear_values = []
+    channel_values = {"red": [], "green": [], "blue": []}
+    ratio_values = {
+        "redRatio": [],
+        "greenRatio": [],
+        "blueRatio": [],
+    }
+    max_counts = []
+    saturated = False
+
+    for sample in samples:
+        if not isinstance(sample, dict):
+            raise ValueError("TCS34725 sample must be an object")
+        clear = _finite_number(sample.get("clear"), "clear")
+        if clear <= 0:
+            raise ValueError("clear must be greater than zero")
+        clear_values.append(clear)
+
+        for channel in ("red", "green", "blue"):
+            value = _finite_number(sample.get(channel), channel)
+            channel_values[channel].append(value)
+            ratio_key = channel + "Ratio"
+            ratio = sample.get(ratio_key)
+            if ratio is None:
+                ratio = value / clear
+            ratio_values[ratio_key].append(
+                _finite_number(ratio, ratio_key)
+            )
+
+        max_count = sample.get("maxCount")
+        if max_count is not None:
+            max_counts.append(int(max_count))
+        saturated = saturated or bool(sample.get("saturated", False))
+
+    clear_median = int(median(clear_values))
+    red_median = int(median(channel_values["red"]))
+    green_median = int(median(channel_values["green"]))
+    blue_median = int(median(channel_values["blue"]))
+    ratio_spread = {
+        key: max(values) - min(values)
+        for key, values in ratio_values.items()
+    }
+    clear_spread_ratio = (
+        (max(clear_values) - min(clear_values)) / float(clear_median)
+        if clear_median > 0
+        else 0.0
+    )
+
+    max_count = min(max_counts) if max_counts else 65535
+    saturation_limit = max(1, int(max_count * 0.99))
+    saturated = saturated or (
+        max(clear_median, red_median, green_median, blue_median)
+        >= saturation_limit
+    )
+
+    return {
+        "clear": clear_median,
+        "red": red_median,
+        "green": green_median,
+        "blue": blue_median,
+        "redRatio": median(ratio_values["redRatio"]),
+        "greenRatio": median(ratio_values["greenRatio"]),
+        "blueRatio": median(ratio_values["blueRatio"]),
+        "ratioSpread": ratio_spread,
+        "clearSpreadRatio": clear_spread_ratio,
+        "maxCount": int(max_count),
+        "saturated": bool(saturated),
+        "sampleCount": len(samples),
+    }
 
 
 def voltage_to_ph(
@@ -62,6 +156,18 @@ def color_distance(raw, profile):
     ) ** 0.5
 
 
+def profile_distance_pairs(profiles):
+    pairs = []
+    for left_index in range(len(AMMONIA_STAGES)):
+        for right_index in range(left_index + 1, len(AMMONIA_STAGES)):
+            left = AMMONIA_STAGES[left_index]
+            right = AMMONIA_STAGES[right_index]
+            pairs.append(
+                (left, right, color_distance(profiles[left], profiles[right]))
+            )
+    return pairs
+
+
 def classify_ammonia(raw, calibration):
     if not calibration.get("calibrated", False):
         return (
@@ -69,7 +175,20 @@ def classify_ammonia(raw, calibration):
             "UNCALIBRATED",
             None,
             {},
-            "AMMONIA_NOT_CALIBRATED",
+            (
+                "AMMONIA_RECALIBRATION_REQUIRED"
+                if calibration.get("requiresRecalibration", False)
+                else "AMMONIA_NOT_CALIBRATED"
+            ),
+        )
+
+    if calibration.get("method") != AMMONIA_CALIBRATION_METHOD:
+        return (
+            None,
+            "UNCALIBRATED",
+            None,
+            {},
+            "AMMONIA_RECALIBRATION_REQUIRED",
         )
 
     profiles = calibration.get("profiles") or {}

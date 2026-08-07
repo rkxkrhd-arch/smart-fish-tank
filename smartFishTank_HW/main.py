@@ -464,36 +464,31 @@ class SmartFishTankApplication:
         return False
 
     def _feeder_duration_ms(self, payload):
-        duration = payload.get("durationMs")
-        target_grams = payload.get(
-            "targetGrams",
-            payload.get("amountGrams"),
-        )
-        if duration is not None:
-            duration = int(duration)
-        elif target_grams is not None:
-            target_grams = float(target_grams)
-            if target_grams <= 0:
-                raise ValueError(
-                    "targetGrams must be greater than zero"
-                )
-            rate = float(
-                self.calibration.get("feeder", {}).get(
-                    "gramsPerSecond",
-                    config.FEEDER_GRAMS_PER_SECOND_DEFAULT,
-                )
-            )
-            if rate <= 0:
-                raise ValueError(
-                    "feeder gramsPerSecond must be greater than zero"
-                )
-            duration = int(
-                round(target_grams / rate * 1000.0)
-            )
-        else:
+        target_pellets = payload.get("targetPellets")
+        if isinstance(target_pellets, bool) or target_pellets is None:
             raise ValueError(
-                "durationMs or targetGrams is required"
+                "targetPellets is required"
             )
+        parsed_pellets = int(target_pellets)
+        if (
+            float(target_pellets) != float(parsed_pellets)
+            or parsed_pellets <= 0
+        ):
+            raise ValueError(
+                "targetPellets must be a positive integer"
+            )
+
+        feeder_calibration = self.calibration.get("feeder", {})
+        if feeder_calibration.get("calibrated") is not True:
+            raise ValueError("feeder pellet calibration is required")
+        rate = float(feeder_calibration.get("pelletsPerSecond"))
+        if rate <= 0:
+            raise ValueError(
+                "feeder pelletsPerSecond must be greater than zero"
+            )
+        duration = int(
+            round(parsed_pellets / rate * 1000.0)
+        )
 
         if (
             duration < config.FEEDER_MIN_DURATION_MS
@@ -519,13 +514,12 @@ class SmartFishTankApplication:
             success,
             reason=reason,
         )
-        if metadata.get("source", "MANUAL") != "SCHEDULE":
-            self._critical_publish(
-                topics.FEEDER_RESULT,
-                payload,
-                qos=1,
-                retain=False,
-            )
+        self._critical_publish(
+            topics.FEEDER_RESULT,
+            payload,
+            qos=1,
+            retain=False,
+        )
         return payload
 
     def _reject_command(self, metadata, reason):
@@ -562,7 +556,7 @@ class SmartFishTankApplication:
         metadata = {
             "commandId": command_id,
             "source": source,
-            "targetGrams": None,
+            "targetPellets": None,
             "durationMs": None,
         }
 
@@ -589,8 +583,7 @@ class SmartFishTankApplication:
         if schedule_error:
             return self._reject_command(metadata, schedule_error)
 
-        metadata["targetGrams"] = schedule.get("targetGrams")
-        metadata["durationMs"] = schedule.get("durationMs")
+        metadata["targetPellets"] = schedule.get("targetPellets")
 
         expires_at = payload.get("expiresAt")
         if expires_at:
@@ -618,8 +611,6 @@ class SmartFishTankApplication:
         metadata["durationMs"] = duration_ms
 
         if self.feeder.busy:
-            if source == "SCHEDULE":
-                return False, "FEEDER_BUSY"
             return self._reject_command(
                 metadata,
                 "FEEDER_BUSY",
@@ -654,7 +645,7 @@ class SmartFishTankApplication:
         metadata = {
             "commandId": command_id,
             "source": "MANUAL",
-            "targetGrams": None,
+            "targetPellets": None,
             "durationMs": None,
         }
         if not command_id:
@@ -703,7 +694,7 @@ class SmartFishTankApplication:
                     payload.get("commandId", "")
                 ).strip(),
                 "source": "MANUAL",
-                "targetGrams": None,
+                "targetPellets": None,
                 "durationMs": None,
             }
             self._reject_command(metadata, action_error)
@@ -940,13 +931,12 @@ class SmartFishTankApplication:
                 "FAILED",
                 payload,
             )
-            if metadata.get("source", "MANUAL") != "SCHEDULE":
-                self.outbox.enqueue(
-                    topics.FEEDER_RESULT,
-                    payload,
-                    qos=1,
-                    retain=False,
-                )
+            self.outbox.enqueue(
+                topics.FEEDER_RESULT,
+                payload,
+                qos=1,
+                retain=False,
+            )
 
     def _read_sensors(self):
         try:

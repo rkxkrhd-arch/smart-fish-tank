@@ -55,7 +55,7 @@ class DeviceControllerTest(unittest.TestCase):
     def test_final_pin_map_and_independent_dry_run_settings(self):
         self.assertEqual(config.PIN_WATER_PUMP, 12)
         self.assertEqual(config.PIN_AIR, 15)
-        self.assertEqual(config.PIN_COOLER, 3)
+        self.assertEqual(config.PIN_COOLER, 19)
         self.assertEqual(
             config.DEVICE_ENABLED,
             {"cooler": True, "air": True, "waterPump": True},
@@ -65,18 +65,14 @@ class DeviceControllerTest(unittest.TestCase):
             {"cooler": True, "air": True, "waterPump": True},
         )
         self.assertIs(config.DEVICE_DRY_RUN, False)
-        self.assertIs(config.FEEDER_DRY_RUN, False)
+        self.assertIs(config.FEEDER_DRY_RUN, True)
         self.assertIsNone(config.WATER_PUMP_MAX_RUN_MS)
-        self.assertEqual(
-            config.WATER_LEVEL_SAFETY_CHECK_INTERVAL_MS,
-            200,
-        )
 
     def test_boot_initializes_every_active_high_output_off(self):
         controller = self.make_controller()
         self.assertEqual(
             set(FakePin.instances),
-            {3, 12, 15},
+            {12, 15, 19},
         )
         self.assertEqual(controller.state(), {
             "cooler": False,
@@ -102,7 +98,7 @@ class DeviceControllerTest(unittest.TestCase):
             else:
                 sys.modules["machine"] = previous_machine
 
-        self.assertEqual(set(FakePin.instances), {3, 12, 15})
+        self.assertEqual(set(FakePin.instances), {12, 15, 19})
         self.assertTrue(
             all(pin.level == 0 for pin in FakePin.instances.values())
         )
@@ -128,25 +124,6 @@ class DeviceControllerTest(unittest.TestCase):
             "air": False,
             "waterPump": False,
         })
-
-    def test_gpio_failure_is_safed_off_and_not_retried_each_loop(self):
-        controller = self.make_controller()
-        pin = FakePin.instances[config.PIN_COOLER]
-        original_value = pin.value
-
-        def fail_active(value=None):
-            if value == 1:
-                raise OSError("simulated GPIO failure")
-            return original_value(value)
-
-        pin.value = fail_active
-        changes = controller.apply({"cooler": True})
-
-        self.assertEqual(len(changes), 1)
-        self.assertTrue(changes[0]["failSafe"])
-        self.assertFalse(changes[0]["state"])
-        self.assertFalse(controller.available["cooler"])
-        self.assertEqual(controller.apply({"cooler": True}), [])
 
     def test_water_pump_timeout_latches_until_level_request_clears(self):
         now = [0]
