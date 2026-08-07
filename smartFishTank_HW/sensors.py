@@ -11,6 +11,7 @@ from drivers.ina3221 import INA3221
 from drivers.tcs34725 import TCS34725
 from sensor_math import (
     AMMONIA_REFERENCE_LABELS,
+    aggregate_color_samples,
     classify_ammonia,
     median,
     voltage_to_ph,
@@ -482,29 +483,7 @@ class SensorManager:
             samples.append(self.color.read_raw())
             if index + 1 < sample_count:
                 time.sleep_ms(int(config.AMMONIA_SAMPLE_DELAY_MS))
-
-        clear = int(median([item["clear"] for item in samples]))
-        red = int(median([item["red"] for item in samples]))
-        green = int(median([item["green"] for item in samples]))
-        blue = int(median([item["blue"] for item in samples]))
-        denominator = float(clear) if clear else 1.0
-        max_count = int(samples[0]["maxCount"])
-        saturation_limit = max(1, int(max_count * 0.99))
-
-        return {
-            "clear": clear,
-            "red": red,
-            "green": green,
-            "blue": blue,
-            "redRatio": red / denominator,
-            "greenRatio": green / denominator,
-            "blueRatio": blue / denominator,
-            "maxCount": max_count,
-            "saturated": (
-                max(clear, red, green, blue) >= saturation_limit
-            ),
-            "sampleCount": sample_count,
-        }
+        return aggregate_color_samples(samples)
 
     def _stabilize_ammonia_stage(
         self,

@@ -389,7 +389,15 @@ class AutoControlEngine:
             return
         threshold = config.thresholds["ph"]
         if value is None:
-            self._clear_ph()
+            # A single failed pH sample must not pulse the air pump OFF.
+            # Preserve an already-applied pH request until the runtime's
+            # sensor-stale deadline expires, but break consecutive-sample
+            # confirmation and duration timers while the reading is invalid.
+            self.counters["phInvalid"] += 1
+            self.counters["phLow"] = 0
+            self.counters["phRecovered"] = 0
+            self.since["phLow"] = None
+            self.since["phUnlock"] = None
             return
 
         self.counters["phInvalid"] = 0

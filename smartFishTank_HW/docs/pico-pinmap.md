@@ -8,8 +8,8 @@
 - 공통 센서 전원: Pico 물리 36번 `3V3(OUT)`
 - 공통 GND: Pico 물리 38번 `GND`
 - 수위 센서 구성: 어항 정상 수위, 어항 비정상 수위, 담수 보충통 수위
-- GP12 워터펌프, GP15 에어펌프, GP3 냉각팬은 Active-High로 제어
-- 급여기 SG90 실출력과 예약·수동 급여 통합
+- GP12 워터펌프, GP15 에어펌프, GP19 냉각팬은 Active-High로 제어
+- 급여기 SG90은 별도 `FEEDER_DRY_RUN` 보호를 유지
 
 ---
 
@@ -25,7 +25,7 @@
 | 14번 | GP10 | 담수 보충통 수위 센서 | 센서 한쪽 선 | 담수 보유 여부 감지 |
 | 16번 | GP12 | 워터펌프 MOSFET | IN | 저수위 담수 보충 |
 | 20번 | GP15 | 에어펌프 MOSFET | IN | pH·암모니아 대응 |
-| 5번 | GP3 | 냉각팬 MOSFET | IN | 고수온 냉각 |
+| 25번 | GP19 | 냉각팬 MOSFET | IN | 고수온 냉각 |
 | 36번 | 3V3(OUT) | 센서 공통 전원 | VCC·VDD | 3.3V 전원 공급 |
 | 38번 | GND | 전체 센서 공통 GND | GND | 공통 기준 전위 |
 
@@ -120,7 +120,7 @@ ADS1115 VDD → Pico 36번 3V3
 ADS1115 GND → Pico 38번 GND
 ```
 
-`ph_calibrate.py`에서 pH 6.86·4.01 순서로 2점 보정을 완료하기 전에는 MQTT의 `ph` 값이 `null`로 전송된다.
+pH 4.00·7.00 보정을 완료하기 전에는 MQTT의 `ph` 값이 `null`로 전송된다.
 
 ---
 
@@ -177,14 +177,14 @@ TOXIC
 | `0` | `true` | 센서 접점 닫힘·감지 |
 | `1` | `false` | 센서 접점 열림·미감지 |
 
-현재 자동 보충 정책은 두 어항 센서가 모두 `false`이고 `freshwaterAvailable=true`이면 저수위 보충을 시작한다. 보충펌프가 켜지면 `tankNormal=true` 또는 `freshwaterAvailable=false`가 될 때까지 계속 작동한다. 작동 중 `tankAbnormal` 값은 펌프를 끄지 않는다.
+현재 자동 보충 정책은 두 어항 센서가 모두 `false`이면 저수위로 판정한다. `tankNormal`이 `true`가 되는 즉시 보충펌프를 끈다.
 
 | tankNormal | tankAbnormal | 판정 | 보충펌프 |
 |---|---|---|---|
-| `false` | `false` | 저수위 | 연속 확인 후 ON |
+| `false` | `false` | 저수위 | 담수 보충통이 사용 가능하면 ON |
 | `true` | `false` | 정상 센서 도달 | OFF |
 | `true` | `true` | 정상 수위 | OFF |
-| `false` | `true` | 시작 조건 불충족 | 이미 작동 중이면 유지 |
+| `false` | `true` | 센서 모순 | OFF |
 
 정상 어항 상태 예시:
 
@@ -204,19 +204,19 @@ TOXIC
 |---:|---|---|---|---|
 | 16번 | GP12 | 담수 보충펌프 MOSFET | Active-High | OFF |
 | 20번 | GP15 | 에어펌프 MOSFET | Active-High | OFF |
-| 5번 | GP3 | 냉각팬 MOSFET | Active-High | OFF |
+| 25번 | GP19 | 냉각팬 MOSFET | Active-High | OFF |
 
-세 GPIO는 펌웨어 시작 시 센서와 네트워크를 초기화하기 전에 먼저 OFF로 설정된다. GP3는 현재 센서·I2C·급여기 핀과 충돌하지 않는다.
+세 GPIO는 펌웨어 시작 시 센서와 네트워크를 초기화하기 전에 먼저 OFF로 설정된다. GP19는 현재 센서·I2C·급여기 핀과 충돌하지 않는다.
 
-GP6·GP7은 PCA9685 급여기용 I2C1 핀으로 예약되어 있다. 현재 `FEEDER_DRY_RUN=false`이므로 `main.py`의 예약·수동 급여가 SG90을 실제로 움직인다.
+GP6·GP7은 PCA9685 급여기용 I2C1 핀으로 예약되어 있다. 현재 `FEEDER_DRY_RUN=true`이므로 SG90 출력은 활성화하지 않는다.
 
 현재 펌웨어의 PCA9685 기본 주소는 다음과 같다.
 
 ```text
-PCA9685 장치 주소: 0x60
+PCA9685 장치 주소: 0x40
 ```
 
-부팅 시에는 서보가 움직이지 않도록 채널을 OFF로 초기화하며, 유효한 예약 또는 수동 급여 명령이 있을 때만 PCA9685 출력을 사용한다.
+급여기 실장 검증 후 `FEEDER_DRY_RUN`을 별도로 해제할 때만 GP6·GP7과 PCA9685 드라이버를 실제로 사용한다.
 
 ---
 
@@ -305,7 +305,7 @@ Payload 예시:
 
 16번 / GP12 : 워터펌프 MOSFET
 20번 / GP15 : 에어펌프 MOSFET
-5번  / GP3  : 냉각팬 MOSFET
+25번 / GP19 : 냉각팬 MOSFET
 
 36번 / 3V3(OUT) : 센서 3.3V 공통
 38번 / GND      : 전체 센서 공통 GND
@@ -319,8 +319,7 @@ Payload 예시:
 - 현재 실장 시험을 위해 온도·pH·암모니아·수위 자동제어 기본값은 모두 활성화되어 있다.
 - 기존 `control_config.json` 또는 MQTT retained 설정이 있으면 저장된 값이 기본값보다 우선한다.
 - 저장된 자동제어 설정이 있어도 첫 유효 센서 판정 전에는 ON 요청을 만들지 않는다.
-- 워터펌프는 `tankNormal=false`, `tankAbnormal=false`가 연속 확인되면 동작한다.
-- `freshwaterAvailable=false`이면 보충통이 비었다고 판단하여 워터펌프를 즉시 정지한다.
-- 시작 전에는 `tankNormal=false`, `tankAbnormal=false`가 모두 확인되어야 한다.
-- 작동을 시작한 뒤에는 `tankNormal=true` 또는 `freshwaterAvailable=false`가 확인되면 즉시 정지한다.
+- 워터펌프는 `tankNormal=false`, `tankAbnormal=false`, `freshwaterAvailable=true`가 연속 확인되면 동작한다.
+- `tankNormal=true`, 담수 부족, 센서 invalid·모순 상태에서는 즉시 OFF다.
+- 유효한 저수위 판정이 유지되는 동안 동작하며 `tankNormal=true`가 확인되면 즉시 정지한다.
 - 염도 센서가 없으므로 비중값으로 워터펌프를 제어하지 않는다.

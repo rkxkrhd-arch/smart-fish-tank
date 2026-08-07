@@ -7,6 +7,7 @@ except ImportError:
 
 import config
 from storage import atomic_write_json, read_json
+from sensor_math import AMMONIA_CALIBRATION_METHOD
 
 
 DEFAULT = {
@@ -21,6 +22,8 @@ DEFAULT = {
     },
     "ammonia": {
         "calibrated": False,
+        "method": None,
+        "requiresRecalibration": False,
         "maxDistance": 0.18,
         "minMargin": 0.012,
         "profiles": {
@@ -31,7 +34,8 @@ DEFAULT = {
         },
     },
     "feeder": {
-        "gramsPerSecond": config.FEEDER_GRAMS_PER_SECOND_DEFAULT,
+        "calibrated": False,
+        "pelletsPerSecond": None,
     },
 }
 
@@ -74,6 +78,18 @@ def _validated_ph(ph):
 def _validated_ammonia(ammonia):
     result = dict(ammonia or {})
     result["calibrated"] = bool(result.get("calibrated", False))
+    result["method"] = result.get("method")
+    result["requiresRecalibration"] = bool(
+        result.get("requiresRecalibration", False)
+    )
+    if (
+        result["calibrated"]
+        and result["method"] != AMMONIA_CALIBRATION_METHOD
+    ):
+        result["calibrated"] = False
+        result["requiresRecalibration"] = True
+    elif result["method"] == AMMONIA_CALIBRATION_METHOD:
+        result["requiresRecalibration"] = False
     result["maxDistance"] = float(result.get("maxDistance", 0.18))
     result["minMargin"] = float(result.get("minMargin", 0.012))
     if result["maxDistance"] <= 0:
@@ -97,6 +113,37 @@ def _validated_ammonia(ammonia):
     return result
 
 
+def _validated_feeder(feeder):
+    result = dict(feeder or {})
+    # A grams-per-second value cannot be converted safely without knowing the
+    # physical pellet mass, so old mass-based calibration is intentionally not
+    # migrated to the pellet-count model.
+    result.pop("gramsPerSecond", None)
+    result["calibrated"] = bool(result.get("calibrated", False))
+    rate = result.get("pelletsPerSecond")
+    if rate is None:
+        result["calibrated"] = False
+        result["pelletsPerSecond"] = None
+        return result
+
+    rate = float(rate)
+    if rate != rate or rate <= 0:
+        raise ValueError(
+            "feeder pelletsPerSecond must be positive and finite"
+        )
+    try:
+        if abs(rate) == float("inf"):
+            raise ValueError(
+                "feeder pelletsPerSecond must be positive and finite"
+            )
+    except OverflowError:
+        raise ValueError(
+            "feeder pelletsPerSecond must be positive and finite"
+        )
+    result["pelletsPerSecond"] = rate
+    return result
+
+
 def load_calibration(path=None):
     path = path or config.CALIBRATION_FILE
     result = _copy_default()
@@ -108,6 +155,7 @@ def load_calibration(path=None):
         result["ammonia"] = _validated_ammonia(
             result.get("ammonia")
         )
+        result["feeder"] = _validated_feeder(result.get("feeder"))
     except Exception as error:
         print("[ERROR] calibration_load_failed reason=%s" % error)
         result = _copy_default()
@@ -119,6 +167,7 @@ def save_calibration(calibration, path=None):
     data = dict(calibration or {})
     data["ph"] = _validated_ph(data.get("ph"))
     data["ammonia"] = _validated_ammonia(data.get("ammonia"))
+    data["feeder"] = _validated_feeder(data.get("feeder"))
     atomic_write_json(path, data)
     return data
 
@@ -140,4 +189,34 @@ def save_ph_calibration(
             "acidPh": acid_ph,
         }
     )
+    return save_calibration(calibration, path)
+
+
+def save_feeder_calibration(
+    pellets_per_second,
+    path=None,
+    metadata=None,
+):
+    rate = float(pellets_per_second)
+    if rate != rate or rate <= 0:
+        raise ValueError(
+            "feeder pelletsPerSecond must be positive and finite"
+        )
+    try:
+        if abs(rate) == float("inf"):
+            raise ValueError(
+                "feeder pelletsPerSecond must be positive and finite"
+            )
+    except OverflowError:
+        raise ValueError(
+            "feeder pelletsPerSecond must be positive and finite"
+        )
+
+    calibration = load_calibration(path)
+    feeder = dict(calibration.get("feeder") or {})
+    feeder["calibrated"] = True
+    feeder["pelletsPerSecond"] = rate
+    if isinstance(metadata, dict):
+        feeder["calibration"] = dict(metadata)
+    calibration["feeder"] = feeder
     return save_calibration(calibration, path)

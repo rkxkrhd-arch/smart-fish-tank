@@ -9,7 +9,6 @@ DEVICE_COOLER = ROOT + "/device/cooler"
 DEVICE_AIR = ROOT + "/device/air"
 DEVICE_WATER_PUMP = ROOT + "/device/water-pump"
 
-# Backend -> broker -> Pico
 CONTROL_CONFIG = ROOT + "/control/config"
 FEEDER_RESULT = ROOT + "/commands/result"
 FEEDER_COMMAND = ROOT + "/commands/feeder"

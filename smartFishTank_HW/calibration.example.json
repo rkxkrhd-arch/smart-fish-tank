@@ -2,12 +2,12 @@
   "ph": {
     "calibrated": false,
     "neutralMv": 1500.0,
-    "acidMv": 2000.0,
-    "neutralPh": 6.86,
-    "acidPh": 4.01
+    "acidMv": 2000.0
   },
   "ammonia": {
     "calibrated": false,
+    "method": null,
+    "requiresRecalibration": false,
     "maxDistance": 0.18,
     "minMargin": 0.012,
     "profiles": {
@@ -18,6 +18,7 @@
     }
   },
   "feeder": {
-    "gramsPerSecond": 0.2
+    "calibrated": false,
+    "pelletsPerSecond": null
   }
 }

@@ -108,6 +108,9 @@ AMMONIA_CONFIRM_SAMPLES = 3
 AMMONIA_CALIBRATION_SAMPLE_COUNT = 30
 AMMONIA_CALIBRATION_DISCARD_COUNT = 5
 AMMONIA_CALIBRATION_SAMPLE_DELAY_MS = 60
+AMMONIA_CALIBRATION_MAX_RATIO_SPREAD = 0.015
+AMMONIA_CALIBRATION_MAX_CLEAR_SPREAD_RATIO = 0.20
+AMMONIA_CALIBRATION_MIN_PROFILE_DISTANCE = 0.020
 
 MIN_VALID_TEMPERATURE_C = 5.0
 MAX_VALID_TEMPERATURE_C = 40.0
@@ -141,7 +144,12 @@ FEEDER_MAX_US = 2400
 FEEDER_RETURN_SETTLE_MS = 350
 FEEDER_MIN_DURATION_MS = 100
 FEEDER_MAX_DURATION_MS = 10_000
-FEEDER_GRAMS_PER_SECOND_DEFAULT = 0.20
+# Pellet-count calibration runs the gate for a short, repeatable interval.
+# The measured pellets-per-second value is device-specific and is saved only
+# after feeder_calibrate.py completes; there is no uncalibrated fallback rate.
+FEEDER_CALIBRATION_RUN_DURATION_MS = 200
+FEEDER_CALIBRATION_RUN_COUNT = 10
+FEEDER_CALIBRATION_BETWEEN_RUNS_MS = 650
 
 # ---------------------------------------------------------------------------
 # Main loop and telemetry
@@ -193,7 +201,7 @@ CONTROL_CONFIG_FILE = "/control_config.json"
 # Start every automatic-control policy enabled until the retained backend
 # configuration arrives. The persisted file remains a diagnostic record but
 # must not preserve an old OFF state across a device reboot.
-CONTROL_CONFIG_LOAD_SAVED_ON_BOOT = False
+CONTROL_CONFIG_LOAD_SAVED_ON_BOOT = True
 SCHEDULE_FILE = "/feeder_schedules.json"
 SCHEDULER_STATE_FILE = "/scheduler_state.json"
 PROCESSED_COMMANDS_FILE = "/processed_commands.json"
