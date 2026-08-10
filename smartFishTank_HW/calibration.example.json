@@ -6,6 +6,8 @@
   },
   "ammonia": {
     "calibrated": false,
+    "method": null,
+    "requiresRecalibration": false,
     "maxDistance": 0.18,
     "minMargin": 0.012,
     "profiles": {
@@ -14,5 +16,9 @@
       "ALARM": null,
       "TOXIC": null
     }
+  },
+  "feeder": {
+    "calibrated": false,
+    "pelletsPerSecond": null
   }
 }

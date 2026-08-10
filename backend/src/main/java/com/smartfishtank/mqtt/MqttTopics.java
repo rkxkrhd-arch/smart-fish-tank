@@ -26,10 +26,14 @@ public final class MqttTopics {
         return BASE + "/commands/result";
     }
 
-    /** 급여기 → BE. 급여기 현재 상태(retain=true). BE는 구독. */
-    public static String feederStatus() {
-        return BASE + "/status/feeder";
-    }
+    // ⛔ feederStatus() — status/feeder 는 제거했다 (S15P11E205-257).
+    //
+    //    펌웨어가 더 이상 발행하지 않는다(smartFishTank_HW/topics.py·main.py 참조 0건,
+    //    FEEDER_MQTT_CONTRACT.md 6장이 제거를 명시). 그런데 브로커에는 옛 펌웨어가 남긴
+    //    retained 메시지가 남아 있어, 구독을 유지하면 앱이 재시작할 때마다 그 낡은 값을
+    //    다시 받아 급여기 상태를 UNKNOWN 으로 덮어썼다 — 되돌려 줄 발행자가 없으므로 영구히 남는다.
+    //
+    //    급여기 상태의 유일한 원천은 이제 commandResult() 다. 다시 추가하지 마라.
 
     /** BE → 급여기. 급여 명령(retain=false — 재부팅 시 유령 급여 방지). BE는 발행. */
     public static String feederCommand() {
@@ -78,8 +82,8 @@ public final class MqttTopics {
     /**
      * Pico → BE. Pico 자체의 생존 여부 ONLINE/OFFLINE(retain=true, LWT). BE는 구독.
      *
-     * <p>{@link #feederStatus()}({@code status/feeder})와 다르다 — 저쪽은 급여기 상태,
-     * 이쪽은 기기가 살아 있는지다. 둘 다 {@code status/} 하위라 특히 헷갈리기 쉽다.
+     * <p>이름이 비슷했던 {@code status/feeder}(급여기 상태)와 혼동하지 말 것 — 그쪽은
+     * S15P11E205-257 에서 제거했다. 이쪽은 기기가 살아 있는지를 알리는 별개의 토픽이다.
      */
     public static String statusConnection() {
         return BASE + "/status/connection";
@@ -169,12 +173,42 @@ public final class MqttTopics {
     }
 
     /**
-     * BE → Pico. 어종별 임계값·자동제어·주기 설정(retain=true). BE는 발행.
+     * BE → Pico. 자동제어 ON/OFF 설정(retain=true). BE는 발행.
      *
-     * <p>자동제어는 HW 주도다. BE 는 이 토픽으로 임계값만 내려보내고 제어는 하지 않는다.
+     * <p><b>이름이 하드웨어 것이다.</b> 우리가 {@code config/runtime} 이라고 부르던 것을
+     * {@code control/config} 로 맞췄다(S15P11E205-246). 펌웨어
+     * {@code smartFishTank_HW/topics.py} 의 {@code CONTROL_CONFIG} 가 이미 그 이름으로
+     * 구현돼 있어 우리가 따라가는 쪽이 맞다.
+     *
+     * <h4>페이로드는 불리언 넷뿐이다</h4>
+     *
+     * <pre>
+     * {"autoControl": {"temperature": true, "ph": true, "ammonia": true, "waterLevel": true}}
+     * </pre>
+     *
+     * 이 토픽이 "어종별 임계값·주기" 도 싣는다고 적혀 있던 <b>옛 설명은 틀렸다.</b>
+     * {@code control_config.py} 는 <b>임계값을 펌웨어 상수로 고정</b>하고 이 넷만 받는다 —
+     * 잘못된 메시지가 안전 한계를 못 바꾸게 한 설계다.
+     * 2026-08-02 결론(판정 임계값은 백엔드 소유, 제어 동작점은 펌웨어 소유)과도 맞는다.
+     *
+     * <h4>🔴 retain=true 로 보내야 한다</h4>
+     *
+     * Pico 가 재부팅하면 브로커에 남은 마지막 값으로 복원한다. {@code retain=false} 로 보내면
+     * 재부팅할 때마다 펌웨어 기본값으로 돌아가 사용자가 저장한 값이 조용히 사라진다.
+     *
+     * <p>⚠️ 그 기본값은 2026-08-05 부터 <b>전부 켜짐</b>이다
+     * ({@code control_config.py:47} {@code DEFAULT_AUTO_CONTROL}, 전에는 전부 꺼짐 —
+     * "Safe first boot"). S15P11E205-245 가 {@code tank_setting} 컬럼 기본값을 같은 방향으로
+     * 맞췄다. 즉 이제 어긋남은 "일부러 끈 축이 다시 켜지는데 화면은 꺼짐" 쪽으로 나타난다.
+     *
+     * <h4>⚠️ 남은 설계 부채 — 토픽에 어항 식별자가 없다</h4>
+     *
+     * {@link #BASE} 의 {@code e205} 는 팀 코드라 {@code tank_id} 와 무관하다.
+     * 어항이 2대가 되는 순간 <b>마지막 PUT 이 전체 어항의 하드웨어 설정을 덮어쓴다.</b>
+     * DB 는 어항별로 정확히 나뉘므로 저장·조회는 옳다. 하드웨어가 늘기 전에 계약을 고쳐야 한다.
      */
-    public static String configRuntime() {
-        return BASE + "/config/runtime";
+    public static String controlConfig() {
+        return BASE + "/control/config";
     }
 
     // =========================================================================

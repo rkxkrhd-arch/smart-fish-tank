@@ -2,15 +2,19 @@ package com.smartfishtank.sensor.service;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.smartfishtank.alert.service.AlertPipeline;
+import com.smartfishtank.sensor.domain.SalinityGrades;
 import com.smartfishtank.sensor.dto.TelemetryPayload;
 import com.smartfishtank.sensor.entity.SensorReading;
 import com.smartfishtank.sensor.mapper.TelemetryMapper;
 import com.smartfishtank.sensor.repository.SensorReadingRepository;
+import com.smartfishtank.sensor.repository.TankBaselineRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.stereotype.Service;
 
+import java.math.BigDecimal;
 import java.time.LocalDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
@@ -37,6 +41,32 @@ public class TelemetryService {
 
     private final ObjectMapper objectMapper;
     private final SensorReadingRepository sensorReadingRepository;
+
+    /**
+     * 이상 판정. 저장이 끝난 뒤 같은 스레드에서 부른다.
+     *
+     * <p>이벤트로 끊지 않는 이유는 {@code AlertPipeline} 주석에 있다 — 요지는
+     * {@code @TransactionalEventListener(AFTER_COMMIT)} 가 여기서는 <b>조용히 안 돈다</b>는 것이다.
+     * 이 메서드에 트랜잭션이 없어서(아래 🔴 참조) 활성 트랜잭션이 없고, 그러면 리스너가
+     * 호출되지 않는다. 예외도 로그도 없이 알림 기능 전체가 죽는다.
+     */
+    private final AlertPipeline alertPipeline;
+
+    /**
+     * 염도 기준값 조회. 염도는 센서가 없어 이 값 없이는 산출 자체가 불가능하다.
+     *
+     * <p>없으면 SALINITY 행만 빠지고 나머지는 정상 저장된다 — 기준값 하나 때문에
+     * 수온·pH 까지 잃을 이유가 없다.
+     */
+    private final TankBaselineRepository tankBaselineRepository;
+
+    /**
+     * 기준 염도가 없다는 경고를 <b>한 번만</b> 남긴다.
+     *
+     * <p>5초 주기라 매번 남기면 하루 17,000줄이다. 그러면 정작 봐야 할 로그가 묻힌다.
+     * 값이 생기면 플래그를 되돌려, 나중에 다시 사라졌을 때 또 한 번 경고한다.
+     */
+    private boolean baselineWarned;
 
     /**
      * 마지막으로 본 sequence. DB 에 저장하지 않는다 — {@code sensor_reading} 에 컬럼이 없다.
@@ -78,7 +108,19 @@ public class TelemetryService {
         // "수신이 측정보다 빠름" 인 유령 데이터가 된다. 컬럼은 DATETIME(3) 이라 타임존을 담지 못한다.
         LocalDateTime receivedAt = LocalDateTime.now(ZoneOffset.UTC);
 
-        List<SensorReading> rows = TelemetryMapper.toReadings(payload, DEMO_TANK_ID, receivedAt);
+        // 수위 등급별 염도 3값을 읽는다. 어항당 한 번 저장되고 거의 바뀌지 않는데 5초마다 조회한다.
+        // 캐시하지 않는 이유 — 사용자가 온보딩을 끝낸 직후 첫 텔레메트리에서 값이 잡혀야 하고,
+        // 캐시를 두면 "언제 무효화하나" 가 새 문제로 들어온다. 단일 인덱스 조회 한 건이라 값싸다.
+        //
+        // 🔴 예전에는 baseline_salinity 하나를 읽어 매퍼에서 곱했다(S15P11E205-271 이전).
+        //    이제 곱셈은 기준 염도를 저장할 때 한 번 끝나 있고 여기서는 고르기만 한다.
+        SalinityGrades grades = tankBaselineRepository
+                .findSalinityGrades(DEMO_TANK_ID)
+                .orElse(null);
+        warnIfBaselineMissing(grades);
+
+        List<SensorReading> rows =
+                TelemetryMapper.toReadings(payload, DEMO_TANK_ID, receivedAt, grades);
 
         if (rows.isEmpty()) {
             // 전 센서 null 이거나 measuredAt 이 불량이다. 5초 주기라 ERROR 로 두면 로그가 폭발한다.
@@ -93,7 +135,52 @@ public class TelemetryService {
             log.warn("[telemetry] 중복 무시: measuredAt={} rows={}", payload.measuredAt(), rows.size());
         }
 
+        // 판정에서 retained 를 제외한다. 브로커가 보관해 둔 과거 메시지의 재생이라,
+        // 그대로 판정하면 앱을 재시작할 때마다 옛 수온으로 알림이 나간다.
+        // checkSequence 가 같은 이유로 retained 를 기준에서 빼고 있다.
+        //
+        // "오래된 값이면 판정하지 않는다" 로는 막을 수 없다 — measuredAt 기준으로는 age 가
+        // 음수로 나와 신선도 판정이 영원히 통과한다. Pico 가 한국 시각을 재놓고 UTC 라벨을
+        // 붙여 보내기 때문이다(2026-08-01 HW 담당자 확인 · 실측 clockSkewSeconds 32399).
+        //
+        // 💡 그건 measuredAt 을 쓸 때만의 한계다. sensor_reading.received_at 은 우리 서버가
+        //    찍은 시각이라 기기 시계와 무관하고, now() - received_at 으로 신선도를 실제로
+        //    판정할 수 있다. HW 가 시계를 고치기를 기다릴 필요가 없다.
+        //    ⚠️ 이번 브랜치 범위 밖이다. 여기서 구현하지 마라 — 별도 티켓으로 뺀다.
+        //
+        // 그래서 지금 쓸 수 있는 방어는 이 플래그뿐이다.
+        if (!retained) {
+            alertPipeline.process(DEMO_TANK_ID, rows);
+        }
+
         checkSequence(payload.sequence(), retained);
+    }
+
+    /**
+     * 기준 염도 부재를 알린다. 증상이 "SALINITY 행만 조용히 없음" 이라 로그가 없으면 영영 모른다.
+     *
+     * <p>실제로 그 사고가 이미 있었다 — {@code S15P11E205-232} 가 산출 계층을 완성했는데
+     * {@code tank_setting} 의 tank 1 행에 기준값이 없어 <b>SALINITY 행이 0건</b>이었고,
+     * EC2 를 직접 조회할 때까지 아무도 몰랐다.
+     */
+    private void warnIfBaselineMissing(SalinityGrades grades) {
+        if (grades == null) {
+            if (!baselineWarned) {
+                // 🔴 이제 원인이 둘이다 — 기준 염도를 넣은 적이 없거나, V20260808_271 백필 전에
+                //    만들어진 행이라 세 컬럼만 비어 있거나. 둘 다 기준 염도를 한 번 저장하면 채워진다.
+                log.warn("[telemetry] 염도 3값이 없어 SALINITY 를 산출하지 않는다 "
+                        + "(tank_setting.salinity_normal/caution/danger — tankId={}). "
+                        + "기준 염도를 저장하면 채워진다. 이후 반복 경고를 생략한다",
+                        DEMO_TANK_ID);
+                baselineWarned = true;
+            }
+            return;
+        }
+        if (baselineWarned) {
+            log.info("[telemetry] 염도 3값을 찾았다 — SALINITY 산출을 시작한다 "
+                    + "(정상={} 주의={} 위험={} ppt)", grades.normal(), grades.caution(), grades.danger());
+            baselineWarned = false;
+        }
     }
 
     /**

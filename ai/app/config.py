@@ -43,6 +43,21 @@ def _as_float(name: str, default: float) -> float:
     return float(os.getenv(name, str(default)))
 
 
+def _activity_speed_for_100(
+    p95_speed: float | None,
+    target_level: float,
+) -> float:
+    if p95_speed is None:
+        return _as_float("ACTIVITY_SPEED_FOR_100", 0.20)
+    if p95_speed <= 0:
+        raise ValueError("ACTIVITY_P95_SPEED must be greater than zero")
+    if not 0.0 < target_level <= 100.0:
+        raise ValueError(
+            "ACTIVITY_P95_TARGET_LEVEL must be greater than 0 and at most 100"
+        )
+    return p95_speed / (target_level / 100.0)
+
+
 def _tank_id(raw: str) -> TankId:
     return int(raw) if raw.isdigit() else raw
 
@@ -77,14 +92,19 @@ class Settings:
     inference_fps: float
     report_interval_seconds: float
     activity_window_seconds: float
+    activity_p95_speed: float | None
+    activity_p95_target_level: float
     activity_speed_for_100: float
     min_detection_ratio: float
     min_activity_samples: int
     max_track_gap_seconds: float
-    max_normalized_jump: float
+    min_normalized_speed: float
+    max_normalized_speed: float
     publish_when_unreliable: bool
     low_activity_threshold: int
+    high_activity_threshold: int
     low_activity_duration_seconds: float
+    high_activity_duration_seconds: float
     normal_recovery_seconds: float
     log_level: str
 
@@ -100,6 +120,17 @@ class Settings:
         if not model_path.is_absolute():
             model_path = ai_root / model_path
         device = os.getenv("MODEL_DEVICE", "0").strip()
+        activity_p95_raw = os.getenv("ACTIVITY_P95_SPEED", "").strip()
+        activity_p95_speed = (
+            float(activity_p95_raw) if activity_p95_raw else None
+        )
+        activity_p95_target_level = _as_float(
+            "ACTIVITY_P95_TARGET_LEVEL", 80.0
+        )
+        activity_speed_for_100 = _activity_speed_for_100(
+            activity_p95_speed,
+            activity_p95_target_level,
+        )
 
         settings = cls(
             tank_id=_tank_id(_required("TANK_ID")),
@@ -150,19 +181,28 @@ class Settings:
             activity_window_seconds=_as_float(
                 "ACTIVITY_WINDOW_SECONDS", 60.0
             ),
-            activity_speed_for_100=_as_float(
-                "ACTIVITY_SPEED_FOR_100", 0.20
-            ),
+            activity_p95_speed=activity_p95_speed,
+            activity_p95_target_level=activity_p95_target_level,
+            activity_speed_for_100=activity_speed_for_100,
             min_detection_ratio=_as_float("MIN_DETECTION_RATIO", 0.50),
             min_activity_samples=_as_int("MIN_ACTIVITY_SAMPLES", 3),
             max_track_gap_seconds=_as_float("MAX_TRACK_GAP_SECONDS", 2.0),
-            max_normalized_jump=_as_float("MAX_NORMALIZED_JUMP", 0.35),
+            min_normalized_speed=_as_float(
+                "MIN_NORMALIZED_SPEED", 0.003
+            ),
+            max_normalized_speed=_as_float(
+                "MAX_NORMALIZED_SPEED", 0.50
+            ),
             publish_when_unreliable=_as_bool(
                 "PUBLISH_WHEN_UNRELIABLE", False
             ),
-            low_activity_threshold=_as_int("LOW_ACTIVITY_THRESHOLD", 10),
+            low_activity_threshold=_as_int("LOW_ACTIVITY_THRESHOLD", 5),
+            high_activity_threshold=_as_int("HIGH_ACTIVITY_THRESHOLD", 90),
             low_activity_duration_seconds=_as_float(
                 "LOW_ACTIVITY_DURATION_SECONDS", 30.0
+            ),
+            high_activity_duration_seconds=_as_float(
+                "HIGH_ACTIVITY_DURATION_SECONDS", 30.0
             ),
             normal_recovery_seconds=_as_float(
                 "NORMAL_RECOVERY_SECONDS", 15.0
@@ -179,6 +219,33 @@ class Settings:
             raise ValueError("MODEL_CONFIDENCE must be between 0 and 1")
         if not 0.0 <= self.min_detection_ratio <= 1.0:
             raise ValueError("MIN_DETECTION_RATIO must be between 0 and 1")
+        if not 0.0 < self.activity_p95_target_level <= 100.0:
+            raise ValueError(
+                "ACTIVITY_P95_TARGET_LEVEL must be greater than 0 and "
+                "at most 100"
+            )
+        if (
+            self.activity_p95_speed is not None
+            and self.activity_p95_speed <= 0
+        ):
+            raise ValueError("ACTIVITY_P95_SPEED must be greater than zero")
+        if self.min_normalized_speed < 0:
+            raise ValueError("MIN_NORMALIZED_SPEED cannot be negative")
+        if self.max_normalized_speed <= self.min_normalized_speed:
+            raise ValueError(
+                "MAX_NORMALIZED_SPEED must be greater than "
+                "MIN_NORMALIZED_SPEED"
+            )
+        if not (
+            0
+            <= self.low_activity_threshold
+            < self.high_activity_threshold
+            <= 100
+        ):
+            raise ValueError(
+                "Activity thresholds must satisfy "
+                "0 <= LOW_ACTIVITY_THRESHOLD < HIGH_ACTIVITY_THRESHOLD <= 100"
+            )
         positive_values = {
             "INFERENCE_FPS": self.inference_fps,
             "REPORT_INTERVAL_SECONDS": self.report_interval_seconds,
@@ -194,6 +261,13 @@ class Settings:
             "VIDEO_FRAME_WAIT_TIMEOUT_SECONDS": (
                 self.video_frame_wait_timeout_seconds
             ),
+            "LOW_ACTIVITY_DURATION_SECONDS": (
+                self.low_activity_duration_seconds
+            ),
+            "HIGH_ACTIVITY_DURATION_SECONDS": (
+                self.high_activity_duration_seconds
+            ),
+            "NORMAL_RECOVERY_SECONDS": self.normal_recovery_seconds,
         }
         for name, value in positive_values.items():
             if value <= 0:

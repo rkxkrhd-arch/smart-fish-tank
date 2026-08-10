@@ -3,7 +3,7 @@ import { StyleSheet, TouchableOpacity, View } from "react-native";
 
 import { Text } from "@/components/text";
 import { colors } from "@/constants/theme";
-import { MORE_MENU } from "@/constants/more-mock";
+import { MORE_MENU } from "@/constants/more-menu";
 
 export function MenuList({
   onPress,
@@ -68,7 +68,7 @@ const styles = StyleSheet.create({
 
   label: {
     fontSize: 14,
-    fontFamily: "Pretendard-SemiBold",
+    fontFamily: "Pretendard-Bold",
     color: colors.aiSummaryText,
     flex: 1,
   },

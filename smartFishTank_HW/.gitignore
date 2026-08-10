@@ -8,9 +8,17 @@ mosquitto/config/passwords.bak-*
 # 장치별 보정·실행 상태
 calibration.json
 feeder_schedules.json
+feeder_schedules.json.tmp
+feeder_schedules.json.bak
 processed_commands.json
+processed_commands.json.tmp
+processed_commands.json.bak
 scheduler_state.json
+scheduler_state.json.tmp
+scheduler_state.json.bak
 critical_outbox.json
+critical_outbox.json.tmp
+critical_outbox.json.bak
 control_config.json
 control_config.json.tmp
 control_config.json.bak

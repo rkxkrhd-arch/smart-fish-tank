@@ -2,7 +2,10 @@ package com.smartfishtank.species;
 
 import org.springframework.data.domain.Sort;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Query;
+import org.springframework.data.repository.query.Param;
 
+import java.util.Collection;
 import java.util.List;
 
 /**
@@ -21,4 +24,16 @@ public interface MarineSpeciesRepository extends JpaRepository<MarineSpecies, Lo
      * @param sort 정렬 기준. 파라미터로 받으면 ORDER BY 가 붙는다.
      */
     List<MarineSpecies> findByCommonNameContainingIgnoreCase(String keyword, Sort sort);
+
+    /**
+     * 태그까지 한 번에 읽는다 — 합사 판정용.
+     *
+     * <p>{@code tags} 가 LAZY 라서 그냥 {@code findAllById} 로 가져오면 종마다
+     * 태그 쿼리가 한 번씩 더 나간다(N+1). 어항에 5종이 있으면 6번이다.
+     *
+     * <p>🔴 {@code DISTINCT} 가 필요하다. {@code left join fetch} 로 컬렉션을 당기면
+     * 태그 개수만큼 같은 종이 중복돼 나온다.
+     */
+    @Query("select distinct s from MarineSpecies s left join fetch s.tags where s.speciesId in :ids")
+    List<MarineSpecies> findAllWithTags(@Param("ids") Collection<Long> ids);
 }

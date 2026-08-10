@@ -1,9 +1,15 @@
-import { StyleSheet, TouchableOpacity, View } from "react-native";
+import { StyleSheet } from "react-native";
 
-import { Text } from "@/components/text";
-import { colors } from "@/constants/theme";
-import { MetricId } from "@/constants/graph-mock";
+import { TabBar } from "@/components/tab-bar";
+import { MetricId } from "@/constants/graph-metrics";
 
+/**
+ * 그래프 지표 탭(수온·pH·암모니아·활동량).
+ *
+ * 모양은 공통 {@link TabBar} 가 정한다 — 시간/일 토글·알림 카테고리 탭과
+ * 같은 언어(선택 = 검은 배경 + 흰 글자)를 쓰기 위해서다(S15P11E205-275).
+ * 이 파일에는 "지표 탭은 가로폭을 균등하게 나눈다"는 배치 결정만 남는다.
+ */
 export function GraphTabs({
   tabs,
   active,
@@ -14,60 +20,18 @@ export function GraphTabs({
   onChange: (id: MetricId) => void;
 }) {
   return (
-    <View style={styles.row}>
-      {tabs.map((tab) => {
-        const focused = tab.id === active;
-        return (
-          <TouchableOpacity
-            key={tab.id}
-            style={[styles.tab, focused && styles.tabActive]}
-            onPress={() => onChange(tab.id)}
-            activeOpacity={0.7}
-          >
-            <Text style={[styles.label, focused && styles.labelActive]}>
-              {tab.label}
-            </Text>
-          </TouchableOpacity>
-        );
-      })}
-    </View>
+    <TabBar
+      tabs={tabs}
+      active={active}
+      onChange={onChange}
+      stretch
+      style={styles.tabs}
+    />
   );
 }
 
 const styles = StyleSheet.create({
-  row: {
-    flexDirection: "row",
-    backgroundColor: colors.offTint,
-    borderRadius: 12,
-    padding: 4,
-    gap: 4,
-    marginBottom: 16,
-  },
-
-  tab: {
-    flex: 1,
-    alignItems: "center",
-    paddingVertical: 8,
-    borderRadius: 9,
-  },
-
-  tabActive: {
-    backgroundColor: colors.bg,
-    shadowColor: colors.black,
-    shadowOpacity: 0.06,
-    shadowRadius: 4,
-    shadowOffset: { width: 0, height: 1 },
-    elevation: 1,
-  },
-
-  label: {
-    fontSize: 13,
-    fontFamily: "Pretendard-Medium",
-    color: colors.textMuted,
-  },
-
-  labelActive: {
-    color: colors.text,
-    fontFamily: "Pretendard-SemiBold",
+  tabs: {
+    marginBottom: 12,
   },
 });

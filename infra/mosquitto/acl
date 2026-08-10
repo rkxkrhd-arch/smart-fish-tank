@@ -32,6 +32,32 @@ topic write smartfishtank/e205/ack
 topic read  smartfishtank/e205/commands/device/#
 topic read  smartfishtank/e205/commands/emergency-stop
 topic read  smartfishtank/e205/config/runtime
+# ─── [로컬 사본 보정] control/config 구독 (S15P11E205-257) ───────────────────
+#
+# 🔴 위 config/runtime 은 옛 이름이다. 토픽이 control/config 로 개명됐는데
+#    (S15P11E205-246 — 펌웨어 topics.py:13 CONTROL_CONFIG 가 정본) 이 파일이 안 따라왔다.
+#    그래서 자동제어 4축과 자동 급여 ON/OFF 가 둘 다 조용히 버려지는 상태였다.
+#
+# 실측 근거 — smartFishTank_HW/topics.py:13, main.py:264(CONTROL_SUBSCRIPTIONS 구독),
+#             main.py:856(CONTROL_CONFIG 분기)
+topic read  smartfishtank/e205/control/config
+
+# ─── [로컬 사본 보정] 자동제어 장치 상태 발행 (S15P11E205-231) ───────────────
+#
+# ⚠️ 아래 세 줄은 EC2 aclfile 에는 이미 있다고 전달받았다. 우리 로컬 사본에만 빠져 있었다.
+#    (EC2 원본을 직접 열어 확인한 것은 아니므로 "전달받음" 으로 표기한다.)
+#
+# 없으면 무슨 일이 생기나 — 로컬 브로커는 allow_anonymous false 라 발행자도 계정이 필요하다.
+# 시뮬레이터가 raspi_e205 로 붙어 device/* 에 쏘면 write 거부로 조용히 버려지고,
+# 증상은 "백엔드가 구독은 했는데 메시지가 안 온다" 로 나타난다.
+# 그러면 원인이 ACL 인지 코드인지 구분할 수 없어 왕복 검증이 무의미해진다.
+#
+# 실측 근거 — smartFishTank_HW/topics.py:8-10, auto_control_runtime.py:126-144
+#   payload {"state":"ON"|"OFF"} · QoS 1 · retain=true
+# water-pump 는 하이픈이다. HW 내부 키는 waterPump(카멜)라 특히 틀리기 쉽다.
+topic write smartfishtank/e205/device/cooler
+topic write smartfishtank/e205/device/air
+topic write smartfishtank/e205/device/water-pump
 
 # --- Spring Boot 백엔드 ---
 user backend_e205
@@ -50,6 +76,32 @@ topic read  smartfishtank/e205/ack
 topic write smartfishtank/e205/commands/device/#
 topic write smartfishtank/e205/commands/emergency-stop
 topic write smartfishtank/e205/config/runtime
+# ─── 🔴 [EC2 요청 필요] control/config 발행 (S15P11E205-257) ─────────────────
+#
+# 위 config/runtime 은 옛 이름이다(S15P11E205-246 에서 control/config 로 개명).
+# 이 줄이 EC2 에 추가되기 전까지 자동제어 4축과 자동 급여 ON/OFF 는 운영에서 동작하지 않는다.
+# 브로커가 조용히 버리므로 증상은 "앱은 저장 성공, 기기는 모름" 이다.
+#
+# 그래서 백엔드는 mqtt.control-config.enabled(기본 false)로 발행 자체를 막아 둔다 —
+# TankSettingPublisher · FeedingSchedulePublisher 가 같은 스위치를 공유한다.
+# 이 줄이 로컬(mqtt-local)에 있으므로 전 구간 왕복 검증은 지금도 가능하다.
+topic write smartfishtank/e205/control/config
+
+# ─── 🔴 [EC2 요청 필요] 자동제어 장치 상태 구독 (S15P11E205-231) ─────────────
+#
+# EC2 aclfile 의 backend_e205 에는 device/* 항목이 **아예 없다.**
+# 즉 아래 세 줄이 EC2 에 추가되기 전까지 운영에서는 이 기능이 동작하지 않는다.
+# aclfile 은 HW 팀 소유라 우리가 직접 고칠 수 없다 — 요청은 별도로 진행한다.
+#
+# 🔴 그런데 그 실패를 우리는 감지할 수 없다. 브로커는 계약에 없는 토픽도 구독을 허가한 뒤
+#    전달 시점에 조용히 거른다(실측 기록: MqttTopics 클래스 주석, mosquitto 2.1.2).
+#    "subscribed 로그는 찍히는데 messageArrived 가 안 불림" 이 유일한 증상이다.
+#    그러니 EC2 에서 값이 안 올라올 때 코드를 먼저 의심하지 말고 이 세 줄부터 확인할 것.
+#
+# 이 세 줄이 로컬(mqtt-local)에 있으므로 전 구간 왕복 검증은 지금도 가능하다.
+topic read  smartfishtank/e205/device/cooler
+topic read  smartfishtank/e205/device/air
+topic read  smartfishtank/e205/device/water-pump
 
 # --- Jetson (AI) ---
 user jetson_e205

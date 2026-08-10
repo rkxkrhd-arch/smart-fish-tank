@@ -5,20 +5,20 @@ from __future__ import annotations
 import json
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
+from app.analytics.anomaly import ActivityStatus
 from app.config import TankId
 
 
-def _utc_iso8601(value: datetime) -> str:
+KST = timezone(timedelta(hours=9), name="KST")
+
+
+def _kst_iso8601(value: datetime) -> str:
     if value.tzinfo is None:
         raise ValueError("Timestamp must include timezone information")
-    return (
-        value.astimezone(timezone.utc)
-        .isoformat(timespec="milliseconds")
-        .replace("+00:00", "Z")
-    )
+    return value.astimezone(KST).isoformat(timespec="milliseconds")
 
 
 @dataclass(frozen=True)
@@ -26,7 +26,7 @@ class VisionMessage:
     tank_id: TankId
     detected_at: datetime
     activity_level: int
-    abnormal_behavior: bool
+    abnormal_behavior: ActivityStatus
     model: str
     correlation_id: uuid.UUID
 
@@ -36,7 +36,7 @@ class VisionMessage:
         *,
         tank_id: TankId,
         activity_level: int,
-        abnormal_behavior: bool,
+        abnormal_behavior: ActivityStatus,
         model: str,
         detected_at: datetime | None = None,
     ) -> "VisionMessage":
@@ -52,9 +52,9 @@ class VisionMessage:
     def to_dict(self) -> dict[str, Any]:
         return {
             "tankId": self.tank_id,
-            "detectedAt": _utc_iso8601(self.detected_at),
+            "detectedAt": _kst_iso8601(self.detected_at),
             "activityLevel": self.activity_level,
-            "abnormalBehavior": self.abnormal_behavior,
+            "abnormalBehavior": self.abnormal_behavior.value,
             "model": self.model,
             "correlationId": str(self.correlation_id),
         }
@@ -84,7 +84,7 @@ class HeartbeatMessage:
         return {
             "tankId": self.tank_id,
             "deviceType": self.device_type,
-            "sentAt": _utc_iso8601(self.sent_at),
+            "sentAt": _kst_iso8601(self.sent_at),
         }
 
     def to_json(self) -> str:

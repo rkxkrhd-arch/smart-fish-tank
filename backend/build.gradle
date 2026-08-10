@@ -1,5 +1,6 @@
 plugins {
     id 'java'
+    id 'jacoco'
     id 'org.springframework.boot' version '3.5.3'
     id 'io.spring.dependency-management' version '1.1.7'
 }
@@ -82,6 +83,97 @@ dependencies {
 
 tasks.named('test') {
     useJUnitPlatform()
+
+    // Testcontainers 가 Docker 데몬을 못 잡는 문제를 푼다 (S15P11E205-221).
+    //
+    // 증상: Docker Engine 29 에서 컨테이너 기동 전에 아래로 죽는다.
+    //   UnixSocketClientProviderStrategy: failed with exception BadRequestException
+    //   (Status 400: client version 1.32 is too old. Minimum supported API version is 1.40)
+    //
+    // 원인: Docker 29 가 API 1.40 미만을 잘라냈는데(Server MinAPIVersion=1.40),
+    //   Testcontainers 1.21.2 가 물고 있는 docker-java 3.4.2 는 협상 없이 1.32 로 붙는다.
+    //   docker-java 는 DOCKER_API_VERSION 환경변수를 읽지 않는다 — 시스템 프로퍼티만 본다.
+    //   그래서 빌드 파일에서 넣어야 하고, 이건 각자 셸에 환경변수를 걸어두는 것보다
+    //   CI 를 포함한 모든 실행에서 동일하게 먹는다.
+    //
+    // 1.41 인 이유: Docker 20.10(최대 1.41)과 Docker 29(최소 1.40) 양쪽에서 성립하는 유일한 구간이다.
+    //   더 높이면 구버전 Docker 를 쓰는 팀원 쪽이 깨진다.
+    //   ⚠️ 근본 해결은 Testcontainers 상향이다. 그건 BOM 을 건드려 다른 브랜치 테스트에
+    //      영향이 가므로 이번 티켓 범위 밖으로 뒀다. 올릴 때 이 두 줄을 지우면 된다.
+    systemProperty 'api.version', System.getenv().getOrDefault('DOCKER_API_VERSION', '1.41')
+
+    // 테스트를 돌리면 커버리지 리포트가 자연히 따라 나온다 (S15P11E205-268).
+    //   finalizedBy 는 의존 간선이 아니라 "끝난 뒤 실행" 이라 test 의 성공/실패 판정을 바꾸지 않는다.
+    //   Jenkins/Dockerfile 은 둘 다 `-x test` 라 test 가 제외되므로 여기는 발동조차 하지 않는다.
+    finalizedBy tasks.named('jacocoTestReport')
+}
+
+// 커버리지 "측정" 전용 — 임계값(jacocoTestCoverageVerification)은 의도적으로 붙이지 않는다.
+//   Jenkins 가 develop push 마다 빌드하고 자동 배포한다. 임계값을 걸면 커버리지 미달로
+//   빌드가 실패해 배포가 멈춘다. 현재 수치를 아무도 모르는 상태에서 임계값을 정하는 것은
+//   순서가 거꾸로다. 수치를 먼저 보고 나서 논의한다. (S15P11E205-268)
+//
+//   제외 규칙(record·DTO·config·entity)도 1차에서는 넣지 않는다. 제외를 먼저 정하면
+//   보기 좋은 값이 나올 때까지 제외 목록을 늘리게 된다 — 제외 없이 그대로 측정한다.
+//   → 그 순서대로 -280 이 수치를 보고 QueryDSL 생성물만 제외했다(아래 블록).
+//     record·DTO·config·entity 는 그때도 빼지 않기로 했다. 이유는 아래에 적어 뒀다.
+//
+//   check 에 걸지 않는다 → `build` 태스크 그래프는 이 설정 전후로 동일하다.
+//   🔴 dependsOn test 를 걸지 않는다. 실측으로 확인한 함정이다(1038개 중 1개 실패한 실행):
+//   test 가 실패하면 test 에 "의존하는" 태스크는 의존성 실패로 스킵된다. finalizedBy 의
+//   "실패해도 뒤따라 실행된다" 는 성질이 그 dependsOn 하나에 무력화돼, 테스트가 하나만
+//   깨져도 커버리지 리포트가 통째로 안 나온다. 측정이 목적인 이상 그건 거꾸로다.
+//   dependsOn 이 없으면 test.exec 가 이미 있으므로 finalizer 가 그대로 돌아 리포트가 나온다.
+tasks.named('jacocoTestReport') {
+    reports {
+        html.required = true   // 사람이 본다
+        xml.required = true    // 나중에 도구가 읽는다
+    }
+
+    // QueryDSL 생성 코드 제외 (S15P11E205-280).
+    //   -268 이 제외 없이 먼저 측정해 둔 덕에 이제 근거가 있다: -280 착수 시점 기준
+    //   미커버 674줄 중 197줄(29.2%)이 Q* 11개였다(11개 전부 LINE 0%). 사람이 쓰지 않았고
+    //   사람이 테스트할 수도 없는 코드를 분모에 넣고 "안 덮였다" 고 세고 있었다. 측정 대상이
+    //   아니므로 뺀다.
+    //
+    //   🔴 dto·entity·config·record 는 빼지 않는다.
+    //   실측으로 +0.5p 뿐이다. 얻는 것에 비해 "무엇을 뺐나" 를 매번 다시 논쟁하게 되고,
+    //   보기 좋은 값이 나올 때까지 제외 목록을 늘리는 길이 열린다. Q* 는 "생성물이다" 라는
+    //   한 줄로 설명이 끝나지만 dto 는 그렇지 않다 — 그 차이가 제외 여부를 가른다.
+    //
+    //   🔴 그래서 추적 지표는 BRANCH 를 쓴다.
+    //   같은 test.exec 로 제외만 켜고 껐을 때의 실측이다:
+    //
+    //     INSTRUCTION  82.03% → 90.44%   (+8.4p)   Q* 가 분모에서 가져가던 몫 2209
+    //     LINE         85.74% → 89.80%   (+4.1p)   같은 몫 197줄
+    //     BRANCH       79.83% → 79.92%   (+0.09p)  같은 몫 2개  ← 전체 1725개 중 2개다
+    //
+    //   생성 코드에는 분기가 없다시피 해서 빼도 분모가 그대로다. 즉 BRANCH 는 제외 규칙을
+    //   아무리 늘려도 끌어올릴 수 없는 유일한 숫자다. 반대로 INSTRUCTION·LINE 은 이렇게
+    //   한 줄만 넣어도 8p 가 움직인다 — 그래서 수치를 말할 때 기준으로 삼을 것은 BRANCH 다.
+    //
+    //   ⚠️ 이름으로 거르는 것의 한계를 알고 쓴다.
+    //   APT 생성물이 사람 코드와 같은 build/classes/java/main 에 섞여 나오므로 디렉터리로는
+    //   가를 수 없다. 지금 src/main 에 손으로 쓴 Q* 클래스가 0개임을 확인하고 넣었다.
+    //   앞으로 QueryService 같은 이름을 만들면 리포트에서 조용히 빠진다 — 그때 이 줄을 봐라.
+    //
+    //   exec 데이터에는 손대지 않는다. 리포트의 분모(클래스 집합)만 줄이는 것이라
+    //   측정 방식도, 태스크 그래프도 그대로다.
+    classDirectories.setFrom(
+            files(classDirectories.files.collect { fileTree(it) { exclude '**/Q*.class' } })
+    )
+}
+
+// 주석이 한글이므로 인코딩을 플랫폼 기본에 맡기지 않는다 (S15P11E205-279).
+//   encoding = 소스를 읽을 때 · charSet = HTML 로 쓸 때. 둘 다 있어야 깨지지 않는다.
+//   로컬은 UTF-8 이라 없어도 통과하지만, Jenkins 처럼 로케일이 다른 환경에서는 한글이 깨진다.
+//
+//   🔴 javadoc 을 check·build 에 걸지 않는다. Jenkins 가 develop push 마다 빌드하고 자동
+//   배포하므로, 주석 문법 하나가 배포를 멈추게 하는 구조는 만들지 않는다. 문서는 필요할 때
+//   `./gradlew javadoc` 으로 직접 뽑는다.
+tasks.named('javadoc') {
+    options.encoding = 'UTF-8'
+    options.charSet = 'UTF-8'
 }
 
 // 산출물명 고정 → -47 배포 스크립트가 jar 경로를 확정 (build.gradle 미편집)

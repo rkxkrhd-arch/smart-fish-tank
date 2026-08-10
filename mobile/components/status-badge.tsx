@@ -1,14 +1,24 @@
 import { StyleSheet, View } from "react-native";
 
 import { Text } from "@/components/text";
-import { STATUS_STYLE, Status } from "@/constants/theme";
+import {
+  AlertStage,
+  ALERT_STAGE_STYLE,
+  UNKNOWN_STAGE_STYLE,
+} from "@/constants/alert-stage";
 
-export function StatusBadge({ status }: { status: Status }) {
-  const cfg = STATUS_STYLE[status];
+/**
+ * 상태 뱃지.
+ *
+ * `stage` 가 `null` 이면 **값을 못 받은 것**이다. 그때 "정상" 으로 그리면 안 된다 —
+ * 센서가 죽어 있는데 화면이 괜찮다고 말하는 상태가 되고, 그건 위험한 방향의 거짓말이다.
+ */
+export function StatusBadge({ stage }: { stage: AlertStage | null }) {
+  const cfg = stage === null ? UNKNOWN_STAGE_STYLE : ALERT_STAGE_STYLE[stage];
 
   return (
-    <View style={[styles.badge, { backgroundColor: cfg.badgeBg }]}>
-      <Text style={[styles.text, { color: cfg.badgeText }]}>{cfg.label}</Text>
+    <View style={[styles.badge, { backgroundColor: cfg.tint }]}>
+      <Text style={[styles.text, { color: cfg.accent }]}>{cfg.label}</Text>
     </View>
   );
 }
@@ -22,6 +32,8 @@ const styles = StyleSheet.create({
 
   text: {
     fontSize: 10,
-    fontFamily: "Pretendard-SemiBold",
+    // 상태 글자는 색과 함께 등급을 말하는 유일한 문자 단서다. 10px 로 작아서
+    // Bold 여야 옆 라벨(Bold 14px)에 눌리지 않는다.
+    fontFamily: "Pretendard-Bold",
   },
 });

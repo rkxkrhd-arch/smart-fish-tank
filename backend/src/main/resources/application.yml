@@ -10,7 +10,23 @@ spring:
     active: ${SPRING_PROFILES_ACTIVE:dev}
 
   datasource:
-    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:smartfishtank}?serverTimezone=Asia/Seoul&characterEncoding=UTF-8&rewriteBatchedStatements=true
+    # 🔴 connectionTimeZone 은 UTC 여야 한다. 서버 시간대를 드라이버에 알려주는 값이라
+    #    실제와 다르면 드라이버가 조용히 시각을 옮긴다(S15P11E205-243).
+    #
+    #    2026-08-03 까지 여기가 serverTimezone=Asia/Seoul 이었다. 그런데 MySQL 은
+    #    infra/mysql/my.cnf 의 default-time-zone='+00:00' 로 UTC 이고 JVM 도 UTC 다.
+    #    드라이버만 "서버는 서울" 이라고 믿는 상태였다.
+    #
+    #      쓸 때   앱이 만든 06:27 UTC → 드라이버가 서울로 바꿔 15:27 로 저장
+    #      읽을 때  15:27 → 드라이버가 UTC 로 되돌려 06:27
+    #
+    #    왕복이 대칭이라 대부분의 조회는 맞아 보였다. 들킨 곳은 alert 응답 하나뿐인데,
+    #    거기서는 컬럼을 UTC 로 <b>전제하고</b> +09:00 오프셋을 붙이기 때문에
+    #    15:27 이 다시 +9 되어 다음날 00:27 로 나갔다 — 사용자에게 9시간 미래로 보였다.
+    #
+    #    ⚠️ 이름을 바꾼 것도 의도된 것이다. serverTimezone 은 Connector/J 8 에서
+    #       connectionTimeZone 의 레거시 별칭이라 둘을 같이 쓰면 어느 쪽이 이길지 헷갈린다.
+    url: jdbc:mysql://${DB_HOST:localhost}:${DB_PORT:3306}/${DB_NAME:smartfishtank}?connectionTimeZone=UTC&characterEncoding=UTF-8&rewriteBatchedStatements=true
     username: ${DB_USERNAME:smartfishtank}
     password: ${DB_PASSWORD:smartfishtank}
     driver-class-name: com.mysql.cj.jdbc.Driver
@@ -92,6 +108,15 @@ mqtt:
   password: ${MQTT_PASSWORD:}
   client-id: ${MQTT_CLIENT_ID:be-e205-dev}
   enabled: ${MQTT_ENABLED:true}
+  # 자동제어 설정을 control/config 로 내려보낼지. 🔴 기본 꺼짐이다.
+  #
+  # 켜기 전에 둘을 확인한다 — 하나라도 없으면 브로커가 조용히 버려서
+  # "동작하는 것처럼 보이는데 아무 일도 안 일어나는" 상태가 된다.
+  #   ① aclfile 에 control/config 읽기(raspi_e205)·쓰기(backend_e205) 추가 + HUP
+  #   ② 펌웨어 main.py 가 topics.CONTROL_CONFIG 를 구독 (S15P11E205-199)
+  # 자세한 근거는 TankSettingPublisher javadoc 에 있다.
+  control-config:
+    enabled: ${MQTT_CONTROL_CONFIG_ENABLED:false}
 
 # --- FCM (푸시 알림) — 값은 .env / IntelliJ Run Configuration 이 주입 ---
 # 서비스 계정 키 JSON 은 절대 커밋하지 않는다. 여기엔 '경로'만 넣는다.
@@ -99,6 +124,61 @@ mqtt:
 fcm:
   credentials-path: ${FCM_CREDENTIALS_PATH:}
   enabled: ${FCM_ENABLED:false}
-  # 같은 어항·같은 종류 알림을 이 시간 동안 1회만 보낸다.
-  # 기기가 불안정하면 OFFLINE↔ONLINE 이 반복되는데(플래핑) 그대로 내보내면 알림 폭탄이 된다.
-  dedup-window-minutes: ${FCM_DEDUP_WINDOW_MINUTES:10}
+  # 같은 어항·같은 종류·같은 센서 알림을 이 시간 동안 1회만 보낸다(플래핑 방지).
+  #
+  # 타입별로 창이 다른 이유 — 2026-07-30 실측. 단일 값으로는 어느 쪽을 골라도 망가진다.
+  #   Pico 끊김 사이클 11~12분 → 10분 창은 거의 매 사이클 통과 = 하루 130건
+  #   그렇다고 60분으로 통일하면 암모니아 TOXIC 경보가 한 시간에 한 번뿐
+  dedup:
+    # 수질·환경 센서 경보 — 사용자가 빨리 알아야 물고기가 죽지 않는다
+    #
+    # 이 값은 단순한 중복 억제가 아니라 지속 알림의 주기다. 등급이 바뀌면 이 창을 우회해
+    # 즉시 나가고, 등급이 그대로 유지되는 동안에는 이 주기마다 한 번씩 "아직 위험합니다" 가
+    # 다시 나간다. 즉 여기 적힌 분이 곧 "얼마나 자주 다시 알릴 것인가" 다.
+    #
+    # 🔴 3분은 발표 시연용이다. 시연에서 지속 알림이 다시 뜨는 것을 보여줘야 하는데
+    #    10분을 기다릴 수 없다. 발표가 끝나면 운영 기준으로 다시 올린다 —
+    #    3분 주기는 이상이 오래 이어질 때 사용자에게 너무 잦다.
+    #    환경변수로 덮을 수 있으므로 운영 환경은 재배포 없이 FCM_DEDUP_SENSOR_MINUTES 로 올린다.
+    sensor-window-minutes: ${FCM_DEDUP_SENSOR_MINUTES:3}
+    # 기기·센서 연결 문제 — 원인이 네트워크·전원이라 몇 분 단위로 반복된다
+    connectivity-window-minutes: ${FCM_DEDUP_CONNECTIVITY_MINUTES:60}
+    # 급여 등 단발 사건 — 본래 반복되지 않아 중복 발행 안전망으로만 둔다
+    event-window-minutes: ${FCM_DEDUP_EVENT_MINUTES:10}
+
+# --- LLM (그래프 AI 요약 — S15P11E205-251) ---
+#
+# 🔴 키를 이 파일에 적지 마라. 값은 .env / 실행 설정이 환경변수로 주입한다.
+#    한 번 커밋되면 git 이력에서 지우는 것이 사실상 불가능하다.
+#
+# 기본이 꺼짐인 이유 — TankSettingPublisher 와 같은 판단이다. 받을 준비(키·주소)가 되기 전에는
+# 호출하지 않는다. 꺼져 있으면 요약 카드에 고정 문구가 나가고 그래프는 정상 동작한다.
+#
+# enabled=true 여도 base-url·api-key 가 비어 있으면 폴백이다(LlmProperties.callable()).
+# 켜 두고 키만 빠뜨리면 조회마다 401 왕복을 하게 되는데, 화면 결과는 폴백과 똑같아서
+# 아무도 눈치채지 못한다.
+#
+# ⚠️ 여기 항목이 전부 지워져도 부팅은 죽지 않는다 — LlmProperties 에 @DefaultValue 가 있다.
+#    이 파일은 여러 워크트리가 동시에 건드려 리베이스 충돌이 잦으므로 그렇게 만들었다.
+llm:
+  # 🔴 기본이 꺼짐인 것은 의도다. 켜는 것은 배포 환경의 몫이다(LLM_ENABLED=true).
+  #    기본을 true 로 두면 GraphApiTest 가 GMS_API_KEY 가 있는 환경에서 실제 호출을 하게 되고,
+  #    "폴백이 나간다" 를 단언하는 테스트가 환경에 따라 깨진다.
+  enabled: ${LLM_ENABLED:false}
+  # GMS 는 원래 공급자 엔드포인트를 path 로 붙이는 프록시다(2026-08-04 실측 확인).
+  #   https://gms.ssafy.io/gmsapi/ + api.openai.com/v1  →  OpenAI 호환 루트
+  # 여기에 GmsLlmClient 가 /chat/completions 를 붙인다. 끝에 슬래시를 넣지 마라.
+  base-url: ${LLM_BASE_URL:https://gms.ssafy.io/gmsapi/api.openai.com/v1}
+  # 🔴 GMS 키는 팀 단위로 발급되고 텍스트·이미지·영상이 공유한다.
+  #    배포 서버 .env 에 이미 GMS_API_KEY 로 들어 있어 그것을 폴백으로 받는다 —
+  #    LLM_API_KEY 를 따로 넣어야만 동작하게 두면 배포 때 빠뜨려 기능이 죽은 채로 나간다.
+  api-key: ${LLM_API_KEY:${GMS_API_KEY:}}
+  # gpt-4o-mini 는 GMS 에서 gpt-4o-mini-2024-07-18 로 해석된다(실측). 200자 요약에 충분하다.
+  model: ${LLM_MODEL:gpt-4o-mini}
+  # 그래프 본체와 분리된 요청이라 이 시간이 길어도 그래프는 이미 그려져 있다.
+  # 그래도 넘기면 사용자가 카드가 고장 났다고 판단하므로 그 전에 폴백으로 넘긴다.
+  timeout: ${LLM_TIMEOUT:8s}
+  # 🔴 줄이지 마라 — 추론형 모델은 thinking 토큰이 이 한도를 먹고 본문을 비워 보낸다.
+  max-tokens: ${LLM_MAX_TOKENS:800}
+  # 같은 구간을 다시 물었을 때 문장이 크게 달라지면 사용자는 값이 변한 줄로 읽는다.
+  temperature: ${LLM_TEMPERATURE:0.2}

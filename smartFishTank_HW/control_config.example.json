@@ -1,8 +1,8 @@
 {
   "autoControl": {
-    "temperature": false,
-    "ph": false,
-    "ammonia": false,
-    "waterLevel": false
+    "temperature": true,
+    "ph": true,
+    "ammonia": true,
+    "waterLevel": true
   }
 }

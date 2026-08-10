@@ -4,6 +4,7 @@ secrets.py contains device-specific credentials and must never be committed.
 """
 
 WIFI_SSID = "CHANGE_ME"
+# Use None or "" for an open Wi-Fi network.
 WIFI_PASSWORD = "CHANGE_ME"
 
 MQTT_HOST = "broker.example.com"

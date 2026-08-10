@@ -4,11 +4,12 @@
 
 - 보드: Raspberry Pi Pico 2 W / Pico 2 WH
 - 기준 방향: USB 단자가 위쪽이고 부품이 보이는 면을 정면으로 둔 상태
-- 펌웨어: 센싱 전용 펌웨어 `v4.1.0-sensing-only`
+- 펌웨어: 센싱·자동제어 통합 펌웨어 `v6.1.0-water-quality-control`
 - 공통 센서 전원: Pico 물리 36번 `3V3(OUT)`
 - 공통 GND: Pico 물리 38번 `GND`
 - 수위 센서 구성: 어항 정상 수위, 어항 비정상 수위, 담수 보충통 수위
-- 현재 펌웨어에서는 MOSFET, 펌프, 팬, 히터, 릴레이, PCA9685, SG90을 제어하지 않음
+- GP12 워터펌프, GP15 에어펌프, GP19 냉각팬은 Active-High로 제어
+- 급여기 SG90은 별도 `FEEDER_DRY_RUN` 보호를 유지
 
 ---
 
@@ -22,6 +23,9 @@
 | 11번 | GP8 | 어항 정상 수위 센서 | 센서 한쪽 선 | 정상 수위 감지 |
 | 12번 | GP9 | 어항 비정상 수위 센서 | 센서 한쪽 선 | 비정상·과수위 감지 |
 | 14번 | GP10 | 담수 보충통 수위 센서 | 센서 한쪽 선 | 담수 보유 여부 감지 |
+| 16번 | GP12 | 워터펌프 MOSFET | IN | 저수위 담수 보충 |
+| 20번 | GP15 | 에어펌프 MOSFET | IN | pH·암모니아 대응 |
+| 25번 | GP19 | 냉각팬 MOSFET | IN | 고수온 냉각 |
 | 36번 | 3V3(OUT) | 센서 공통 전원 | VCC·VDD | 3.3V 전원 공급 |
 | 38번 | GND | 전체 센서 공통 GND | GND | 공통 기준 전위 |
 
@@ -173,43 +177,46 @@ TOXIC
 | `0` | `true` | 센서 접점 닫힘·감지 |
 | `1` | `false` | 센서 접점 열림·미감지 |
 
-일반적인 정상 어항 상태 예시:
+현재 자동 보충 정책은 두 어항 센서가 모두 `false`이면 저수위로 판정한다. `tankNormal`이 `true`가 되는 즉시 보충펌프를 끈다.
+
+| tankNormal | tankAbnormal | 판정 | 보충펌프 |
+|---|---|---|---|
+| `false` | `false` | 저수위 | 담수 보충통이 사용 가능하면 ON |
+| `true` | `false` | 정상 센서 도달 | OFF |
+| `true` | `true` | 정상 수위 | OFF |
+| `false` | `true` | 센서 모순 | OFF |
+
+정상 어항 상태 예시:
 
 ```json
 {
   "tankNormal": true,
-  "tankAbnormal": false,
+  "tankAbnormal": true,
   "freshwaterAvailable": true
 }
 ```
 
 ---
 
-## 4. 현재 사용하지 않는 핀
+## 4. 자동제어 출력 핀
 
-센싱 전용 펌웨어에서는 아래 핀을 초기화하거나 출력하지 않는다.
+| 물리 핀 | GPIO | 장치 | 출력 극성 | 부팅 상태 |
+|---:|---|---|---|---|
+| 16번 | GP12 | 담수 보충펌프 MOSFET | Active-High | OFF |
+| 20번 | GP15 | 에어펌프 MOSFET | Active-High | OFF |
+| 25번 | GP19 | 냉각팬 MOSFET | Active-High | OFF |
 
-| 물리 핀 | GPIO | 기존 예정 용도 | 현재 상태 |
-|---:|---|---|---|
-| 9번 | GP6 | PCA9685 SDA | 미사용 |
-| 10번 | GP7 | PCA9685 SCL | 미사용 |
-| 15번 | GP11 | 담수 보충펌프 MOSFET | 미사용 |
-| 16번 | GP12 | 워터펌프·배수펌프 MOSFET | 미사용 |
-| 17번 | GP13 | 새 해수 주입펌프 MOSFET | 미사용 |
-| 19번 | GP14 | 냉각팬 MOSFET | 미사용 |
-| 20번 | GP15 | 에어펌프 MOSFET | 미사용 |
-| 21번 | GP16 | 히터 릴레이·SSR | 미사용 |
+세 GPIO는 펌웨어 시작 시 센서와 네트워크를 초기화하기 전에 먼저 OFF로 설정된다. GP19는 현재 센서·I2C·급여기 핀과 충돌하지 않는다.
 
-PCA9685 모듈이 물리적으로 연결되어 있어도 현재 센싱 전용 펌웨어에서는 접근하지 않는다.
+GP6·GP7은 PCA9685 급여기용 I2C1 핀으로 예약되어 있다. 현재 `FEEDER_DRY_RUN=true`이므로 SG90 출력은 활성화하지 않는다.
 
-참고로 기존 I2C1 스캔에서 확인된 값은 다음과 같다.
+현재 펌웨어의 PCA9685 기본 주소는 다음과 같다.
 
 ```text
-PCA9685 장치 주소: 0x60
-PCA9685 All Call 주소: 0x70
+PCA9685 장치 주소: 0x40
 ```
 
-급여 기능을 다시 활성화할 때만 GP6·GP7과 PCA9685 드라이버를 사용한다.
+급여기 실장 검증 후 `FEEDER_DRY_RUN`을 별도로 해제할 때만 GP6·GP7과 PCA9685 드라이버를 실제로 사용한다.
 
 ---
 
@@ -296,15 +303,23 @@ Payload 예시:
 12번 / GP9  : 어항 비정상 수위
 14번 / GP10 : 담수 보충통 수위
 
+16번 / GP12 : 워터펌프 MOSFET
+20번 / GP15 : 에어펌프 MOSFET
+25번 / GP19 : 냉각팬 MOSFET
+
 36번 / 3V3(OUT) : 센서 3.3V 공통
 38번 / GND      : 전체 센서 공통 GND
 ```
 
 ---
 
-## 8. 관련 커밋
+## 8. 출력 안전 조건
 
-```bash
-git add docs/hardware/pico-pinmap.md
-git commit -m "docs(hw): add pico sensor pin map"
-```
+- 세 MOSFET 출력은 Active-High이며 GPIO Low가 OFF다.
+- 현재 실장 시험을 위해 온도·pH·암모니아·수위 자동제어 기본값은 모두 활성화되어 있다.
+- 기존 `control_config.json` 또는 MQTT retained 설정이 있으면 저장된 값이 기본값보다 우선한다.
+- 저장된 자동제어 설정이 있어도 첫 유효 센서 판정 전에는 ON 요청을 만들지 않는다.
+- 워터펌프는 `tankNormal=false`, `tankAbnormal=false`, `freshwaterAvailable=true`가 연속 확인되면 동작한다.
+- `tankNormal=true`, 담수 부족, 센서 invalid·모순 상태에서는 즉시 OFF다.
+- 유효한 저수위 판정이 유지되는 동안 동작하며 `tankNormal=true`가 확인되면 즉시 정지한다.
+- 염도 센서가 없으므로 비중값으로 워터펌프를 제어하지 않는다.

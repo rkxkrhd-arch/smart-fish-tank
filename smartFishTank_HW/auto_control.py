@@ -2,6 +2,8 @@
 
 import time
 
+import config as firmware_config
+
 UNSAFE_AMMONIA = ("ALERT", "ALARM", "TOXIC")
 
 
@@ -19,17 +21,116 @@ def _ticks_diff(newer, older):
     return int(newer - older)
 
 
-def _number(value):
+def _number(value, require_calibrated=False):
     if isinstance(value, dict):
-        if value.get("valid") is False:
+        if value.get("valid") is not True:
+            return None
+        if require_calibrated and value.get("calibrated") is not True:
             return None
         value = value.get("value")
     if value is None:
         return None
     try:
-        return float(value)
+        parsed = float(value)
     except (TypeError, ValueError):
         return None
+    if parsed != parsed:
+        return None
+    try:
+        if abs(parsed) == float("inf"):
+            return None
+    except Exception:
+        pass
+    return parsed
+
+
+def _classification(severity, code, direction=None):
+    return {
+        "severity": severity,
+        "direction": direction,
+        "code": code,
+    }
+
+
+def _unknown(code):
+    return _classification("UNKNOWN", code)
+
+
+def classify_ph(value):
+    """Classify an already validated pH value without controlling GPIO."""
+
+    parsed = _number(value, require_calibrated=True)
+    if parsed is None:
+        return _unknown("PH_UNKNOWN")
+    if parsed < firmware_config.PH_DANGER_LOW_BELOW:
+        return _classification("DANGER", "PH_DANGER_LOW", "LOW")
+    if parsed < firmware_config.PH_NORMAL_MIN:
+        return _classification("WARNING", "PH_WARNING_LOW", "LOW")
+    if parsed <= firmware_config.PH_NORMAL_MAX:
+        return _classification("NORMAL", "PH_NORMAL")
+    if parsed < firmware_config.PH_DANGER_HIGH_AT:
+        return _classification("WARNING", "PH_WARNING_HIGH", "HIGH")
+    return _classification("DANGER", "PH_DANGER_HIGH", "HIGH")
+
+
+def classify_temperature(value):
+    """Classify a validated water-temperature value in degrees Celsius."""
+
+    parsed = _number(value)
+    if parsed is None:
+        return _unknown("TEMPERATURE_UNKNOWN")
+    if parsed < firmware_config.TEMPERATURE_NORMAL_MIN_C:
+        return _classification(
+            "DANGER",
+            "TEMPERATURE_DANGER_LOW",
+            "LOW",
+        )
+    if parsed < firmware_config.TEMPERATURE_WARNING_HIGH_C:
+        return _classification("NORMAL", "TEMPERATURE_NORMAL")
+    if parsed < firmware_config.TEMPERATURE_DANGER_HIGH_C:
+        return _classification(
+            "WARNING",
+            "TEMPERATURE_WARNING_HIGH",
+            "HIGH",
+        )
+    return _classification(
+        "DANGER",
+        "TEMPERATURE_DANGER_HIGH",
+        "HIGH",
+    )
+
+
+def classify_salinity(value):
+    """Classify measured specific gravity; no sensor is assumed here."""
+
+    parsed = _number(value)
+    if parsed is None:
+        return _unknown("SALINITY_UNKNOWN")
+    if parsed < firmware_config.SALINITY_WARNING_LOW_SG:
+        return _classification(
+            "DANGER",
+            "SALINITY_DANGER_LOW",
+            "LOW",
+        )
+    if parsed < firmware_config.SALINITY_NORMAL_MIN_SG:
+        return _classification(
+            "WARNING",
+            "SALINITY_WARNING_LOW",
+            "LOW",
+        )
+    if parsed <= firmware_config.SALINITY_NORMAL_MAX_SG:
+        return _classification("NORMAL", "SALINITY_NORMAL")
+    if parsed < firmware_config.SALINITY_DANGER_HIGH_SG:
+        return _classification(
+            "WARNING",
+            "SALINITY_WARNING_HIGH",
+            "HIGH",
+        )
+    return _classification(
+        "DANGER",
+        "SALINITY_DANGER_HIGH",
+        "HIGH",
+    )
 
 
 def _boolean(value):
@@ -40,7 +141,7 @@ def _boolean(value):
     return None
 
 
-def _ammonia_stage(value):
+def normalize_ammonia_stage(value):
     """Return only a sensor-confirmed classification.
 
     SensorManager owns the consecutive-sample confirmation. The automatic
@@ -59,9 +160,24 @@ def _ammonia_stage(value):
     if value is None:
         return None
     normalized = str(value).upper()
+    if normalized == "ALTER":
+        normalized = "ALERT"
     if normalized in ("SAFE", "ALERT", "ALARM", "TOXIC"):
         return normalized
     return None
+
+
+def classify_ammonia(value):
+    stage = normalize_ammonia_stage(value)
+    if stage is None:
+        return _unknown("AMMONIA_UNKNOWN")
+    if stage == "SAFE":
+        return _classification("NORMAL", "AMMONIA_SAFE")
+    if stage == "ALERT":
+        return _classification("WARNING", "AMMONIA_ALERT")
+    if stage == "ALARM":
+        return _classification("DANGER", "AMMONIA_ALARM")
+    return _classification("CRITICAL", "AMMONIA_TOXIC")
 
 
 class AutoControlEngine:
@@ -85,8 +201,7 @@ class AutoControlEngine:
             "phLow": 0,
             "phRecovered": 0,
             "phInvalid": 0,
-            "waterHigh": 0,
-            "waterClear": 0,
+            "waterLow": 0,
         }
         self.since = {
             "temperatureCritical": None,
@@ -105,9 +220,13 @@ class AutoControlEngine:
             config,
             now_ms,
         )
-        self._evaluate_ph(_number(readings.get("ph")), config, now_ms)
+        self._evaluate_ph(
+            _number(readings.get("ph"), require_calibrated=True),
+            config,
+            now_ms,
+        )
         self._evaluate_ammonia(
-            _ammonia_stage(readings.get("ammonia")),
+            normalize_ammonia_stage(readings.get("ammonia")),
             config,
             now_ms,
         )
@@ -120,6 +239,34 @@ class AutoControlEngine:
         self._evaluate_water_level(levels, config)
         return self.resolve()
 
+    def enforce_water_level_safety(self, levels, config):
+        """Immediately remove refill requests on stop or invalid signals.
+
+        Low-level confirmation remains owned by the normal measurement cycle;
+        this fast path only provides fail-safe OFF behavior between telemetry
+        samples and therefore cannot start the pump by itself.
+        """
+
+        if not config.is_enabled("waterLevel"):
+            self._clear_water_level()
+            return self.resolve()
+        if not isinstance(levels, dict):
+            self._clear_water_level()
+            return self.resolve()
+
+        tank_normal = _boolean(levels.get("tankNormal"))
+        freshwater_available = _boolean(
+            levels.get("freshwaterAvailable")
+        )
+        if (
+            tank_normal is None
+            or freshwater_available is None
+            or tank_normal is True
+            or freshwater_available is False
+        ):
+            self._clear_water_level()
+        return self.resolve()
+
     def clear_disabled(self, config):
         if not config.is_enabled("temperature"):
             self._clear_temperature()
@@ -128,6 +275,19 @@ class AutoControlEngine:
         if not config.is_enabled("ammonia"):
             self._clear_ammonia()
         if not config.is_enabled("waterLevel"):
+            self._clear_water_level()
+        return self.resolve()
+
+    def clear_sensor(self, sensor):
+        """Remove every request owned by one invalid or stale sensor."""
+
+        if sensor == "temperature":
+            self._clear_temperature()
+        elif sensor == "ph":
+            self._clear_ph()
+        elif sensor == "ammonia":
+            self._clear_ammonia()
+        elif sensor == "waterLevel":
             self._clear_water_level()
         return self.resolve()
 
@@ -163,15 +323,8 @@ class AutoControlEngine:
             self._clear_temperature()
             return
         threshold = config.thresholds["temperature"]
-        invalid_limit = config.thresholds["sensorInvalidReleaseSamples"]
-
         if value is None:
-            self.counters["temperatureInvalid"] += 1
-            if self.counters["temperatureInvalid"] >= invalid_limit:
-                self.requests["cooler"]["temperature"] = False
-                self.feed_locks["temperature"] = False
-                self.since["temperatureCritical"] = None
-                self.since["temperatureUnlock"] = None
+            self._clear_temperature()
             return
 
         self.counters["temperatureInvalid"] = 0
@@ -235,15 +388,16 @@ class AutoControlEngine:
             self._clear_ph()
             return
         threshold = config.thresholds["ph"]
-        invalid_limit = config.thresholds["sensorInvalidReleaseSamples"]
-
         if value is None:
+            # A single failed pH sample must not pulse the air pump OFF.
+            # Preserve an already-applied pH request until the runtime's
+            # sensor-stale deadline expires, but break consecutive-sample
+            # confirmation and duration timers while the reading is invalid.
             self.counters["phInvalid"] += 1
-            if self.counters["phInvalid"] >= invalid_limit:
-                self.requests["air"]["ph"] = False
-                self.feed_locks["ph"] = False
-                self.since["phLow"] = None
-                self.since["phUnlock"] = None
+            self.counters["phLow"] = 0
+            self.counters["phRecovered"] = 0
+            self.since["phLow"] = None
+            self.since["phUnlock"] = None
             return
 
         self.counters["phInvalid"] = 0
@@ -337,30 +491,37 @@ class AutoControlEngine:
 
         tank_normal = _boolean(levels.get("tankNormal"))
         tank_abnormal = _boolean(levels.get("tankAbnormal"))
+        freshwater_available = _boolean(
+            levels.get("freshwaterAvailable")
+        )
         required = int(
             config.thresholds["waterLevel"]["confirmSamples"]
         )
 
-        if (
-            tank_normal is None
-            or tank_abnormal is None
-            or tank_normal is False
-        ):
+        if tank_normal is None or freshwater_available is None:
             self._clear_water_level()
             return
 
-        if tank_abnormal is True:
-            self.counters["waterHigh"] += 1
-            self.counters["waterClear"] = 0
-            if self.counters["waterHigh"] >= required:
-                self.requests["waterPump"]["waterLevel"] = True
-        else:
-            self.counters["waterClear"] += 1
-            self.counters["waterHigh"] = 0
-            if self.counters["waterClear"] >= required:
-                self.requests["waterPump"]["waterLevel"] = False
+        # Refill stops when the normal-level contact is reached or the source
+        # reservoir becomes empty. tankAbnormal does not cancel active refill.
+        if tank_normal is True or freshwater_available is False:
+            self._clear_water_level()
+            return
+
+        if self.requests["waterPump"]["waterLevel"]:
+            return
+
+        # Starting still requires an unambiguous low-level state from both
+        # tank contacts. The fast safety path never starts the pump itself.
+        if tank_abnormal is None or tank_abnormal is True:
+            self.counters["waterLow"] = 0
+            return
+
+        # Both tank sensors are false: water is below the normal threshold.
+        self.counters["waterLow"] += 1
+        if self.counters["waterLow"] >= required:
+            self.requests["waterPump"]["waterLevel"] = True
 
     def _clear_water_level(self):
         self.requests["waterPump"]["waterLevel"] = False
-        self.counters["waterHigh"] = 0
-        self.counters["waterClear"] = 0
+        self.counters["waterLow"] = 0
