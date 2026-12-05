@@ -10,22 +10,22 @@
 
 <table>
 <tr>
-<td align="center"><img src="docs/screenshots/02-home.png" width="200"/><br/>홈 — 라이브 영상 · 실시간 수질</td>
-<td align="center"><img src="docs/screenshots/16-home-temperature-caution.png" width="200"/><br/>홈 — 수온 주의 감지</td>
-<td align="center"><img src="docs/screenshots/17-notifications-live.png" width="200"/><br/>알림 목록</td>
-<td align="center"><img src="docs/screenshots/10-manual-control.png" width="200"/><br/>자동 제어 · 급여 설정</td>
+<td align="center" valign="top"><img src="docs/screenshots/02-home.png" width="200"/><br/>홈 — 라이브 영상 · 실시간 수질</td>
+<td align="center" valign="top"><img src="docs/screenshots/16-home-temperature-caution.png" width="200"/><br/>홈 — 수온 주의 감지</td>
+<td align="center" valign="top"><img src="docs/screenshots/17-notifications-live.png" width="200"/><br/>알림 목록</td>
+<td align="center" valign="top"><img src="docs/screenshots/10-manual-control.png" width="200"/><br/>자동 제어 · 급여 설정</td>
 </tr>
 <tr>
-<td align="center"><img src="docs/screenshots/03-graph-temperature.png" width="200"/><br/>그래프 — 수온</td>
-<td align="center"><img src="docs/screenshots/05-graph-ph.png" width="200"/><br/>그래프 — pH</td>
-<td align="center"><img src="docs/screenshots/06b-graph-ammonia-daily.png" width="200"/><br/>그래프 — 암모니아(일별)</td>
-<td align="center"><img src="docs/screenshots/07-graph-activity.png" width="200"/><br/>그래프 — 활동량</td>
+<td align="center" valign="top"><img src="docs/screenshots/03-graph-temperature.png" width="200"/><br/>그래프 — 수온</td>
+<td align="center" valign="top"><img src="docs/screenshots/05-graph-ph.png" width="200"/><br/>그래프 — pH</td>
+<td align="center" valign="top"><img src="docs/screenshots/06b-graph-ammonia-daily.png" width="200"/><br/>그래프 — 암모니아(일별)</td>
+<td align="center" valign="top"><img src="docs/screenshots/07-graph-activity.png" width="200"/><br/>그래프 — 활동량</td>
 </tr>
 <tr>
-<td align="center"><img src="docs/screenshots/01-onboarding.png" width="200"/><br/>최초 설정 — 어종 · 마리 수</td>
-<td align="center"><img src="docs/screenshots/11-tank-info.png" width="200"/><br/>내 어항 정보</td>
-<td align="center"><img src="docs/screenshots/13-cohabit-select.png" width="200"/><br/>합사 후보 선택</td>
-<td align="center"><img src="docs/screenshots/14-cohabit-result.png" width="200"/><br/>합사 판정 결과</td>
+<td align="center" valign="top"><img src="docs/screenshots/01-onboarding.png" width="200"/><br/>최초 설정 — 어종 · 마리 수</td>
+<td align="center" valign="top"><img src="docs/screenshots/11-tank-info.png" width="200"/><br/>내 어항 정보</td>
+<td align="center" valign="top"><img src="docs/screenshots/13-cohabit-select.png" width="200"/><br/>합사 후보 선택</td>
+<td align="center" valign="top"><img src="docs/screenshots/14-cohabit-result.png" width="200"/><br/>합사 판정 결과</td>
 </tr>
 </table>
 
